@@ -345,6 +345,9 @@
 				let description_content = execute_movement["persona"][curr_persona_name]["description"];
 
 				document.getElementById("current_action__" + curr_persona_name_os).innerHTML = description_content.split("@")[0];
+				const moodEl = document.getElementById("mood__" + curr_persona_name_os);
+				const moodText = execute_movement["persona"][curr_persona_name]["mood"];
+				if (moodEl && moodText) moodEl.textContent = moodText;
 				document.getElementById("target_address__" + curr_persona_name_os).innerHTML = description_content.split("@")[1];
 			}
 

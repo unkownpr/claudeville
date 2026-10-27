@@ -31,6 +31,7 @@ from utils import (
     fs_temp_storage,
 )
 
+from persona import emotions
 from persona.persona import Persona
 
 
@@ -137,6 +138,9 @@ class ReverieServer:
         sim_folder = f"{fs_storage_runs}/{self.sim_code}"
         if not os.path.exists(sim_folder):
             shutil.copytree(fork_folder, sim_folder)
+
+        # Emotions persist next to the run so a continued sim keeps its moods
+        emotions.DB_PATH = f"{sim_folder}/limbic.db"
 
         # Create movement folder for this run (not in base template)
         os.makedirs(f"{sim_folder}/movement", exist_ok=True)
@@ -487,6 +491,7 @@ class ReverieServer:
                     "description": description,
                     "chat": chat,
                     "had_action": had_llm_call,
+                    "mood": emotions.mood(self.personas[name]),
                 }
                 self.personas_tile[name] = next_tile
                 handled_personas.add(name)
@@ -554,6 +559,7 @@ class ReverieServer:
                 "description": description,
                 "chat": chat,
                 "had_action": had_llm_call,  # Mark individual persona's LLM status
+                "mood": emotions.mood(self.personas[name]),
             }
             # Update backend position state with new tile
             self.personas_tile[name] = next_tile

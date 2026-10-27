@@ -32,7 +32,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import ResultMessage
 
 import cli_interface as cli
-from persona import needs
+from persona import emotions, needs
 
 if TYPE_CHECKING:
     from persona.persona import Persona
@@ -101,6 +101,7 @@ class StepResponse:
     raw_json: dict[str, Any] = field(default_factory=dict)
     parse_errors: list[str] = field(default_factory=list)
     continuing: bool = False  # True if LLM signals "no change" to current activity
+    feelings: list[dict[str, Any]] = field(default_factory=list)  # limbic appraisals
 
 
 # ============================================================================
@@ -301,9 +302,22 @@ do next, what you say and what goes through your mind:
     "target": null,
     "conversation_line": null
   }},
-  "thoughts": []
+  "thoughts": [],
+  "feelings": []
 }}
 ```
+
+=== FEELINGS ===
+When something just happened that touched you (someone was kind or rude, you
+succeeded or failed, you miss someone, you are bored, a worry about tomorrow),
+add an entry to "feelings". Leave it empty when nothing moved you.
+{{"event": "praise", "summary": "Isabella liked my essay", "valence": 0.6,
+  "intensity": 0.5, "relevance": 0.7, "agency": "other", "target": "Isabella Rodriguez"}}
+- event: one word (praise, insult, success, failure, loss, worry, joke, rejection...)
+- summary: why, in Turkish; valence -1 (bad for me) .. 1 (good); intensity 0..1
+- agency: self | other | circumstance; target: the person it is about, or null
+- optional: prospective (true for hopes/fears about the future), loss, blocked,
+  humor 0..1, novelty 0..1, competence -1..1, romance 0..1, rebuff (they pulled back)
 
 === CONTINUING YOUR CURRENT ACTIVITY ===
 If nothing significant has changed and you want to keep doing what you're already doing,
@@ -320,7 +334,7 @@ Example of continuing:
 ```
 
 Required fields: social
-Optional fields: continuing (default false), action (required if continuing is false), thoughts, schedule_update
+Optional fields: continuing (default false), action (required if continuing is false), thoughts, feelings, schedule_update
 
 === CONVERSATIONS ===
 TALKING RANGE: You can only start conversations with people in "NEARBY PEOPLE (can talk)" - they're close enough to hear you.
@@ -429,6 +443,7 @@ def build_step_prompt(
 
     needs.update(scratch)
     body_str = needs.describe(scratch.needs)
+    feel_str = emotions.describe(persona) or "nothing special"
 
     # Format perceptions
     if perceptions:
@@ -622,6 +637,9 @@ Only set "continuing": false with a new action if you have a compelling reason t
 CURRENT LOCATION: {current_sector} > {current_arena}
 CURRENT ACTIVITY: {current_action}{action_context}
 YOUR BODY: you feel {body_str}
+
+=== HOW YOU FEEL INSIDE (let it colour you, never recite it) ===
+{feel_str}
 
 === PERCEPTIONS ===
 {perception_str}
@@ -889,6 +907,8 @@ def parse_step_response(
         target=social_data.get("target"),
         conversation_line=social_data.get("conversation_line"),
     )
+
+    result.feelings = [f for f in data.get("feelings") or [] if isinstance(f, dict)]
 
     # Parse thoughts
     thoughts_data = data.get("thoughts", [])

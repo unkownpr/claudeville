@@ -57,7 +57,7 @@ OCCUPIABLE_OBJECTS = {
 }
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
-from persona import needs
+from persona import emotions, needs
 from persona.memory_structures.scratch import Scratch
 from persona.memory_structures.spatial_memory import MemoryTree
 from persona.prompt_template.claude_structure import StepResponse, UnifiedPersonaClient
@@ -248,6 +248,8 @@ class Persona:
         result = self._process_step_response(
             step_response, maze, personas, nearby_personas
         )
+
+        emotions.feel(self, step_response.feelings)
 
         # Check if persona is going to sleep - trigger compaction
         if step_response.action:

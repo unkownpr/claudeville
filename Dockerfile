@@ -1,6 +1,7 @@
 FROM python:3.11-slim
 
-RUN pip install --no-cache-dir "django>=4.2,<5.0" django-cors-headers flask numpy requests claude-agent-sdk
+RUN pip install --no-cache-dir "django>=4.2,<5.0" django-cors-headers flask numpy requests claude-agent-sdk \
+    https://github.com/fistu4088/limbic/archive/bd2a56f948126443240896f6541236214d9be4d1.tar.gz
 
 # Claude CLI refuses bypassPermissions as root
 RUN useradd -m app

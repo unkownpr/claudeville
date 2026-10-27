@@ -15,6 +15,21 @@ docker compose run --rm --service-ports claudeville
 Press Enter at the menu for the default 3-person sim, then open http://localhost:8000/simulator_home.
 Model defaults to `sonnet` in Docker; override with `CLAUDEVILLE_MODEL=opus docker compose run ...`.
 
+## Emotions and relationships
+
+Powered by [limbic](https://github.com/fistu4088/limbic) (MIT), pinned in the Dockerfile.
+Each step reply has an optional `feelings` list where the persona appraises what just
+happened (valence, intensity, target...). limbic turns that into emotions that fade,
+a drifting mood, loneliness and boredom that build up, and per-person affection,
+trust and resentment, all on simulated time (`reverie/backend_server/persona/emotions.py`).
+The state is stored in `<run>/limbic.db` and shown as "Ruh hali" in the side panel.
+
+## Souls and Turkish
+
+Each persona's bootstrap `scratch.json` has a private `soul` (desire, fear, secret,
+childhood, family, body). Personas speak, think and dream in Turkish and are framed
+as real people, never as assistants.
+
 ## Bodily needs and dreams
 
 Each persona has hunger, fatigue and bladder (`reverie/backend_server/persona/needs.py`).
