@@ -1088,6 +1088,11 @@ Write this as your internal thoughts, not a list."""
 
     async def _dream(self):
         """Have the persona dream as they fall asleep; the dream stays in memory."""
+        # One dream per night: sleep can be re-chosen several times before waking
+        night = (self.persona.scratch.curr_time - datetime.timedelta(hours=12)).date()
+        if getattr(self, "_dream_night", None) == night:
+            return
+        self._dream_night = night
         dream, _ = await self._send_prompt(
             "You have fallen asleep. Describe the dream you are having in 2-4 "
             "sentences, first person, in Turkish, plain text, no JSON. Dreams are strange: "
