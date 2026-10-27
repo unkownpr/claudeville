@@ -21,6 +21,7 @@ import asyncio
 import atexit
 import datetime
 import json
+import os
 import re
 import threading
 import time
@@ -31,6 +32,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import ResultMessage
 
 import cli_interface as cli
+from persona import needs
 
 if TYPE_CHECKING:
     from persona.persona import Persona
@@ -250,6 +252,8 @@ Current focus: {currently}
 You live in a small town called Smallville. Time passes naturally. You interact
 with neighbors, maintain daily routines, and make your own decisions about how
 to spend your time. This is your life - act naturally as yourself.
+You have a body: you get hungry, tired and need the bathroom. When you feel it,
+take care of it like anyone would - eat, rest, find a bathroom.
 {memory_section}
 === HOW TO RESPOND ===
 When I describe what's happening around you, respond with a JSON object containing
@@ -399,6 +403,9 @@ def build_step_prompt(
             )
         else:
             action_context = f" (completed - {int(elapsed)} min elapsed, was planned for {scratch.act_duration} min)"
+
+    needs.update(scratch)
+    body_str = needs.describe(scratch.needs)
 
     # Format perceptions
     if perceptions:
@@ -582,6 +589,7 @@ Only set "continuing": false with a new action if you have a compelling reason t
     return f"""TIME: {time_str}
 CURRENT LOCATION: {current_sector} > {current_arena}
 CURRENT ACTIVITY: {current_action}{action_context}
+YOUR BODY: you feel {body_str}
 
 === PERCEPTIONS ===
 {perception_str}
@@ -907,7 +915,7 @@ class UnifiedPersonaClient:
                 options = ClaudeAgentOptions(
                     allowed_tools=[],
                     permission_mode="bypassPermissions",
-                    model="opus",
+                    model=os.environ.get("CLAUDEVILLE_MODEL", "opus"),
                 )
                 client = ClaudeSDKClient(options)
                 try:
@@ -1009,6 +1017,7 @@ class UnifiedPersonaClient:
 3. What you plan to do next
 4. Any promises or commitments
 5. Key events from today
+6. The dream you just had, if any, as you vaguely remember it
 
 Write this as your internal thoughts, not a list."""
 
@@ -1054,6 +1063,26 @@ Write this as your internal thoughts, not a list."""
                     + cli.c(" session initialized", cli.Colors.DIM)
                 )
 
+    async def _dream(self):
+        """Have the persona dream as they fall asleep; the dream stays in memory."""
+        dream, _ = await self._send_prompt(
+            "You have fallen asleep. Describe the dream you are having in 2-4 "
+            "sentences, first person, plain text, no JSON. Dreams are strange: "
+            "weave today's people, places, worries and how your body felt into "
+            "something surreal. Tomorrow you will remember it only vaguely."
+        )
+        dream = dream.strip()
+        if not dream:
+            return
+        when = self.persona.scratch.curr_time
+        with open("dreams.log", "a") as f:
+            f.write(f"[{when}] {self.persona_name}: {dream}\n\n")
+        print(
+            cli.c("  💤 ", cli.Colors.BRIGHT_BLUE)
+            + cli.c(self.persona_name, self._get_persona_color(), cli.Colors.BOLD)
+            + cli.c(f" dreams: {dream}", cli.Colors.DIM)
+        )
+
     async def compact_for_sleep(self):
         """
         Trigger compaction when persona goes to sleep.
@@ -1065,6 +1094,8 @@ Write this as your internal thoughts, not a list."""
         Skips compaction if under SLEEP_COMPACTION_MIN_TOKENS (50K) to avoid
         wasteful compaction right after initialization.
         """
+        await self._dream()
+
         tokens = _persona_usage.get(self.persona_name, {}).get("context_tokens", 0)
 
         # Skip compaction if under minimum threshold (e.g., just initialized)

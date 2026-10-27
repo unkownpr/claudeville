@@ -1,0 +1,12 @@
+services:
+  claudeville:
+    build: .
+    env_file: .env
+    environment:
+      CLAUDEVILLE_MODEL: ${CLAUDEVILLE_MODEL:-sonnet}
+    volumes:
+      - .:/app
+    ports:
+      - "8000:8000"
+    stdin_open: true
+    tty: true

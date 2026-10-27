@@ -2,6 +2,27 @@
 
 Fork of Stanford's [Generative Agents](https://github.com/joonspk-research/generative_agents) ported from OpenAI API to Claude Agent SDK for Max subscription users.
 
+## Docker (API key)
+
+Runs without Conda or a Max subscription, using an Anthropic API key:
+
+```bash
+echo "ANTHROPIC_API_KEY=sk-ant-..." > .env
+docker compose build
+docker compose run --rm --service-ports claudeville
+```
+
+Press Enter at the menu for the default 3-person sim, then open http://localhost:8000/simulator_home.
+Model defaults to `sonnet` in Docker; override with `CLAUDEVILLE_MODEL=opus docker compose run ...`.
+
+## Bodily needs and dreams
+
+Each persona has hunger, fatigue and bladder (`reverie/backend_server/persona/needs.py`).
+They rise with simulated time, drop while the persona eats, sleeps or uses the bathroom,
+and reach the prompt only as feelings ("you feel hungry, a bit tired"). A need turning
+critical interrupts the current action. When a persona falls asleep it dreams; dreams are
+printed and appended to `reverie/backend_server/dreams.log`.
+
 ## Current Status
 
 **Full-screen game interface with frontend-driven simulation.** This is no longer a minimal port - it's a fundamentally different approach to running generative agents with a modern, game-like UI.

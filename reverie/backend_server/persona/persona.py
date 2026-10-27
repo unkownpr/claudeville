@@ -57,6 +57,7 @@ OCCUPIABLE_OBJECTS = {
 }
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
+from persona import needs
 from persona.memory_structures.scratch import Scratch
 from persona.memory_structures.spatial_memory import MemoryTree
 from persona.prompt_template.claude_structure import StepResponse, UnifiedPersonaClient
@@ -281,6 +282,13 @@ class Persona:
         """
         # Never skip on new day - need fresh planning
         if new_day:
+            return None
+
+        # A body need just turned critical - let the LLM react to it
+        needs.update(self.scratch)
+        if needs.urgent(self.scratch):
+            self.scratch.planned_path = []
+            self.scratch.act_path_set = False
             return None
 
         # Get current action info

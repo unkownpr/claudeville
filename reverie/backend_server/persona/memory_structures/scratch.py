@@ -10,6 +10,8 @@ import datetime
 import json
 import os
 
+from persona import needs
+
 
 class Scratch:
     def __init__(self, f_saved):
@@ -159,6 +161,12 @@ class Scratch:
         # e.g., [(50, 10), (49, 10), (48, 10), ...]
         self.planned_path = []
 
+        # Bodily needs (see persona/needs.py). needs_time is not saved, so a
+        # reloaded sim resumes from the saved levels without a time jump.
+        self.needs = dict(needs.DEFAULT)
+        self.needs_time = None
+        self.needs_alerted = set()
+
         if os.path.exists(f_saved):
             # If we have a bootstrap file, load that here.
             scratch_load = json.load(open(f_saved))
@@ -213,6 +221,8 @@ class Scratch:
             self.act_description = scratch_load["act_description"]
             self.act_pronunciatio = scratch_load["act_pronunciatio"]
             self.act_event = tuple(scratch_load["act_event"])
+
+            self.needs = scratch_load.get("needs", self.needs)
 
             self.act_obj_description = scratch_load["act_obj_description"]
             self.act_obj_pronunciatio = scratch_load["act_obj_pronunciatio"]
@@ -280,6 +290,8 @@ class Scratch:
         scratch["act_description"] = self.act_description
         scratch["act_pronunciatio"] = self.act_pronunciatio
         scratch["act_event"] = self.act_event
+
+        scratch["needs"] = self.needs
 
         scratch["act_obj_description"] = self.act_obj_description
         scratch["act_obj_pronunciatio"] = self.act_obj_pronunciatio
