@@ -92,7 +92,7 @@
 		// Transition (dusk): 6pm - 7pm (smooth fade)
 		// Full night: 7pm - 6am
 
-		const maxNight = 0.6;  // Maximum darkness at night
+		const maxNight = 0.35;  // Maximum darkness at night, kept light so personas stay visible
 		const hourFloat = hour + minute / 60;  // Include minutes for smooth transitions
 
 		if (hourFloat >= 7 && hourFloat < 18) {
@@ -108,6 +108,16 @@
 			// Night: full darkness
 			return maxNight;
 		}
+	}
+
+	const TR_MONTHS = {January: "Ocak", February: "Şubat", March: "Mart", April: "Nisan",
+		May: "Mayıs", June: "Haziran", July: "Temmuz", August: "Ağustos",
+		September: "Eylül", October: "Ekim", November: "Kasım", December: "Aralık"};
+
+	// "February 13, 2023, 06:09:40" -> "13 Şubat 2023, 06:09"
+	function formatTimeTr(timeStr) {
+		const m = /^(\w+) (\d+), (\d+), (\d+:\d+)/.exec(timeStr || "");
+		return m ? `${m[2]} ${TR_MONTHS[m[1]] || m[1]} ${m[3]}, ${m[4]}` : timeStr;
 	}
 
 	function updateDayNightCycle(timeStr) {
@@ -201,7 +211,7 @@
 	async function requestSimulation(numSteps) {
 		if (isSimulating) return;
 		isSimulating = true;
-		updateSimStatus('Simulating...', true);
+		updateSimStatus('Simüle ediliyor...', true);
 
 		try {
 			const response = await fetch("{% url 'api_simulate' %}", {
@@ -221,7 +231,7 @@
 		}
 
 		isSimulating = false;
-		updateSimStatus('Ready', false);
+		updateSimStatus('Hazır', false);
 	}
 
 	function updateSimStatus(text, simulating) {
@@ -276,7 +286,7 @@
 		isSkipping = true;
 		isPaused = false;  // Unpause to let update() run
 		updateButtonStates();
-		updateSimStatus('Skipping to next action...', false);
+		updateSimStatus('Sonraki eyleme geçiliyor...', false);
 	}
 
 	// Called when we detect an LLM action during skip mode
@@ -300,7 +310,7 @@
 		isSkipping = false;
 		isPaused = true;
 		updateButtonStates();
-		updateSimStatus('Ready', false);
+		updateSimStatus('Hazır', false);
 	}
 
 	function getAnimationDelay() {
@@ -315,7 +325,7 @@
 		}
 
 		const currTime = execute_movement["meta"]["curr_time"];
-		document.getElementById("game-time-content").innerHTML = currTime;
+		document.getElementById("game-time-content").innerHTML = formatTimeTr(currTime);
 		updateDayNightCycle(currTime);
 
 		for (let i = 0; i < Object.keys(personas).length; i++) {
@@ -653,6 +663,10 @@
 	  nightOverlay = graphics;
 	  nightOverlay.setDepth(2.5);  // Above foreground layers (depth 2) but below personas (depth 3)
 	  nightOverlay.setAlpha(0);   // Start with no overlay (daytime)
+
+	  // Start the camera on the first persona instead of the empty map center
+	  const firstPersona = Object.values(personas)[0];
+	  if (firstPersona) mainCamera.centerOn(firstPersona.x, firstPersona.y);
 	}
 
 
@@ -1020,7 +1034,7 @@
 
 		const convo = conversations[convoId];
 		if (!convo) {
-			chatMessages.innerHTML = '<p class="chat-empty">No active conversation</p>';
+			chatMessages.innerHTML = '<p class="chat-empty">Şu an konuşma yok</p>';
 			displayedMessageKeys.clear();
 			return;
 		}
@@ -1114,7 +1128,7 @@
 
 	async function loadSavesList() {
 		const savesList = document.getElementById('saves-list');
-		savesList.innerHTML = '<p class="saves-loading">Loading...</p>';
+		savesList.innerHTML = '<p class="saves-loading">Yükleniyor...</p>';
 
 		try {
 			const response = await fetch("{% url 'api_saves' %}");
@@ -1138,41 +1152,41 @@
 						const saveCode = this.getAttribute('data-sim-code');
 						if (saveCode !== sim_code) {
 							// Would need page reload to load different sim
-							alert('Loading different simulations requires restarting the backend with that save.');
+							alert('Başka bir simülasyonu yüklemek için backend o kayıtla yeniden başlatılmalı.');
 						}
 					});
 				});
 			} else {
-				savesList.innerHTML = '<p class="saves-loading">No saves found</p>';
+				savesList.innerHTML = '<p class="saves-loading">Kayıt bulunamadı</p>';
 			}
 		} catch (error) {
-			savesList.innerHTML = '<p class="saves-loading">Failed to load saves</p>';
+			savesList.innerHTML = '<p class="saves-loading">Kayıtlar yüklenemedi</p>';
 		}
 	}
 
 	async function saveGame() {
 		const saveBtn = document.getElementById('menu-save-btn');
 		saveBtn.disabled = true;
-		saveBtn.textContent = 'Saving...';
+		saveBtn.textContent = 'Kaydediliyor...';
 
 		try {
 			const response = await fetch("{% url 'api_save' %}", { method: 'POST' });
 			const result = await response.json();
 
 			if (result.status === 'saved') {
-				saveBtn.textContent = 'Saved!';
+				saveBtn.textContent = 'Kaydedildi!';
 				setTimeout(() => {
-					saveBtn.textContent = 'Save Game';
+					saveBtn.textContent = 'Oyunu Kaydet';
 					saveBtn.disabled = false;
 				}, 2000);
 				// Refresh saves list
 				loadSavesList();
 			} else {
-				saveBtn.textContent = 'Save Failed';
+				saveBtn.textContent = 'Kaydedilemedi';
 				saveBtn.disabled = false;
 			}
 		} catch (error) {
-			saveBtn.textContent = 'Save Failed';
+			saveBtn.textContent = 'Kaydedilemedi';
 			saveBtn.disabled = false;
 		}
 	}

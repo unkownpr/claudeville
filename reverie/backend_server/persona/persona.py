@@ -252,7 +252,7 @@ class Persona:
         # Check if persona is going to sleep - trigger compaction
         if step_response.action:
             action_desc = step_response.action.description.lower()
-            if "sleep" in action_desc or "go to bed" in action_desc:
+            if needs._relieving("fatigue", action_desc):
                 # Compact the context when going to sleep
                 await self.unified_client.compact_for_sleep()
 

@@ -125,8 +125,10 @@ class ReverieServer:
         self.fork_sim_code = fork_sim_code
 
         # Check if fork is a base template or a previous run
-        if os.path.exists(f"{fs_storage_base}/{self.fork_sim_code}"):
-            fork_folder = f"{fs_storage_base}/{self.fork_sim_code}"
+        # Base folders drop the "base_" prefix their fork_sim_code carries
+        base_name = self.fork_sim_code.removeprefix("base_")
+        if os.path.exists(f"{fs_storage_base}/{base_name}"):
+            fork_folder = f"{fs_storage_base}/{base_name}"
         else:
             fork_folder = f"{fs_storage_runs}/{self.fork_sim_code}"
 

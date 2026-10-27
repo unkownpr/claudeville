@@ -167,6 +167,9 @@ class Scratch:
         self.needs_time = None
         self.needs_alerted = set()
 
+        # Free-text inner life: desires, fears, secrets, inner voice.
+        self.soul = None
+
         if os.path.exists(f_saved):
             # If we have a bootstrap file, load that here.
             scratch_load = json.load(open(f_saved))
@@ -223,6 +226,7 @@ class Scratch:
             self.act_event = tuple(scratch_load["act_event"])
 
             self.needs = scratch_load.get("needs", self.needs)
+            self.soul = scratch_load.get("soul")
 
             self.act_obj_description = scratch_load["act_obj_description"]
             self.act_obj_pronunciatio = scratch_load["act_obj_pronunciatio"]
@@ -292,6 +296,7 @@ class Scratch:
         scratch["act_event"] = self.act_event
 
         scratch["needs"] = self.needs
+        scratch["soul"] = self.soul
 
         scratch["act_obj_description"] = self.act_obj_description
         scratch["act_obj_pronunciatio"] = self.act_obj_pronunciatio

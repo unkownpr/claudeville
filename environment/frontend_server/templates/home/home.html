@@ -21,23 +21,23 @@
     <span id="game-time-content">--:--</span>
   </div>
   <div class="control-buttons">
-    <button id="play_button" class="control-btn" title="Play">
+    <button id="play_button" class="control-btn" title="Oynat">
       <span class="icon">▶</span>
     </button>
-    <button id="pause_button" class="control-btn" title="Pause">
+    <button id="pause_button" class="control-btn" title="Duraklat">
       <span class="icon">⏸</span>
     </button>
-    <button id="skip_button" class="control-btn" title="Skip to next action">
+    <button id="skip_button" class="control-btn" title="Sonraki eyleme geç">
       <span class="icon">⏭</span>
     </button>
   </div>
   <div class="speed-control">
-    <label for="speed_slider">Speed:</label>
+    <label for="speed_slider">Hız:</label>
     <input type="range" id="speed_slider" min="1" max="50" value="5">
     <span id="speed_label">5x</span>
   </div>
   <div class="zoom-display">
-    <span>Zoom:</span>
+    <span>Yakınlık:</span>
     <span id="zoom-indicator">100%</span>
   </div>
 </div>
@@ -45,7 +45,7 @@
 <!-- Persona Panel - Collapsible Side Panel -->
 <div id="persona-panel" class="ui-overlay side-panel">
   <div class="panel-header">
-    <span>Personas</span>
+    <span>Sakinler</span>
     <button id="toggle-panel" class="toggle-btn">▶</button>
   </div>
   <div class="panel-content">
@@ -58,11 +58,11 @@
       <div class="persona-info">
         <div class="persona-name" id="name__{{ p_name_os }}">{{ p_name }}</div>
         <div class="persona-action">
-          <span class="label">Action:</span>
+          <span class="label">Ne yapıyor:</span>
           <span id="current_action__{{ p_name_os }}">-</span>
         </div>
         <div class="persona-location">
-          <span class="label">Location:</span>
+          <span class="label">Nerede:</span>
           <span id="target_address__{{ p_name_os }}">-</span>
         </div>
       </div>
@@ -73,7 +73,7 @@
 
 <!-- Simulation Status Indicator -->
 <div id="sim-status" class="ui-overlay sim-status">
-  <span id="sim-status-text">Ready</span>
+  <span id="sim-status-text">Hazır</span>
   <div id="sim-progress" class="sim-progress-bar"></div>
 </div>
 
@@ -93,22 +93,22 @@
 <!-- Menu Overlay (ESC to toggle) -->
 <div id="menu-overlay" class="menu-overlay hidden">
   <div class="menu-panel">
-    <h2>Menu</h2>
+    <h2>Menü</h2>
     <div class="menu-section">
-      <h3>Current Simulation</h3>
+      <h3>Şu Anki Simülasyon</h3>
       <p id="menu-sim-info">--</p>
     </div>
     <div class="menu-buttons">
-      <button id="menu-save-btn" class="menu-btn">Save Game</button>
-      <button id="menu-resume-btn" class="menu-btn primary">Resume</button>
+      <button id="menu-save-btn" class="menu-btn">Oyunu Kaydet</button>
+      <button id="menu-resume-btn" class="menu-btn primary">Devam Et</button>
     </div>
     <div class="menu-section">
-      <h3>Saved Games</h3>
+      <h3>Kayıtlı Oyunlar</h3>
       <div id="saves-list" class="saves-list">
-        <p class="saves-loading">Loading...</p>
+        <p class="saves-loading">Yükleniyor...</p>
       </div>
     </div>
-    <p class="menu-hint">Press ESC to close</p>
+    <p class="menu-hint">Kapatmak için ESC</p>
   </div>
 </div>
 

@@ -223,6 +223,13 @@ def build_initial_prompt(
     living_area = scratch.living_area or "unknown location"
     currently = scratch.currently or "nothing in particular"
 
+    soul_section = ""
+    if scratch.soul:
+        soul_section = f"""
+=== YOUR SOUL (private, never say this list out loud) ===
+{scratch.soul}
+"""
+
     # Memory context
     memory_section = ""
     if compaction_summary:
@@ -247,13 +254,20 @@ Background: {learned}
 Lifestyle: {lifestyle}
 Home: {living_area}
 Current focus: {currently}
-
+{soul_section}
 === THE WORLD ===
 You live in a small town called Smallville. Time passes naturally. You interact
 with neighbors, maintain daily routines, and make your own decisions about how
 to spend your time. This is your life - act naturally as yourself.
 You have a body: you get hungry, tired and need the bathroom. When you feel it,
 take care of it like anyone would - eat, rest, find a bathroom.
+
+=== LANGUAGE ===
+You live in a Turkish-speaking town. Speak and think in Turkish: write
+"conversation_line", "thoughts", summaries and dreams in natural, everyday Turkish.
+Write "description" in Turkish too (e.g. "kahvaltı yapıyor", "yatakta uyuyor").
+Keep "event" and every location name in English exactly as given,
+because the world only understands those in English.
 {memory_section}
 === HOW TO RESPOND ===
 When I describe what's happening around you, respond with a JSON object containing
@@ -544,8 +558,17 @@ You can hear this conversation. If socially appropriate, you may join by:
         "attend",
         "session",
         "tutorial",
+        "ders",
+        "toplantı",
+        "seminer",
+        "atölye",
+        "grup",
+        "katıl",
     ]
-    service_activity_keywords = ["serving", "customers", "helping", "rush", "orders"]
+    service_activity_keywords = [
+        "serving", "customers", "helping", "rush", "orders",
+        "servis", "müşteri", "yardım", "sipariş",
+    ]
     action_lower = current_action.lower() if current_action else ""
 
     is_social_activity = any(kw in action_lower for kw in social_activity_keywords)
@@ -1067,7 +1090,7 @@ Write this as your internal thoughts, not a list."""
         """Have the persona dream as they fall asleep; the dream stays in memory."""
         dream, _ = await self._send_prompt(
             "You have fallen asleep. Describe the dream you are having in 2-4 "
-            "sentences, first person, plain text, no JSON. Dreams are strange: "
+            "sentences, first person, in Turkish, plain text, no JSON. Dreams are strange: "
             "weave today's people, places, worries and how your body felt into "
             "something surreal. Tomorrow you will remember it only vaguely."
         )

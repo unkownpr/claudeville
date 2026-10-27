@@ -10,9 +10,9 @@ import re
 RISE = {"hunger": 100 / 360, "fatigue": 100 / 960, "bladder": 100 / 300}
 RELIEF = {"hunger": 100 / 30, "fatigue": 100 / 420, "bladder": 100 / 5}
 RELIEF_WORDS = {
-    "hunger": ("eat", "breakfast", "lunch", "dinner", "snack", "meal"),
-    "fatigue": ("sleep", "nap", "go to bed"),
-    "bladder": ("bathroom", "toilet", "restroom"),
+    "hunger": ("eat", "breakfast", "lunch", "dinner", "snack", "meal", "yemek", "kahvalt", "öğle", "akşam yemeğ", "atıştır"),
+    "fatigue": ("sleep", "nap", "go to bed", "uyu", "uyku", "yatağa"),
+    "bladder": ("bathroom", "toilet", "restroom", "tuvalet", "lavabo"),
 }
 FEELINGS = {
     "hunger": ("a little peckish", "hungry", "starving"),
@@ -96,7 +96,7 @@ if __name__ == "__main__":
     s.curr_time += datetime.timedelta(minutes=30)
     update(s)
     assert s.needs["hunger"] == 0
-    s.act_description = "sleeping"
+    s.act_description = "yatakta uyuyor"
     s.curr_time += datetime.timedelta(hours=8)
     update(s)
     assert s.needs["fatigue"] == 0 and s.needs["hunger"] < CRITICAL
