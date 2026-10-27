@@ -169,6 +169,17 @@ class Scratch:
 
         # Free-text inner life: desires, fears, secrets, inner voice.
         self.soul = None
+        # limbic temperament overrides (reactivity, sensitivities, likes...).
+        self.temperament = {}
+        # Money (see persona/money.py); job holds wage, allowance, rent, owned places.
+        self.money = 0.0
+        self.money_time = None
+        self.money_last_paid = None
+        self.job = {}
+        # Player visitor (not saved): lines waiting to be heard, and the last reply.
+        self.player_inbox = []
+        self.player_heard = []
+        self.player_reply = None
 
         if os.path.exists(f_saved):
             # If we have a bootstrap file, load that here.
@@ -227,6 +238,10 @@ class Scratch:
 
             self.needs = scratch_load.get("needs", self.needs)
             self.soul = scratch_load.get("soul")
+            self.temperament = scratch_load.get("temperament", {})
+            self.money = scratch_load.get("money", 0.0)
+            self.money_last_paid = scratch_load.get("money_last_paid")
+            self.job = scratch_load.get("job", {})
 
             self.act_obj_description = scratch_load["act_obj_description"]
             self.act_obj_pronunciatio = scratch_load["act_obj_pronunciatio"]
@@ -297,6 +312,10 @@ class Scratch:
 
         scratch["needs"] = self.needs
         scratch["soul"] = self.soul
+        scratch["temperament"] = self.temperament
+        scratch["money"] = self.money
+        scratch["money_last_paid"] = self.money_last_paid
+        scratch["job"] = self.job
 
         scratch["act_obj_description"] = self.act_obj_description
         scratch["act_obj_pronunciatio"] = self.act_obj_pronunciatio

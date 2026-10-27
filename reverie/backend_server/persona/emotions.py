@@ -40,7 +40,11 @@ def mind(persona):
         _minds[name] = Limbic(
             name,
             store=_store,
-            temperament={"name": name, "description": f"{s.innate}. {s.learned}"},
+            temperament={
+                "name": name,
+                "description": f"{s.innate}. {s.learned}",
+                **(getattr(s, "temperament", None) or {}),
+            },
             clock=lambda: _now(persona),
         )
     return _minds[name]
@@ -66,6 +70,41 @@ def feel(persona, feelings):
             m.feel(item, now=_now(persona), speaker=item.get("target"))
         except (TypeError, ValueError):
             continue
+        if item.get("target"):
+            # People you have met in town are people you can go and find
+            m.note_channel(str(item["target"]), "in person", _now(persona))
+
+
+def new_urges(persona):
+    """Let limbic create intents (missing someone...); True if a new one appeared."""
+    return bool(mind(persona).evaluate_intents(_now(persona)))
+
+
+def urge_lines(persona):
+    """Open intents as felt urges for the step prompt."""
+    lines = []
+    for it in mind(persona).intents():
+        if it["status"] != "pending":
+            continue
+        if it["kind"] == "reach_out":
+            lines.append(
+                f"You miss {it['target']}; you have not seen them for about "
+                f"{it.get('absent_h', '?')} hours. You feel like going to find them."
+            )
+        elif it["kind"] == "check_in":
+            lines.append(
+                f"Your good talk with {it['target']} about "
+                f"{it.get('topic') or 'something'} stopped and you wonder why."
+            )
+    return lines
+
+
+def acted_on(persona, target):
+    """Close urges toward someone once the persona talks to them."""
+    m = mind(persona)
+    for it in m.intents():
+        if it["target"] == target and it["status"] == "pending":
+            m.claim(it["id"], _now(persona))
 
 
 def mood(persona):

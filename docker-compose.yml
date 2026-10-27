@@ -4,6 +4,7 @@ services:
     env_file: .env
     environment:
       CLAUDEVILLE_MODEL: ${CLAUDEVILLE_MODEL:-sonnet}
+      CLAUDEVILLE_BUDGET_USD: ${CLAUDEVILLE_BUDGET_USD:-1}
     volumes:
       - .:/app
     ports:

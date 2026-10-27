@@ -24,6 +24,22 @@ a drifting mood, loneliness and boredom that build up, and per-person affection,
 trust and resentment, all on simulated time (`reverie/backend_server/persona/emotions.py`).
 The state is stored in `<run>/limbic.db` and shown as "Ruh hali" in the side panel.
 
+## Personality, urges, money and visitors
+
+- **Personality:** each persona's `temperament` in `scratch.json` tunes limbic
+  (reactivity, sensitivities, likes, dislikes, humor, sleep hours).
+- **Urges:** when a persona misses someone, limbic raises an intent; it shows up as
+  an urge in the step prompt and wakes the persona for a decision. Talking to that
+  person closes it.
+- **Money** (`reverie/backend_server/persona/money.py`): wages while working, a daily
+  allowance, nightly rent, and 60 TL for meals eaten away from home. A meal at a
+  place someone owns (`job.owns`) becomes the owner's income, so Hobbs Cafe only
+  earns when people come. Balance is shown in the side panel.
+- **Visitor:** the "Kasabaya gir" panel lets you talk to any resident; the next step
+  wakes them and their reply appears in the panel.
+- **Spend limit:** `CLAUDEVILLE_BUDGET_USD` (default 1) stops all Claude calls once
+  reached; the UI shows "Bütçe doldu". Use `CLAUDEVILLE_MODEL=haiku` for cheap tests.
+
 ## Souls and Turkish
 
 Each persona's bootstrap `scratch.json` has a private `soul` (desire, fear, secret,

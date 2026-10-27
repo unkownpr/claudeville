@@ -87,6 +87,20 @@ def api_simulate(request):
         return JsonResponse({"error": str(e)}, status=502)
 
 
+@csrf_exempt
+def api_player_say(request):
+    """Pass a visitor's line to the backend."""
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+    try:
+        response = requests.post(
+            f"{BACKEND_URL}/player_say", json=json.loads(request.body or b"{}"), timeout=5
+        )
+        return JsonResponse(response.json(), status=response.status_code)
+    except requests.RequestException as e:
+        return JsonResponse({"error": str(e)}, status=502)
+
+
 def api_saves(request):
     """List available saves from backend."""
     try:

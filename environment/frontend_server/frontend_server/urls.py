@@ -25,6 +25,7 @@ urlpatterns = [
     path("api/save/", translator_views.api_save, name="api_save"),
     path("api/simulate/", translator_views.api_simulate, name="api_simulate"),
     path("api/saves/", translator_views.api_saves, name="api_saves"),
+    path("api/player_say/", translator_views.api_player_say, name="api_player_say"),
     # Page views
     re_path(r"^$", translator_views.landing, name="landing"),
     re_path(r"^simulator_home$", translator_views.home, name="home"),

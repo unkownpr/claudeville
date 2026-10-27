@@ -223,6 +223,12 @@
 			if (result.status === 'ok') {
 				simulatedStep = result.current_step;
 				queuedMovements = result.queued_movements;
+			} else if (result.status === 'budget') {
+				// Spend limit hit: stop asking the backend for more steps
+				simulationActive = false;
+				isSimulating = false;
+				updateSimStatus('Bütçe doldu, simülasyon durdu', false);
+				return;
 			} else if (result.error) {
 				console.error('[SIM] Backend error:', result.error);
 			}
@@ -233,6 +239,41 @@
 		isSimulating = false;
 		updateSimStatus('Hazır', false);
 	}
+
+	// ==========================================================================
+	// Visitor (player) chat
+	// ==========================================================================
+	function addPlayerLog(who, text) {
+		const log = document.getElementById("player-log");
+		const line = document.createElement("div");
+		const b = document.createElement("b");
+		b.textContent = who + ": ";
+		line.appendChild(b);
+		line.appendChild(document.createTextNode(text));
+		log.appendChild(line);
+		log.scrollTop = log.scrollHeight;
+	}
+
+	document.getElementById("player-form").addEventListener("submit", async function(e) {
+		e.preventDefault();
+		const textEl = document.getElementById("player-text");
+		const text = textEl.value.trim();
+		if (!text) return;
+		const name = document.getElementById("player-name").value.trim() || "Ziyaretçi";
+		const target = document.getElementById("player-target").value;
+		textEl.value = "";
+		addPlayerLog(name + " → " + target, text);
+		try {
+			const r = await fetch("{% url 'api_player_say' %}", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ target, text, name })
+			});
+			if (!r.ok) addPlayerLog("Sistem", "Mesaj iletilemedi");
+		} catch (err) {
+			addPlayerLog("Sistem", "Mesaj iletilemedi");
+		}
+	});
 
 	function updateSimStatus(text, simulating) {
 		const statusEl = document.getElementById('sim-status');
@@ -348,6 +389,11 @@
 				const moodEl = document.getElementById("mood__" + curr_persona_name_os);
 				const moodText = execute_movement["persona"][curr_persona_name]["mood"];
 				if (moodEl && moodText) moodEl.textContent = moodText;
+				const playerReply = execute_movement["persona"][curr_persona_name]["player_reply"];
+				if (playerReply) addPlayerLog(curr_persona_name, playerReply);
+				const moneyEl = document.getElementById("money__" + curr_persona_name_os);
+				const moneyVal = execute_movement["persona"][curr_persona_name]["money"];
+				if (moneyEl && moneyVal !== undefined) moneyEl.textContent = moneyVal + " TL";
 				document.getElementById("target_address__" + curr_persona_name_os).innerHTML = description_content.split("@")[1];
 			}
 

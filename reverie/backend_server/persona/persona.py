@@ -57,7 +57,7 @@ OCCUPIABLE_OBJECTS = {
 }
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
-from persona import emotions, needs
+from persona import emotions, money, needs
 from persona.memory_structures.scratch import Scratch
 from persona.memory_structures.spatial_memory import MemoryTree
 from persona.prompt_template.claude_structure import StepResponse, UnifiedPersonaClient
@@ -249,7 +249,13 @@ class Persona:
             step_response, maze, personas, nearby_personas
         )
 
+        if self.scratch.player_heard:
+            # The visitor gets whatever was said back; they are not on the map
+            self.scratch.player_reply = step_response.social.conversation_line or "(cevap vermedi)"
+            self.scratch.player_heard = []
         emotions.feel(self, step_response.feelings)
+        if step_response.social.wants_to_talk and step_response.social.target:
+            emotions.acted_on(self, step_response.social.target)
 
         # Check if persona is going to sleep - trigger compaction
         if step_response.action:
@@ -288,7 +294,9 @@ class Persona:
 
         # A body need just turned critical - let the LLM react to it
         needs.update(self.scratch)
-        if needs.urgent(self.scratch):
+        money.update(self.scratch)
+        if (needs.urgent(self.scratch) or emotions.new_urges(self)
+                or self.scratch.player_inbox):
             self.scratch.planned_path = []
             self.scratch.act_path_set = False
             return None

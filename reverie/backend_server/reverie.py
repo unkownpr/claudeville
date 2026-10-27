@@ -22,7 +22,7 @@ from flask import Flask, jsonify, request
 
 import cli_interface as cli
 from maze import Maze
-from persona.prompt_template.claude_structure import _run_async
+from persona.prompt_template.claude_structure import _run_async, over_budget, spent_usd
 from utils import (
     debug,
     fs_storage,
@@ -31,7 +31,7 @@ from utils import (
     fs_temp_storage,
 )
 
-from persona import emotions
+from persona import emotions, money
 from persona.persona import Persona
 
 
@@ -242,6 +242,8 @@ class ReverieServer:
 
             self.personas[persona_name] = curr_persona
             self.personas_tile[persona_name] = (p_x, p_y)
+            for place in curr_persona.scratch.job.get("owns", []):
+                money.OWNERS[place] = persona_name
             self.maze.tiles[p_y][p_x]["events"].add(
                 curr_persona.scratch.get_curr_event_and_desc()
             )
@@ -326,6 +328,18 @@ class ReverieServer:
                 }
             )
 
+        @self.flask_app.route("/player_say", methods=["POST"])
+        def handle_player_say():
+            """A visitor (the player) says something to a persona: {target, text, name}."""
+            data = request.get_json() or {}
+            persona = self.personas.get(data.get("target", ""))
+            text = str(data.get("text", "")).strip()[:500]
+            if persona is None or not text:
+                return jsonify({"error": "unknown target or empty text"}), 400
+            name = str(data.get("name") or "Ziyaretçi").strip()[:40]
+            persona.scratch.player_inbox.append((name, text))
+            return jsonify({"status": "queued"})
+
         @self.flask_app.route("/save", methods=["POST"])
         def handle_save():
             """Save simulation state."""
@@ -339,6 +353,16 @@ class ReverieServer:
             Request body: {"steps": N} where N is number of steps to simulate.
             Returns immediately after queueing the steps.
             """
+            if over_budget():
+                return jsonify(
+                    {
+                        "status": "budget",
+                        "message": f"Budget reached: ${spent_usd():.2f} spent",
+                        "current_step": self.step,
+                        "queued_movements": len(self._pending_movements),
+                    }
+                )
+
             # Check if a step is already in progress (non-blocking)
             if not self._step_lock.acquire(blocking=False):
                 # Step already running - return current state without running more
@@ -406,6 +430,11 @@ class ReverieServer:
                             pass
             return jsonify({"saves": saves})
 
+    def _take_player_reply(self, name):
+        persona = self.personas[name]
+        reply, persona.scratch.player_reply = persona.scratch.player_reply, None
+        return reply
+
     def _process_step(self, data):
         """
         Process one simulation step. This is the core logic extracted from
@@ -421,6 +450,14 @@ class ReverieServer:
 
         Thread-safe: Uses _step_lock to prevent concurrent processing.
         """
+        if over_budget():
+            if not getattr(self, "_budget_warned", False):
+                self._budget_warned = True
+                cli.print_warning(
+                    f"Budget reached: ${spent_usd():.2f} spent. Raise "
+                    "CLAUDEVILLE_BUDGET_USD and restart to continue."
+                )
+            return {"persona": {}, "meta": {"budget_exceeded": True}}
         with self._step_lock:
             return self._process_step_unlocked(data)
 
@@ -492,6 +529,8 @@ class ReverieServer:
                     "chat": chat,
                     "had_action": had_llm_call,
                     "mood": emotions.mood(self.personas[name]),
+                    "money": round(self.personas[name].scratch.money),
+                    "player_reply": self._take_player_reply(name),
                 }
                 self.personas_tile[name] = next_tile
                 handled_personas.add(name)
@@ -560,6 +599,8 @@ class ReverieServer:
                 "chat": chat,
                 "had_action": had_llm_call,  # Mark individual persona's LLM status
                 "mood": emotions.mood(self.personas[name]),
+                "money": round(self.personas[name].scratch.money),
+                "player_reply": self._take_player_reply(name),
             }
             # Update backend position state with new tile
             self.personas_tile[name] = next_tile

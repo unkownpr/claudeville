@@ -32,10 +32,38 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import ResultMessage
 
 import cli_interface as cli
-from persona import emotions, needs
+from persona import emotions, money, needs
 
 if TYPE_CHECKING:
     from persona.persona import Persona
+
+# Spend guard: the sim stops calling Claude once this many USD are spent.
+BUDGET_USD = float(os.environ.get("CLAUDEVILLE_BUDGET_USD", "1"))
+_spent_usd = 0.0
+_session_cost_seen: dict[str, float] = {}  # total_cost_usd is cumulative per session
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+def spent_usd() -> float:
+    return _spent_usd
+
+
+def over_budget() -> bool:
+    return _spent_usd >= BUDGET_USD
+
+
+def _record_cost(persona_name: str, session_total: float | None) -> None:
+    global _spent_usd
+    if session_total is None:
+        return
+    seen = _session_cost_seen.get(persona_name, 0.0)
+    # A smaller total means a fresh session (after compaction)
+    _spent_usd += session_total - seen if session_total >= seen else session_total
+    _session_cost_seen[persona_name] = session_total
+
 
 # ============================================================================
 # #####################[SECTION 1: CONFIGURATION] ############################
@@ -443,7 +471,26 @@ def build_step_prompt(
 
     needs.update(scratch)
     body_str = needs.describe(scratch.needs)
+    money.update(scratch)
+    money_str = money.describe(scratch)
     feel_str = emotions.describe(persona) or "nothing special"
+    urges = emotions.urge_lines(persona)
+    if urges:
+        feel_str += "\nUrges:\n" + "\n".join(f"- {u}" for u in urges)
+
+    # A visitor (the player) talking to this persona
+    visitor_section = ""
+    if scratch.player_inbox:
+        scratch.player_heard = scratch.player_inbox
+        scratch.player_inbox = []
+        said = "\n".join(f'{who}: "{text}"' for who, text in scratch.player_heard)
+        visitor_section = f"""
+=== A VISITOR TALKS TO YOU ===
+A visitor from out of town has walked up to you and is talking to you:
+{said}
+Answer them in "social.conversation_line" (set "target" to null). Answer as
+yourself - you do not know this person unless they tell you who they are.
+"""
 
     # Format perceptions
     if perceptions:
@@ -637,13 +684,14 @@ Only set "continuing": false with a new action if you have a compelling reason t
 CURRENT LOCATION: {current_sector} > {current_arena}
 CURRENT ACTIVITY: {current_action}{action_context}
 YOUR BODY: you feel {body_str}
+YOUR MONEY: {money_str}
 
 === HOW YOU FEEL INSIDE (let it colour you, never recite it) ===
 {feel_str}
 
 === PERCEPTIONS ===
 {perception_str}
-
+{visitor_section}
 === NEARBY PEOPLE (can talk) ===
 {nearby_str}{in_sight_str}
 
@@ -987,6 +1035,8 @@ class UnifiedPersonaClient:
         self, prompt: str, timeout: float = 120.0
     ) -> tuple[str, dict[str, Any] | None]:
         """Send a prompt and return (response_text, usage_stats)."""
+        if over_budget():
+            raise BudgetExceeded(f"${_spent_usd:.2f} of ${BUDGET_USD:.2f} spent")
         if DEBUG_VERBOSITY >= 2:
             print(f"    {self.persona_name}: getting client...", flush=True)
         client = await self._get_or_create_client()
@@ -1016,6 +1066,7 @@ class UnifiedPersonaClient:
                 if isinstance(message, ResultMessage):
                     result_text = message.result or ""
                     usage = message.usage
+                    _record_cost(self.persona_name, message.total_cost_usd)
                     if DEBUG_VERBOSITY >= 2:
                         print(
                             f"    {self.persona_name}: got result ({len(result_text)} chars)",
