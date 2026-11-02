@@ -319,12 +319,21 @@ class ReverieServer:
         @self.flask_app.route("/status", methods=["GET"])
         def handle_status():
             """Return current simulation status."""
+            # A reloaded page spawns sprites here. Steps still queued are
+            # animated next, so start from the oldest one, not the newest tile.
+            with self._movements_lock:
+                pending = self._pending_movements[0] if self._pending_movements else None
+            if pending:
+                tiles = {n: list(p["movement"]) for n, p in pending["persona"].items()}
+            else:
+                tiles = {n: list(t) for n, t in self.personas_tile.items()}
             return jsonify(
                 {
                     "sim_code": self.sim_code,
                     "step": self.step,
                     "curr_time": self.curr_time.strftime("%B %d, %Y, %H:%M:%S"),
                     "personas": list(self.personas.keys()),
+                    "personas_tile": tiles,
                 }
             )
 

@@ -160,6 +160,16 @@ class HomePositionsTest(InRunDir):
         resp = Client().get("/replay/sim/7/")
         self.assertEqual(resp.context["persona_init_pos"], [[PERSONA, 50, 60]])
 
+    def test_home_prefers_live_backend_tiles_over_saved_meta(self):
+        # meta.json holds the last save; a reload must spawn at the live tile
+        self.make_run("sim", tiles={PERSONA: [50, 60]})
+        status = backend_reply(
+            {"sim_code": "sim", "step": 7, "personas_tile": {PERSONA: [51, 60], "Ghost": [1, 1]}}
+        )
+        with mock.patch.object(views.requests, "get", return_value=status):
+            resp = Client().get("/simulator_home")
+        self.assertEqual(resp.context["persona_init_pos"], [[PERSONA, 51, 60]])
+
     def test_legacy_run_falls_back_to_newest_environment_file(self):
         env = {"0": {PERSONA: {"x": 1, "y": 1}}, "12": {PERSONA: {"x": 9, "y": 8}}}
         self.make_run("sim", env=env)

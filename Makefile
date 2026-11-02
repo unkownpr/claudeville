@@ -3,7 +3,25 @@ SHELL := /bin/bash
 RUN := docker compose run --rm -T --no-deps claudeville
 PY_CHANGED = $(shell { git diff --name-only HEAD -- '*.py'; git ls-files -o --exclude-standard -- '*.py'; } | sort -u)
 
-.PHONY: olc qa test
+.PHONY: olc qa test replay
+
+# replay: Django + reverie/replay_backend.py (recorded steps, no Claude) in a
+# detached container. Run dir must be under environment/frontend_server/storage/runs.
+# Stop: docker rm -f $(REPLAY_NAME)
+REPLAY_PROJECT ?= $(notdir $(CURDIR))
+REPLAY_NAME ?= $(REPLAY_PROJECT)-replay
+REPLAY_PORT ?= 8765
+REPLAY_RUN ?= base_the_ville_isabella_maria_klaus_20261102_195923
+REPLAY_START ?= 1170
+# Slow step production like real Claude steps: REPLAY_ARGS="--loop --sim-delay 0.6"
+REPLAY_ARGS ?= --loop
+replay:
+	@docker compose -p $(REPLAY_PROJECT) run --rm -d --no-deps --name $(REPLAY_NAME) \
+	  --publish 127.0.0.1:$(REPLAY_PORT):8000 claudeville sh -c 'cd environment/frontend_server && \
+	  python manage.py migrate --run-syncdb >/dev/null 2>&1; \
+	  python manage.py runserver 0.0.0.0:8000 >/tmp/django.log 2>&1 & \
+	  exec python /app/reverie/replay_backend.py storage/runs/$(REPLAY_RUN) --start $(REPLAY_START) $(REPLAY_ARGS)' >/dev/null
+	@echo "replay: http://127.0.0.1:$(REPLAY_PORT)/simulator_home  (durdur: docker rm -f $(REPLAY_NAME))"
 
 olc:
 	@set -eo pipefail; \
