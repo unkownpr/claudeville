@@ -316,6 +316,7 @@
     var retrieve_xobj = new XMLHttpRequest();
     retrieve_xobj.overrideMimeType("application/json");
     retrieve_xobj.open('POST', "{% url 'path_tester_update' %}", true);
+    retrieve_xobj.setRequestHeader("X-CSRFToken", "{{ csrf_token }}");
     retrieve_xobj.send(json);
     // Finally, we update the phase variable to start the "udpate" process.
     // Now that we sent all persona locations to the backend server, we need

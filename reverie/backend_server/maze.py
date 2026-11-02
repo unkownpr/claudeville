@@ -328,17 +328,19 @@ class Maze:
                 nearby_tiles += [(i, j)]
         return nearby_tiles
 
-    def _is_wall(self, x, y):
+    def _is_wall(self, x, y, room=None):
         """
         Check if a tile is a wall (blocks line of sight).
 
-        Distinguishes between actual walls and furniture/counters:
-        - Tiles with collision=True AND empty arena are walls (outer walls)
-        - Tiles with collision=True BUT inside an arena are furniture (counters, tables)
-        - Furniture blocks pathing but NOT line of sight
+        A collision tile tagged with an arena is furniture (counter, table)
+        only for viewers who both stand in that same room. For anyone else it
+        is a wall: on this map apartment walls, even several tiles thick,
+        carry the room's arena. A collision tile with no arena is always a
+        wall.
 
         INPUT:
           x, y: Tile coordinates
+          room: (sector, arena) shared by both viewers, or None
         OUTPUT:
           True if tile is an opaque wall, False otherwise
         """
@@ -348,19 +350,19 @@ class Maze:
         tile = self.tiles[y][x]
         if not tile.get("collision"):
             return False  # Not a collision tile at all
-
-        # Collision tile - check if it's inside an arena (furniture) or outside (wall)
-        # Tiles with an arena set are inside a room = furniture/counter
-        # Tiles with empty arena are outside walls
-        arena = tile.get("arena", "")
-        return arena == ""  # Empty arena = wall, non-empty = furniture
+        if room and tile.get("arena") and (tile.get("sector"), tile["arena"]) == room:
+            return False  # Furniture inside the viewers' own room
+        return True
 
     def has_line_of_sight(self, tile1, tile2):
         """
         Check if there's a clear line of sight between two tiles (no walls).
 
         Uses Bresenham's line algorithm to trace tiles between the two points.
-        Only actual walls block sight - furniture/counters inside arenas do not.
+        Furniture blocks sight only between different rooms (see _is_wall).
+        A diagonal step between two walls (a sealed corner) blocks too. The
+        line is always traced from the smaller tile so the result is
+        order-independent.
 
         INPUT:
           tile1: First tile coordinate (x, y)
@@ -368,8 +370,8 @@ class Maze:
         OUTPUT:
           True if there's a clear line of sight, False if blocked by walls
         """
-        x1, y1 = tile1
-        x2, y2 = tile2
+        x1, y1 = min(tuple(tile1), tuple(tile2))
+        x2, y2 = max(tuple(tile1), tuple(tile2))
 
         dx = abs(x2 - x1)
         dy = abs(y2 - y1)
@@ -377,10 +379,17 @@ class Maze:
         sy = 1 if y1 < y2 else -1
         err = dx - dy
 
+        if self._is_wall(x1, y1) or self._is_wall(x2, y2):
+            return False
+        a, b = self.tiles[y1][x1], self.tiles[y2][x2]
+        room = (a.get("sector"), a.get("arena"))
+        if not a.get("arena") or room != (b.get("sector"), b.get("arena")):
+            room = None
+
         x, y = x1, y1
         while True:
             # Check if current tile is a wall (not furniture)
-            if self._is_wall(x, y):
+            if self._is_wall(x, y, room):
                 return False
 
             # Reached destination
@@ -388,10 +397,18 @@ class Maze:
                 break
 
             e2 = 2 * err
-            if e2 > -dy:
+            step_x, step_y = e2 > -dy, e2 < dx
+            if (
+                step_x
+                and step_y
+                and self._is_wall(x + sx, y, room)
+                and self._is_wall(x, y + sy, room)
+            ):
+                return False  # Squeezing through a sealed wall corner
+            if step_x:
                 err -= dy
                 x += sx
-            if e2 < dx:
+            if step_y:
                 err += dx
                 y += sy
 

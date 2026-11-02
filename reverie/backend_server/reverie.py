@@ -386,10 +386,24 @@ class ReverieServer:
                     environment[persona_name] = {"x": tile[0], "y": tile[1]}
 
                 # Run the steps (movements get queued automatically)
+                steps_run = 0
                 for i in range(num_steps):
+                    # Budget can be crossed mid-batch; stop instead of running
+                    # steps in which every persona move fails.
+                    if over_budget():
+                        return jsonify(
+                            {
+                                "status": "budget",
+                                "message": f"Budget reached: ${spent_usd():.2f} spent",
+                                "steps_run": steps_run,
+                                "current_step": self.step,
+                                "queued_movements": len(self._pending_movements),
+                            }
+                        )
                     # Print step header like CLI does
                     cli.print_step_start(self.step, self.curr_time)
                     self._process_step_unlocked({"environment": environment})
+                    steps_run += 1
                     # Update environment for next step
                     for persona_name in self.personas:
                         tile = self.personas_tile[persona_name]
@@ -398,7 +412,7 @@ class ReverieServer:
                 return jsonify(
                     {
                         "status": "ok",
-                        "steps_run": num_steps,
+                        "steps_run": steps_run,
                         "current_step": self.step,
                         "queued_movements": len(self._pending_movements),
                     }
@@ -558,12 +572,14 @@ class ReverieServer:
                 had_llm_call,
             )
 
+        remaining_names = [
+            name for name in self.personas if name not in handled_personas
+        ]
+
         async def run_remaining_personas():
             """Run remaining personas (not handled by sequential initiative) in parallel."""
             tasks = [
-                run_persona_move(name, persona)
-                for name, persona in self.personas.items()
-                if name not in handled_personas
+                run_persona_move(name, self.personas[name]) for name in remaining_names
             ]
             return await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -587,10 +603,19 @@ class ReverieServer:
         # Track if any persona had an LLM call (new action)
         any_llm_call = False
         active_personas = []  # Track which personas made LLM decisions
-        for result in results:
-            # Skip exceptions (already logged above)
+        for name, result in zip(remaining_names, results):
             if isinstance(result, Exception):
-                continue
+                # Already logged above. The frontend expects an entry for
+                # every persona, so a failed move keeps the persona in place.
+                persona = self.personas[name]
+                result = (
+                    name,
+                    self.personas_tile[name],
+                    persona.scratch.act_pronunciatio or "💭",
+                    persona.scratch.act_description or f"{name} is idle",
+                    persona.scratch.chat,
+                    False,
+                )
             name, next_tile, pronunciatio, description, chat, had_llm_call = result
             movements["persona"][name] = {
                 "movement": next_tile,
@@ -750,6 +775,9 @@ class ReverieServer:
             List of move results for all personas in encounter pairs.
         """
         results = []
+        # A persona can sit in several pairs (three people meeting at once);
+        # it must still move (or be held in place) at most once per step.
+        moved = set()
 
         for pair in encounter_pairs:
             name_a, name_b = pair  # Already sorted alphabetically
@@ -760,33 +788,42 @@ class ReverieServer:
             else:
                 first, second = name_b, name_a
 
+            if first in moved and second in moved:
+                continue
+
             cli.print_info(f"  New encounter: {first} has initiative over {second}")
 
-            # Run first persona's move
             persona_first = self.personas[first]
             try:
-                (
-                    next_tile,
-                    pronunciatio,
-                    description,
-                    had_llm_call,
-                ) = await persona_first.move(
-                    self.maze,
-                    self.personas,
-                    self.personas_tile,
-                    self.personas_tile[first],
-                    self.curr_time,
-                )
-                results.append(
+                # Run first persona's move unless an earlier pair already did
+                if first not in moved:
+                    moved.add(first)
                     (
-                        first,
                         next_tile,
                         pronunciatio,
                         description,
-                        persona_first.scratch.chat,
                         had_llm_call,
+                    ) = await persona_first.move(
+                        self.maze,
+                        self.personas,
+                        self.personas_tile,
+                        self.personas_tile[first],
+                        self.curr_time,
                     )
-                )
+                    results.append(
+                        (
+                            first,
+                            next_tile,
+                            pronunciatio,
+                            description,
+                            persona_first.scratch.chat,
+                            had_llm_call,
+                        )
+                    )
+
+                if second in moved:
+                    continue
+                moved.add(second)
 
                 # Check if first persona initiated conversation with second
                 first_initiated = (
@@ -1255,7 +1292,6 @@ class ReverieServer:
     def start_http_server(self):
         """Start the Flask HTTP server in a background thread."""
         import logging
-        import os
         import sys
 
         # Suppress Flask/Werkzeug output completely
@@ -1263,25 +1299,20 @@ class ReverieServer:
         log.setLevel(logging.ERROR)
         log.disabled = True
 
-        # Redirect Flask's startup message to devnull
+        # Suppress Flask's startup banner
         cli_module = sys.modules.get("flask.cli")
         if cli_module:
             cli_module.show_server_banner = lambda *args, **kwargs: None
 
         def run_flask():
-            # Suppress startup messages
-            with open(os.devnull, "w") as devnull:
-                old_stderr = sys.stderr
-                sys.stderr = devnull
-                try:
-                    self.flask_app.run(
-                        host="127.0.0.1",
-                        port=BACKEND_PORT,
-                        threaded=True,
-                        use_reloader=False,
-                    )
-                finally:
-                    sys.stderr = old_stderr
+            # Don't redirect sys.stderr here: it is process-wide and would
+            # swallow every traceback printed by other threads.
+            self.flask_app.run(
+                host="127.0.0.1",
+                port=BACKEND_PORT,
+                threaded=True,
+                use_reloader=False,
+            )
 
         self.flask_thread = threading.Thread(target=run_flask, daemon=True)
         self.flask_thread.start()
@@ -1292,12 +1323,20 @@ class ReverieServer:
         Save all Reverie progress -- this includes Reverie's global state as well
         as all the personas.
 
+        Waits for any running step: a step mutates the memory dicts that
+        json.dump streams, and meta/scratch must come from the same step.
+
         INPUT
           None
         OUTPUT
           None
           * Saves all relevant data to the designated memory directory
         """
+        with self._step_lock:
+            self._save_unlocked()
+
+    def _save_unlocked(self):
+        """Write meta and persona state (must hold _step_lock)."""
         # <sim_folder> points to the current simulation folder.
         sim_folder = f"{fs_storage}/{self.sim_code}"
 
@@ -1314,14 +1353,15 @@ class ReverieServer:
         reverie_meta["persona_tiles"] = {
             name: list(tile) for name, tile in self.personas_tile.items()
         }
-        reverie_meta_f = f"{sim_folder}/reverie/meta.json"
-        with open(reverie_meta_f, "w") as outfile:
-            outfile.write(json.dumps(reverie_meta, indent=2))
-
-        # Save the personas.
+        # Save the personas first: meta.json is written last so a failing
+        # persona save cannot leave meta (step, time, tiles) ahead of them.
         for persona_name, persona in self.personas.items():
             save_folder = f"{sim_folder}/personas/{persona_name}/bootstrap_memory"
             persona.save(save_folder)
+
+        reverie_meta_f = f"{sim_folder}/reverie/meta.json"
+        with open(reverie_meta_f, "w") as outfile:
+            outfile.write(json.dumps(reverie_meta, indent=2))
 
     def start_path_tester_server(self):
         """
@@ -1488,6 +1528,7 @@ class ReverieServer:
                 elif cmd == "discard":
                     cli.print_warning("Discarding simulation and deleting all data...")
                     shutil.rmtree(sim_folder)
+                    forget_last_simulation(self.sim_code)
                     break
 
                 elif cmd.startswith("run"):
@@ -1599,6 +1640,7 @@ class ReverieServer:
 
                 elif cmd == "start path tester mode":
                     shutil.rmtree(sim_folder)
+                    forget_last_simulation(self.sim_code)
                     self.start_path_tester_server()
 
                 else:
@@ -1637,6 +1679,21 @@ def save_local_config(config, config_path):
         json.dump(config, f, indent=2)
 
 
+def forget_last_simulation(sim_code):
+    """Drop a deleted run from local_config so it isn't offered as "continue"."""
+    config, config_path = load_local_config()
+    if config.get("last_simulation") == sim_code:
+        config["last_simulation"] = None
+        save_local_config(config, config_path)
+
+
+def existing_last_simulation(last_sim):
+    """Return last_sim only if its run folder still exists (else None)."""
+    if last_sim and os.path.exists(f"{fs_storage_runs}/{last_sim}"):
+        return last_sim
+    return None
+
+
 def generate_simulation_name(fork_name):
     """Generate a new simulation name based on fork name + timestamp."""
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1644,27 +1701,24 @@ def generate_simulation_name(fork_name):
 
 
 if __name__ == "__main__":
-    import sys
-
     # Load local config
     config, config_path = load_local_config()
     default_fork = config.get("default_fork", "the_ville_isabella_maria_klaus")
-    last_sim = config.get("last_simulation")
+    # A run deleted outside `discard` must not be offered as "continue"
+    last_sim = existing_last_simulation(config.get("last_simulation"))
 
     # Show startup menu
     cli.print_startup_menu(default_fork, last_sim)
 
     choice = input(cli.c("  > ", cli.Colors.BRIGHT_BLACK)).strip().lower()
 
+    if choice in ["c", "continue"] and not last_sim:
+        cli.print_warning("No previous simulation to continue; starting a new one.")
+        choice = ""
+
     if choice in ["c", "continue"]:
-        if not last_sim:
-            cli.print_error("No previous simulation to continue.")
-            sys.exit(1)
         target = last_sim
         target_folder = f"{fs_storage_runs}/{target}"
-        if not os.path.exists(target_folder):
-            cli.print_error(f"Simulation '{target}' not found.")
-            sys.exit(1)
         # Load the existing simulation's meta to get its fork
         meta_file = f"{target_folder}/reverie/meta.json"
         with open(meta_file) as json_file:

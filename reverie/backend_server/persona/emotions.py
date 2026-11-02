@@ -47,6 +47,10 @@ def mind(persona):
             },
             clock=lambda: _now(persona),
         )
+        # limbic.db is written every step, scratch only on save: a resumed run
+        # can start behind the stored state, and limbic never advances backwards
+        st = _minds[name].state
+        st.t = min(st.t, _now(persona))
     return _minds[name]
 
 
@@ -60,19 +64,38 @@ def describe(persona, interlocutor=None):
     return "\n".join(keep).strip()
 
 
-def feel(persona, feelings):
-    """Feed the persona's own appraisals into limbic; malformed items are skipped."""
+def feel(persona, feelings, present=(), visitors=()):
+    """Feed the persona's own appraisals into limbic; malformed items are skipped.
+
+    present: townspeople with the persona right now; visitors: out-of-town
+    people talking to them. Only a feeling about one of them is contact; a
+    feeling about anyone or anything else is just a thought.
+    """
     m = mind(persona)
+    now = _now(persona)
+    here = set(present) | set(visitors)
     for item in feelings or []:
         if not isinstance(item, dict):
             continue
+        target = item.get("target")
+        target = str(target).strip() if isinstance(target, str) else ""
+        absent = target not in here
+        rel = m.state.relationships.get(target)
+        kept = (rel["last_seen"], rel.get("interactions", 0)) if absent and rel else None
+        if absent:
+            item = {**item, "interaction": False}
         try:
-            m.feel(item, now=_now(persona), speaker=item.get("target"))
+            m.feel(item, now=now, speaker=None if absent else target)
         except (TypeError, ValueError):
             continue
-        if item.get("target"):
+        if kept:
+            # limbic stamps last_seen for any target; missing someone must not
+            rel["last_seen"], rel["interactions"] = kept
+        if target in present:
             # People you have met in town are people you can go and find
-            m.note_channel(str(item["target"]), "in person", _now(persona))
+            m.note_channel(target, "in person", now)
+            if not m.state.relationships[target].get("reachable"):
+                m.set_relationship(target, reachable=True)
 
 
 def new_urges(persona):
@@ -100,10 +123,11 @@ def urge_lines(persona):
 
 
 def acted_on(persona, target):
-    """Close urges toward someone once the persona talks to them."""
+    """Close urges toward someone (or a group) once the persona talks to them."""
     m = mind(persona)
+    targets = target if isinstance(target, list) else [target]
     for it in m.intents():
-        if it["target"] == target and it["status"] == "pending":
+        if it["target"] in targets and it["status"] == "pending":
             m.claim(it["id"], _now(persona))
 
 

@@ -1,0 +1,50 @@
+"""Backend invariants the frontend (home/main_script.html) relies on.
+
+animateMovements indexes movements["persona"][name] for every persona, so a
+step must contain an entry for each persona even when a move raises.
+"""
+
+import tempfile
+import unittest
+from unittest import mock
+
+import reverie
+from tests.test_reverie_api import StepPersona, make_step_server
+
+
+class EncounterFailureKeepsEveryPersonaTest(unittest.TestCase):
+    def run_step(self, personas):
+        server = make_step_server(personas)
+        server._detect_new_encounters = lambda: [("A", "B")]
+        env = {n: {"x": t[0], "y": t[1]} for n, t in server.personas_tile.items()}
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with (
+            mock.patch.object(reverie, "fs_temp_storage", tmp.name),
+            mock.patch.object(reverie.emotions, "mood", return_value="calm"),
+            mock.patch.object(reverie.cli, "print_error"),
+            mock.patch.object(reverie.cli, "print_info"),
+            mock.patch("traceback.print_exc"),
+            mock.patch("traceback.print_exception"),
+        ):
+            return server, server._process_step_unlocked({"environment": env})
+
+    def test_second_of_encounter_fails(self):
+        # step 3 is odd: B has initiative, A moves second and fails
+        server, movements = self.run_step(
+            [StepPersona("A", fails=True), StepPersona("B")]
+        )
+        self.assertEqual(sorted(movements["persona"]), ["A", "B"])
+        self.assertEqual(tuple(movements["persona"]["A"]["movement"]), (10, 10))
+        self.assertFalse(movements["persona"]["A"]["had_action"])
+
+    def test_first_of_encounter_fails(self):
+        server, movements = self.run_step(
+            [StepPersona("A"), StepPersona("B", fails=True)]
+        )
+        self.assertEqual(sorted(movements["persona"]), ["A", "B"])
+        self.assertEqual(tuple(movements["persona"]["B"]["movement"]), (11, 10))
+
+
+if __name__ == "__main__":
+    unittest.main()

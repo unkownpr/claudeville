@@ -10,8 +10,12 @@ import re
 RISE = {"hunger": 100 / 360, "fatigue": 100 / 960, "bladder": 100 / 300}
 RELIEF = {"hunger": 100 / 30, "fatigue": 100 / 420, "bladder": 100 / 5}
 RELIEF_WORDS = {
-    "hunger": ("eat", "breakfast", "lunch", "dinner", "snack", "meal", "yemek", "kahvalt", "öğle", "akşam yemeğ", "atıştır"),
-    "fatigue": ("sleep", "nap", "go to bed", "uyu", "uyku", "yatağa"),
+    # Turkish stems are kept long: "öğle" alone is also "öğleden sonra" (afternoon),
+    # "uyu" is also "uyuyamıyor" (cannot sleep) and "uyum" (harmony).
+    "hunger": ("eat", "breakfast", "lunch", "dinner", "snack", "meal", "yemek", "kahvalt",
+               "öğle yemeğ", "öğlen yemeğ", "akşam yemeğ", "atıştır"),
+    "fatigue": ("sleep", "nap", "go to bed", "uyuyor", "uyumak", "uyumaya", "uyuyakal",
+                "uyuklu", r"uyku\b", "uykuya", "uykuda", "yatağa"),
     "bladder": ("bathroom", "toilet", "restroom", "tuvalet", "lavabo"),
 }
 FEELINGS = {
@@ -28,9 +32,13 @@ CRITICAL = LEVELS[-1]
 DEFAULT = {"hunger": 20.0, "fatigue": 10.0, "bladder": 10.0}
 
 
+def matches(words, text):
+    """Word-start match, so "eat" hits "eating" but not "theater"."""
+    return any(re.search(rf"\b{w}", text) for w in words)
+
+
 def _relieving(need, action):
-    # Word-start match, so "eat" hits "eating" but not "theater".
-    return any(re.search(rf"\b{w}", action) for w in RELIEF_WORDS[need])
+    return matches(RELIEF_WORDS[need], action)
 
 
 def update(scratch):
@@ -100,4 +108,7 @@ if __name__ == "__main__":
     s.curr_time += datetime.timedelta(hours=8)
     update(s)
     assert s.needs["fatigue"] == 0 and s.needs["hunger"] < CRITICAL
+    assert not _relieving("hunger", "öğleden sonra kütüphanede ders çalışıyor")
+    assert not _relieving("fatigue", "uyuyamıyor, dönüp duruyor")
+    assert not _relieving("fatigue", "uyum sağlamaya çalışıyor")
     print("needs ok")

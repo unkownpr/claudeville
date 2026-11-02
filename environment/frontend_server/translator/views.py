@@ -10,12 +10,17 @@ import json
 import os
 
 import requests
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.csrf import csrf_exempt
 
 # Backend server URL
 BACKEND_URL = "http://127.0.0.1:5000"
+
+# Flask /simulate runs the whole batch inline (up to 10 steps, each with
+# Claude calls that may take 120 s) before it answers; a shorter read timeout
+# reports 504 while the backend is still stepping.
+SIMULATE_TIMEOUT = (5, 1800)
 
 
 # =============================================================================
@@ -52,7 +57,6 @@ def api_status(request):
         return JsonResponse({"error": str(e)}, status=502)
 
 
-@csrf_exempt
 def api_save(request):
     """Save simulation state via backend."""
     if request.method != "POST":
@@ -66,7 +70,6 @@ def api_save(request):
         return JsonResponse({"error": str(e)}, status=502)
 
 
-@csrf_exempt
 def api_simulate(request):
     """Request simulation steps from backend."""
     if request.method != "POST":
@@ -77,7 +80,7 @@ def api_simulate(request):
         response = requests.post(
             f"{BACKEND_URL}/simulate",
             json=data,
-            timeout=60,  # LLM calls can take time
+            timeout=SIMULATE_TIMEOUT,
         )
         response.raise_for_status()
         return JsonResponse(response.json())
@@ -87,7 +90,6 @@ def api_simulate(request):
         return JsonResponse({"error": str(e)}, status=502)
 
 
-@csrf_exempt
 def api_player_say(request):
     """Pass a visitor's line to the backend."""
     if request.method != "POST":
@@ -125,6 +127,9 @@ def landing(request):
 def demo(request, sim_code, step, play_speed="2"):
     move_file = f"compressed_storage/{sim_code}/master_movement.json"
     meta_file = f"compressed_storage/{sim_code}/meta.json"
+    if not (os.path.exists(meta_file) and os.path.exists(move_file)):
+        # Produced by reverie/compress_sim_storage.py; missing for most runs
+        raise Http404(f"No compressed demo for {sim_code}")
     step = int(step)
     play_speed_opt = {"1": 1, "2": 2, "3": 4, "4": 8, "5": 16, "6": 32}
     if play_speed not in play_speed_opt:
@@ -205,44 +210,65 @@ def demo(request, sim_code, step, play_speed="2"):
     return render(request, template, context)
 
 
-def home(request):
-    f_curr_sim_code = "temp_storage/curr_sim_code.json"
-    f_curr_step = "temp_storage/curr_step.json"
-
-    if not os.path.exists(f_curr_step):
-        context = {}
-        template = "home/error_start_backend.html"
-        return render(request, template, context)
-
-    with open(f_curr_sim_code) as json_file:
-        sim_code = json.load(json_file)["sim_code"]
-
-    with open(f_curr_step) as json_file:
-        step = json.load(json_file)["step"]
-
-    # NOTE: Removed os.remove(f_curr_step) - keep file so browser refresh works
-
+def _run_personas(sim_code):
+    """Return ([[name, name_underscored], ...], {name, ...}) for a run."""
     persona_names = []
     persona_names_set = set()
-    personas_dir = f"storage/runs/{sim_code}/personas"
-    for x in os.listdir(personas_dir):
+    for x in os.listdir(f"storage/runs/{sim_code}/personas"):
         if not x.startswith("."):
             persona_names.append([x, x.replace(" ", "_")])
             persona_names_set.add(x)
+    return persona_names, persona_names_set
 
-    persona_init_pos = []
-    env_dir = f"storage/runs/{sim_code}/environment"
+
+def _persona_init_pos(sim_code, persona_names_set):
+    """
+    Start tiles as [[name, x, y], ...]. The backend saves positions in
+    reverie/meta.json["persona_tiles"] and never writes environment files, so
+    those win; the newest environment file is only a fallback for old runs.
+    """
+    run_dir = f"storage/runs/{sim_code}"
+    meta_file = f"{run_dir}/reverie/meta.json"
+    if os.path.exists(meta_file):
+        with open(meta_file) as json_file:
+            tiles = json.load(json_file).get("persona_tiles")
+        if tiles:
+            return [
+                [name, xy[0], xy[1]]
+                for name, xy in tiles.items()
+                if name in persona_names_set
+            ]
+
+    env_dir = f"{run_dir}/environment"
     file_count = [
         int(f.split(".")[0])
         for f in os.listdir(env_dir)
         if f.endswith(".json") and not f.startswith(".")
     ]
-    curr_json = f"{env_dir}/{max(file_count)}.json"
-    with open(curr_json) as json_file:
-        persona_init_pos_dict = json.load(json_file)
-        for key, val in persona_init_pos_dict.items():
-            if key in persona_names_set:
-                persona_init_pos += [[key, val["x"], val["y"]]]
+    with open(f"{env_dir}/{max(file_count)}.json") as json_file:
+        env = json.load(json_file)
+    return [
+        [key, val["x"], val["y"]] for key, val in env.items() if key in persona_names_set
+    ]
+
+
+def home(request):
+    # Ask the backend instead of trusting temp_storage/curr_step.json: that
+    # file outlives the backend process and may name a deleted run.
+    try:
+        response = requests.get(f"{BACKEND_URL}/status", timeout=3)
+        response.raise_for_status()
+        status = response.json()
+        sim_code = status["sim_code"]
+        step = status["step"]
+    except (requests.RequestException, ValueError, KeyError):
+        return render(request, "home/error_start_backend.html", {})
+
+    if not os.path.isdir(f"storage/runs/{sim_code}/personas"):
+        return render(request, "home/error_start_backend.html", {})
+
+    persona_names, persona_names_set = _run_personas(sim_code)
+    persona_init_pos = _persona_init_pos(sim_code, persona_names_set)
 
     context = {
         "sim_code": sim_code,
@@ -259,27 +285,8 @@ def replay(request, sim_code, step):
     sim_code = sim_code
     step = int(step)
 
-    persona_names = []
-    persona_names_set = set()
-    personas_dir = f"storage/runs/{sim_code}/personas"
-    for x in os.listdir(personas_dir):
-        if not x.startswith("."):
-            persona_names.append([x, x.replace(" ", "_")])
-            persona_names_set.add(x)
-
-    persona_init_pos = []
-    env_dir = f"storage/runs/{sim_code}/environment"
-    file_count = [
-        int(f.split(".")[0])
-        for f in os.listdir(env_dir)
-        if f.endswith(".json") and not f.startswith(".")
-    ]
-    curr_json = f"{env_dir}/{max(file_count)}.json"
-    with open(curr_json) as json_file:
-        persona_init_pos_dict = json.load(json_file)
-        for key, val in persona_init_pos_dict.items():
-            if key in persona_names_set:
-                persona_init_pos += [[key, val["x"], val["y"]]]
+    persona_names, persona_names_set = _run_personas(sim_code)
+    persona_init_pos = _persona_init_pos(sim_code, persona_names_set)
 
     context = {
         "sim_code": sim_code,

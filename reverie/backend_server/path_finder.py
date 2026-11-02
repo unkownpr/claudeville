@@ -6,6 +6,7 @@ File: path_finder.py
 Description: Implements PathFinder class for generative agents path finding.
 """
 
+from collections import deque
 from typing import Optional
 
 import numpy as np
@@ -45,7 +46,7 @@ class PathFinder:
 
         Returns:
             List of (x, y) coordinate tuples forming the path from start to end.
-            Returns path with just the start if no path exists.
+            Returns [] if no path exists.
         """
         # Convert from (x, y) to internal (row, col) format
         internal_start = (start[1], start[0])
@@ -67,17 +68,16 @@ class PathFinder:
         Returns:
             Tuple of (path, target_reached) where path is the list of coordinates
             and target_reached is the coordinate that was reached.
-            Returns ([], None) if no valid targets.
+            Returns ([], None) if no target is reachable.
         """
-        if not targets:
-            return ([], None)
-
         closest_target = None
-        shortest_path = None
+        shortest_path = []
 
         for target in targets:
             path = self.find_path(start, target)
-            if shortest_path is None or len(path) < len(shortest_path):
+            if not path:
+                continue  # unreachable target
+            if not shortest_path or len(path) < len(shortest_path):
                 shortest_path = path
                 closest_target = target
 
@@ -109,7 +109,8 @@ class PathFinder:
             end: Ending coordinate as (row, col) tuple
 
         Returns:
-            List of (row, col) coordinate tuples forming the path
+            List of (row, col) coordinate tuples forming the path, or [] if
+            end is unreachable.
         """
         # Build collision map (1 = blocked, 0 = passable)
         collision_map = []
@@ -136,12 +137,23 @@ class PathFinder:
         start_row, start_col = start
         distance_map[start_row][start_col] = 1
 
-        # Wave propagation with iteration limit
-        step = 0
-        max_iterations = 150
-        while distance_map[end[0]][end[1]] == 0 and step < max_iterations:
-            step += 1
-            self._propagate_wave(collision_map, distance_map, step)
+        # Breadth-first wave over the whole reachable area (no length cap)
+        queue = deque([start])
+        while queue and distance_map[end[0]][end[1]] == 0:
+            i, j = queue.popleft()
+            step = distance_map[i][j]
+            for ni, nj in ((i - 1, j), (i, j - 1), (i + 1, j), (i, j + 1)):
+                if (
+                    0 <= ni < len(distance_map)
+                    and 0 <= nj < len(distance_map[ni])
+                    and distance_map[ni][nj] == 0
+                    and collision_map[ni][nj] == 0
+                ):
+                    distance_map[ni][nj] = step + 1
+                    queue.append((ni, nj))
+
+        if distance_map[end[0]][end[1]] == 0:
+            return []  # end is unreachable
 
         # Trace path back from end to start
         row, col = end
@@ -178,46 +190,6 @@ class PathFinder:
 
         path.reverse()
         return path
-
-    def _propagate_wave(
-        self, collision_map: list, distance_map: list, step: int
-    ) -> None:
-        """
-        Propagate the distance wave one step outward.
-
-        Args:
-            collision_map: 2D list where 1 = blocked, 0 = passable
-            distance_map: 2D list of distances from start
-            step: Current step number in wave propagation
-        """
-        for i in range(len(distance_map)):
-            for j in range(len(distance_map[i])):
-                if distance_map[i][j] == step:
-                    # Propagate to adjacent unvisited, passable cells
-                    if (
-                        i > 0
-                        and distance_map[i - 1][j] == 0
-                        and collision_map[i - 1][j] == 0
-                    ):
-                        distance_map[i - 1][j] = step + 1
-                    if (
-                        j > 0
-                        and distance_map[i][j - 1] == 0
-                        and collision_map[i][j - 1] == 0
-                    ):
-                        distance_map[i][j - 1] = step + 1
-                    if (
-                        i < len(distance_map) - 1
-                        and distance_map[i + 1][j] == 0
-                        and collision_map[i + 1][j] == 0
-                    ):
-                        distance_map[i + 1][j] = step + 1
-                    if (
-                        j < len(distance_map[i]) - 1
-                        and distance_map[i][j + 1] == 0
-                        and collision_map[i][j + 1] == 0
-                    ):
-                        distance_map[i][j + 1] = step + 1
 
     @staticmethod
     def closest_coordinate(curr: tuple, target_list: list) -> Optional[tuple]:

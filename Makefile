@@ -18,5 +18,5 @@ test:
 qa:
 	@set -eo pipefail; \
 	$(RUN) sh -c 'python -m compileall -q reverie environment/frontend_server >/dev/null && ruff check --quiet reverie environment/frontend_server/translator && \
-	  cd reverie/backend_server && python -m unittest discover -s tests -t . 2>&1 | tail -4'; \
+	  cd reverie/backend_server && { python -m unittest discover -s tests -t . >/tmp/qa.log 2>&1; rc=$$?; tail -4 /tmp/qa.log; exit $$rc; }'; \
 	echo "QA: GEÇTİ"

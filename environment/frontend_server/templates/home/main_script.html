@@ -10,6 +10,9 @@
 </div>
 
 <script type="text/javascript">
+	// Sent as X-CSRFToken on every POST (Django CsrfViewMiddleware).
+	const CSRF_TOKEN = "{{ csrf_token }}";
+
 	// ###########################################################################
 	// PREAMBLE
 	// ###########################################################################
@@ -216,11 +219,13 @@
 		try {
 			const response = await fetch("{% url 'api_simulate' %}", {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: { 'Content-Type': 'application/json', "X-CSRFToken": CSRF_TOKEN },
 				body: JSON.stringify({ steps: numSteps })
 			});
 			const result = await response.json();
-			if (result.status === 'ok') {
+			// 'busy': a step is already running (CLI or an earlier batch); its
+			// counters are still the backend's real state.
+			if (result.status === 'ok' || result.status === 'busy') {
 				simulatedStep = result.current_step;
 				queuedMovements = result.queued_movements;
 			} else if (result.status === 'budget') {
@@ -266,7 +271,7 @@
 		try {
 			const r = await fetch("{% url 'api_player_say' %}", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
 				body: JSON.stringify({ target, text, name })
 			});
 			if (!r.ok) addPlayerLog("Sistem", "Mesaj iletilemedi");
@@ -374,27 +379,31 @@
 			let curr_persona = personas[curr_persona_name];
 			let curr_pronunciatio = pronunciatios[curr_persona_name];
 
-			if (execute_count == execute_count_max) {
-				let curr_x = execute_movement["persona"][curr_persona_name]["movement"][0];
-				let curr_y = execute_movement["persona"][curr_persona_name]["movement"][1];
+			// A persona missing from this movement keeps its previous target
+			// instead of throwing and freezing the Phaser update loop.
+			const personaData = execute_movement["persona"][curr_persona_name];
+			if (personaData && execute_count == execute_count_max) {
+				let curr_x = personaData["movement"][0];
+				let curr_y = personaData["movement"][1];
 				movement_target[curr_persona_name] = [curr_x * tile_width, curr_y * tile_width];
 
-				let pronunciatio_content = execute_movement["persona"][curr_persona_name]["pronunciatio"];
+				let pronunciatio_content = personaData["pronunciatio"];
 				pronunciatios[curr_persona_name].setText(pronunciatio_content);
 
 				let curr_persona_name_os = curr_persona_name.replace(/ /g, "_");
-				let description_content = execute_movement["persona"][curr_persona_name]["description"];
+				let description_content = personaData["description"] || "";
 
-				document.getElementById("current_action__" + curr_persona_name_os).innerHTML = description_content.split("@")[0];
+				// LLM-authored text: textContent, never innerHTML
+				document.getElementById("current_action__" + curr_persona_name_os).textContent = description_content.split("@")[0];
 				const moodEl = document.getElementById("mood__" + curr_persona_name_os);
-				const moodText = execute_movement["persona"][curr_persona_name]["mood"];
+				const moodText = personaData["mood"];
 				if (moodEl && moodText) moodEl.textContent = moodText;
-				const playerReply = execute_movement["persona"][curr_persona_name]["player_reply"];
+				const playerReply = personaData["player_reply"];
 				if (playerReply) addPlayerLog(curr_persona_name, playerReply);
 				const moneyEl = document.getElementById("money__" + curr_persona_name_os);
-				const moneyVal = execute_movement["persona"][curr_persona_name]["money"];
+				const moneyVal = personaData["money"];
 				if (moneyEl && moneyVal !== undefined) moneyEl.textContent = moneyVal + " TL";
-				document.getElementById("target_address__" + curr_persona_name_os).innerHTML = description_content.split("@")[1];
+				document.getElementById("target_address__" + curr_persona_name_os).textContent = description_content.split("@")[1] ?? "";
 			}
 
 			if (curr_persona.body.x < movement_target[curr_persona_name][0]) {
@@ -719,9 +728,26 @@
 	}
 
 
+	// Auto-request more simulation if buffer is low and simulation is active
+	function maybeRequestSimulation() {
+	  if (simulationActive && !isSimulating && queuedMovements <= TARGET_BUFFER) {
+	    requestSimulation(BATCH_SIZE);
+	  }
+	}
+
+	let lastPausedSimRequest = 0;
+	const PAUSED_SIM_INTERVAL_MS = 1000;
+
 	function update(time, delta) {
 	  // Skip if paused or menu open (but NOT if skipping - we want to run fast during skip)
 	  if (isPaused || isMenuOpen()) {
+	    // Animation stops, but the simulation keeps buffering steps ahead
+	    // (nothing is polled, so queuedMovements stays the backend's count).
+	    const now = Date.now();
+	    if (now - lastPausedSimRequest >= PAUSED_SIM_INTERVAL_MS) {
+	      lastPausedSimRequest = now;
+	      maybeRequestSimulation();
+	    }
 	    return;
 	  }
 
@@ -763,10 +789,7 @@
 	        }
 	      }
 
-	      // Auto-request more simulation if buffer is low and simulation is active
-	      if (simulationActive && !isSimulating && queuedMovements <= TARGET_BUFFER) {
-	        requestSimulation(BATCH_SIZE);
-	      }
+	      maybeRequestSimulation();
 	    });
 	  }
 	}
@@ -901,7 +924,7 @@
 	let activeConvoId = null;
 	let lastConvoActivity = 0;  // For fade-out timer
 	let chatMinimized = false;
-	let displayedMessageKeys = new Set();  // Track which messages are already displayed
+	let displayedMessageKeys = [];  // Keys of the bubbles shown, in transcript order
 	let previousConvoIds = [];  // Track previous conversation tabs for highlighting
 
 	function updateChatPopup(movements) {
@@ -911,50 +934,59 @@
 		// Use backend's authoritative conversation groups if available
 		const backendConvos = movements.meta?.conversations || {};
 
-		// Collect all unique chat lines from all personas
-		// Key is "speaker:line", value is {speaker, line, location}
-		let allLines = new Map();
-		let firstLocation = null;
+		// A persona's chat is the transcript of its own current conversation
+		// (the backend copies a group's full transcript to every participant).
+		const chatOf = name => {
+			const data = movements.persona[name];
+			return data && data.chat && data.chat.length > 0 ? data.chat : null;
+		};
+		const locationOf = name => {
+			const data = movements.persona[name];
+			return data ? { x: data.movement[0], y: data.movement[1] } : null;
+		};
+		const toLines = chat => chat.map(([speaker, line]) => ({ speaker, line }));
 
-		for (const [name, data] of Object.entries(movements.persona)) {
-			if (data.chat && data.chat.length > 0) {
-				if (!firstLocation) {
-					firstLocation = { x: data.movement[0], y: data.movement[1] };
-				}
-				for (const [speaker, line] of data.chat) {
-					const key = `${speaker}:${line}`;
-					if (!allLines.has(key)) {
-						allLines.set(key, {
-							speaker,
-							line,
-							key,
-							location: { x: data.movement[0], y: data.movement[1] }
-						});
-					}
-				}
-			}
-		}
-
-		// Build conversation objects using backend's participant list
+		// Build conversation objects using backend's participant list; each
+		// group shows only its participants' transcript at their location.
 		let activeConvos = {};
+		const grouped = new Set();
 		for (const [groupId, groupInfo] of Object.entries(backendConvos)) {
 			if (groupInfo.participants && groupInfo.participants.length > 0) {
+				groupInfo.participants.forEach(n => grouped.add(n));
+				let source = groupInfo.participants.find(n => movements.persona[n]);
+				for (const n of groupInfo.participants) {
+					const chat = chatOf(n);
+					if (chat && (!chatOf(source) || chat.length > chatOf(source).length)) source = n;
+				}
 				activeConvos[groupId] = {
 					participants: new Set(groupInfo.participants),
-					lines: [...allLines.values()],
-					location: firstLocation || { x: 0, y: 0 }
+					lines: chatOf(source) ? toLines(chatOf(source)) : [],
+					location: locationOf(source) || { x: 0, y: 0 }
 				};
 			}
 		}
 
-		// Fallback: if no backend convos but we have chat lines, derive from speakers
-		if (Object.keys(activeConvos).length === 0 && allLines.size > 0) {
-			const speakers = new Set([...allLines.values()].map(l => l.speaker));
-			const convoId = [...speakers].sort().join('_');
+		// Personas talking outside any backend group (e.g. just saying
+		// something): one tab per distinct transcript; a transcript that is a
+		// prefix of another one (partner not synced yet) joins the longer one.
+		const loose = Object.keys(movements.persona)
+			.filter(n => !grouped.has(n) && chatOf(n))
+			.sort((a, b) => chatOf(b).length - chatOf(a).length);
+		const clusters = [];
+		for (const name of loose) {
+			const chat = chatOf(name);
+			const owner = clusters.find(c => chat.every((l, i) =>
+				c.chat[i] && c.chat[i][0] === l[0] && c.chat[i][1] === l[1]));
+			if (!owner) clusters.push({ chat, source: name });
+		}
+		for (const { chat, source } of clusters) {
+			const speakers = new Set(chat.map(([speaker]) => speaker));
+			let convoId = [...speakers].sort().join('_');
+			while (activeConvos[convoId]) convoId += '+';
 			activeConvos[convoId] = {
 				participants: speakers,
-				lines: [...allLines.values()],
-				location: firstLocation
+				lines: toLines(chat),
+				location: locationOf(source)
 			};
 		}
 
@@ -967,7 +999,7 @@
 			if (Date.now() - lastConvoActivity > 5000) {
 				chatPopup.classList.add('hidden');
 				// Clear displayed messages when chat hides (for fresh start next time)
-				displayedMessageKeys.clear();
+				displayedMessageKeys = [];
 				previousConvoIds = [];
 			}
 			return;
@@ -1049,11 +1081,12 @@
 				tab.title = [...convo.participants].join(', ');
 				tab.onclick = () => {
 					activeConvoId = convoId;
-					// Pan camera to conversation location
-					if (mainCamera) {
+					// Pan camera to the conversation's current location
+					const current = conversations[convoId] || convo;
+					if (mainCamera && current.location) {
 						mainCamera.pan(
-							convo.location.x * tile_width,
-							convo.location.y * tile_width,
+							current.location.x * tile_width,
+							current.location.y * tile_width,
 							500, 'Power2'
 						);
 					}
@@ -1084,42 +1117,46 @@
 		const convo = conversations[convoId];
 		if (!convo) {
 			chatMessages.innerHTML = '<p class="chat-empty">Şu an konuşma yok</p>';
-			displayedMessageKeys.clear();
+			displayedMessageKeys = [];
 			return;
 		}
 
-		// If conversation changed or forced rebuild, clear and rebuild
+		// Key each line by its position in the transcript, so a repeated
+		// identical line ("Tamam.") is still a separate message.
+		const keys = convo.lines.map(({ speaker, line }, i) => `${i}:${speaker}:${line}`);
+		const isContinuation = displayedMessageKeys.length <= keys.length &&
+			displayedMessageKeys.every((k, i) => k === keys[i]);
+
+		// If conversation changed, the transcript restarted, or forced rebuild: clear and rebuild
 		const currentConvoMarker = chatMessages.dataset.convoId;
-		if (currentConvoMarker !== convoId || forceRebuild) {
+		if (currentConvoMarker !== convoId || forceRebuild || !isContinuation) {
 			chatMessages.innerHTML = '';
 			chatMessages.dataset.convoId = convoId;
-			displayedMessageKeys.clear();
+			displayedMessageKeys = [];
 		}
 
-		// Add only new messages (those not in displayedMessageKeys)
+		// Add only the lines after the ones already displayed
 		let addedNew = false;
-		for (const { speaker, line, key } of convo.lines) {
-			if (!displayedMessageKeys.has(key)) {
-				displayedMessageKeys.add(key);
+		for (let i = displayedMessageKeys.length; i < convo.lines.length; i++) {
+			const { speaker, line } = convo.lines[i];
+			displayedMessageKeys.push(keys[i]);
 
-				const bubble = document.createElement('div');
-				// Only highlight as "new" if simulation is paused (skip ahead was used)
-				// When playing, messages flow naturally so no highlight needed
-				bubble.className = isPaused ? 'chat-bubble new' : 'chat-bubble';
-				bubble.innerHTML = `
-					<span class="speaker">${speaker}</span>
-					<span class="message">${line}</span>
-				`;
-				chatMessages.appendChild(bubble);
-				addedNew = true;
-
-				// If paused, keep highlight until playback resumes
-				// If playing, fade out after animation completes
-				if (!isPaused) {
-					// No highlight when playing - messages flow naturally
-				}
-				// Note: 'new' class removal when unpausing is handled in play button handler
-			}
+			const bubble = document.createElement('div');
+			// Only highlight as "new" if simulation is paused (skip ahead was used)
+			// When playing, messages flow naturally so no highlight needed
+			// Note: 'new' class removal when unpausing is handled in play button handler
+			bubble.className = isPaused ? 'chat-bubble new' : 'chat-bubble';
+			// LLM/visitor-influenced text: textContent, never innerHTML
+			const speakerEl = document.createElement('span');
+			speakerEl.className = 'speaker';
+			speakerEl.textContent = speaker;
+			const messageEl = document.createElement('span');
+			messageEl.className = 'message';
+			messageEl.textContent = line;
+			bubble.appendChild(speakerEl);
+			bubble.appendChild(messageEl);
+			chatMessages.appendChild(bubble);
+			addedNew = true;
 		}
 
 		// Only scroll if new messages were added
@@ -1184,19 +1221,22 @@
 			const result = await response.json();
 
 			if (result.saves && result.saves.length > 0) {
-				savesList.innerHTML = result.saves.map(save => `
-					<div class="save-item ${save.sim_code === sim_code ? 'current' : ''}"
-						 data-sim-code="${save.sim_code}">
-						<div>
-							<div class="save-name">${save.sim_code}</div>
-							<div class="save-info">Step ${save.step} - ${save.personas.length} personas</div>
-						</div>
-						<div class="save-info">${save.curr_time}</div>
-					</div>
-				`).join('');
-
-				// Add click handlers
-				savesList.querySelectorAll('.save-item').forEach(item => {
+				// Save names/times come from the filesystem: build nodes, set textContent
+				const div = (className, text) => {
+					const el = document.createElement('div');
+					if (className) el.className = className;
+					if (text !== undefined) el.textContent = text;
+					return el;
+				};
+				savesList.innerHTML = '';
+				for (const save of result.saves) {
+					const item = div('save-item' + (save.sim_code === sim_code ? ' current' : ''));
+					item.setAttribute('data-sim-code', save.sim_code);
+					const info = div();
+					info.appendChild(div('save-name', save.sim_code));
+					info.appendChild(div('save-info', `Step ${save.step} - ${save.personas.length} personas`));
+					item.appendChild(info);
+					item.appendChild(div('save-info', save.curr_time));
 					item.addEventListener('click', function() {
 						const saveCode = this.getAttribute('data-sim-code');
 						if (saveCode !== sim_code) {
@@ -1204,7 +1244,8 @@
 							alert('Başka bir simülasyonu yüklemek için backend o kayıtla yeniden başlatılmalı.');
 						}
 					});
-				});
+					savesList.appendChild(item);
+				}
 			} else {
 				savesList.innerHTML = '<p class="saves-loading">Kayıt bulunamadı</p>';
 			}
@@ -1219,7 +1260,10 @@
 		saveBtn.textContent = 'Kaydediliyor...';
 
 		try {
-			const response = await fetch("{% url 'api_save' %}", { method: 'POST' });
+			const response = await fetch("{% url 'api_save' %}", {
+				method: 'POST',
+				headers: { "X-CSRFToken": CSRF_TOKEN }
+			});
 			const result = await response.json();
 
 			if (result.status === 'saved') {

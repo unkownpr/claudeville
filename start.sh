@@ -12,11 +12,14 @@ cleanup() {
     echo "Shutting down Claudeville..."
     if [ -n "$FRONTEND_PID" ]; then
         kill $FRONTEND_PID 2>/dev/null || true
+        wait $FRONTEND_PID 2>/dev/null || true
     fi
-    exit 0
 }
 
-trap cleanup SIGINT SIGTERM
+# EXIT also covers `set -e` aborts (e.g. reverie.py exiting non-zero),
+# so the background Django server never outlives the script.
+trap cleanup EXIT
+trap 'exit 0' SIGINT SIGTERM
 
 echo "==========================================="
 echo "  Claudeville"
@@ -87,5 +90,3 @@ echo ""
 # Start backend (interactive)
 cd "$SCRIPT_DIR/reverie/backend_server"
 python reverie.py
-
-cleanup

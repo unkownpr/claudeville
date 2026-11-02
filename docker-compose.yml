@@ -8,6 +8,7 @@ services:
     volumes:
       - .:/app
     ports:
-      - "8000:8000"
+      # Loopback only: the API spends the Claude budget and has no auth.
+      - "127.0.0.1:8000:8000"
     stdin_open: true
     tty: true

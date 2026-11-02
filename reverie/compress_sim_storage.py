@@ -2,39 +2,46 @@
 Author: Joon Sung Park (joonspk@stanford.edu)
 
 File: compress_sim_storage.py
-Description: Compresses a simulation for replay demos.
+Description: Compresses a simulation for replay demos (/demo/<sim>/<step>/<speed>/).
+
+Reads storage/runs/<sim>/movement/<step>.json (upstream per-step format).
+Claudeville streams movements over HTTP and does not record these files, so
+only runs carrying them (e.g. imported upstream runs) can be compressed.
+
+Usage (from reverie/): python compress_sim_storage.py <sim_code>
 """
 
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
 
-# Add backend_server to path for utils import
-sys.path.insert(0, str(Path(__file__).parent / "backend_server"))
-
-from utils.file_utils import create_folder_if_not_there, find_filenames  # noqa: E402
+FRONTEND_ROOT = Path(__file__).resolve().parent.parent / "environment" / "frontend_server"
 
 
-def compress(sim_code):
-    sim_storage = f"../environment/frontend_server/storage/{sim_code}"
-    compressed_storage = f"../environment/frontend_server/compressed_storage/{sim_code}"
+def compress(sim_code, frontend_root=FRONTEND_ROOT):
+    sim_storage = f"{frontend_root}/storage/runs/{sim_code}"
+    compressed_storage = f"{frontend_root}/compressed_storage/{sim_code}"
     persona_folder = sim_storage + "/personas"
     move_folder = sim_storage + "/movement"
     meta_file = sim_storage + "/reverie/meta.json"
 
-    persona_names = []
-    for i in find_filenames(persona_folder, ""):
-        x = i.split("/")[-1].strip()
-        if x[0] != ".":
-            persona_names += [x]
+    persona_names = [x for x in os.listdir(persona_folder) if not x.startswith(".")]
 
-    max_move_count = max(
-        [
-            int(i.split("/")[-1].split(".")[0])
-            for i in find_filenames(move_folder, "json")
+    steps = []
+    if os.path.isdir(move_folder):
+        steps = [
+            int(f[: -len(".json")])
+            for f in os.listdir(move_folder)
+            if f.endswith(".json") and f[: -len(".json")].isdigit()
         ]
-    )
+    if not steps:
+        sys.exit(
+            f"No per-step movement files in {move_folder}; "
+            "this run cannot be compressed for /demo."
+        )
+    max_move_count = max(steps)
 
     persona_last_move = dict()
     master_move = dict()
@@ -68,13 +75,17 @@ def compress(sim_code):
                         "chat": i_move_dict[p]["chat"],
                     }
 
-    create_folder_if_not_there(compressed_storage)
+    os.makedirs(compressed_storage, exist_ok=True)
     with open(f"{compressed_storage}/master_movement.json", "w") as outfile:
         outfile.write(json.dumps(master_move, indent=2))
 
     shutil.copyfile(meta_file, f"{compressed_storage}/meta.json")
-    shutil.copytree(persona_folder, f"{compressed_storage}/personas/")
+    shutil.copytree(
+        persona_folder, f"{compressed_storage}/personas/", dirs_exist_ok=True
+    )
 
 
 if __name__ == "__main__":
-    compress("July1_the_ville_isabella_maria_klaus-step-3-9")
+    if len(sys.argv) != 2:
+        sys.exit("Usage: python compress_sim_storage.py <sim_code>")
+    compress(sys.argv[1])

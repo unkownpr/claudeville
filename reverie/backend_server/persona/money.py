@@ -5,18 +5,14 @@ so Isabella's cafe only makes money when people actually come.
 The persona sees the balance and a worry line, never the rules.
 """
 
-import re
+from persona.needs import RELIEF_WORDS
+from persona.needs import matches as _matches
 
 MEAL_PRICE = 60  # TL for a meal or coffee eaten out
-EAT_WORDS = ("eat", "breakfast", "lunch", "dinner", "snack", "meal", "coffee",
-             "yemek", "kahvalt", "öğle", "akşam yemeğ", "atıştır", "kahve")
+EAT_WORDS = RELIEF_WORDS["hunger"] + ("coffee", "kahve(?!rengi)")  # not "kahverengi" (brown)
 
 OWNERS: dict[str, str] = {}  # place name -> owner, filled by ReverieServer
 _pending_income: dict[str, float] = {}  # owner name -> income not yet credited
-
-
-def _matches(words, text):
-    return any(re.search(rf"\b{w}", text) for w in words)
 
 
 def update(scratch, owners=None):
@@ -100,4 +96,9 @@ if __name__ == "__main__":
     maria.act_description = "sleeping"
     update(maria, owners)
     assert round(maria.money) == 20 and "worry" in describe(maria)
+    maria.act_address = "the Ville:Hobbs Cafe:cafe"
+    for lookalike in ("öğleden sonra ders çalışıyor", "kahverengi deftere not alıyor"):
+        maria.act_description = lookalike
+        update(maria, owners)
+    assert round(maria.money) == 20  # neither is a meal
     print("money ok")

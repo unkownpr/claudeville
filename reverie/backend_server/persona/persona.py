@@ -63,6 +63,11 @@ from persona.memory_structures.spatial_memory import MemoryTree
 from persona.prompt_template.claude_structure import StepResponse, UnifiedPersonaClient
 
 
+def _seen_activity(nearby_personas):
+    """(name, activity_key) pairs; distance is dropped so moving doesn't count as new."""
+    return {(name, activity) for name, activity, *_ in nearby_personas}
+
+
 class Persona:
     def __init__(self, name, folder_mem_saved=False):
         # PERSONA BASE STATE
@@ -230,30 +235,42 @@ class Persona:
         if hasattr(self, "_encounter_context") and self._encounter_context:
             perceptions = perceptions + [self._encounter_context]
 
-        step_response = await self.unified_client.step(
-            perceptions=perceptions,
-            nearby_personas=nearby_personas,
-            accessible_locations=accessible_locations,
-            valid_sectors=valid_sectors,
-            valid_arenas=valid_arenas,
-            valid_objects=valid_objects,
-            conversation_context=conversation_context,
-            nearby_conversations=nearby_conversations,
-        )
+        try:
+            step_response = await self.unified_client.step(
+                perceptions=perceptions,
+                nearby_personas=nearby_personas,
+                accessible_locations=accessible_locations,
+                valid_sectors=valid_sectors,
+                valid_arenas=valid_arenas,
+                valid_objects=valid_objects,
+                conversation_context=conversation_context,
+                nearby_conversations=nearby_conversations,
+            )
+        except BaseException:
+            # The prompt builder moved the visitor's lines inbox -> heard; put
+            # them back (ahead of newer ones) so the next step answers them.
+            if self.scratch.player_heard:
+                self.scratch.player_inbox = (
+                    self.scratch.player_heard + self.scratch.player_inbox
+                )
+                self.scratch.player_heard = []
+            raise
 
         # Update acknowledged nearby after LLM call
-        self._acknowledged_nearby = set(nearby_personas)
+        self._acknowledged_nearby = _seen_activity(nearby_personas)
 
         # Process the step response (with nearby_personas for validation)
         result = self._process_step_response(
             step_response, maze, personas, nearby_personas
         )
 
+        visitors = {who for who, _ in self.scratch.player_heard}
         if self.scratch.player_heard:
             # The visitor gets whatever was said back; they are not on the map
             self.scratch.player_reply = step_response.social.conversation_line or "(cevap vermedi)"
             self.scratch.player_heard = []
-        emotions.feel(self, step_response.feelings)
+        present = ({name for name, *_ in nearby_personas} | {self.scratch.chatting_with}) - {None}
+        emotions.feel(self, step_response.feelings, present=present, visitors=visitors)
         if step_response.social.wants_to_talk and step_response.social.target:
             emotions.acted_on(self, step_response.social.target)
 
@@ -321,7 +338,7 @@ class Persona:
             # Check if there's a NEW person nearby we haven't acknowledged
             # This allows the LLM to decide whether to greet them or keep walking
             if nearby_personas:
-                current_nearby = set(nearby_personas)
+                current_nearby = _seen_activity(nearby_personas)
                 new_people = current_nearby - self._acknowledged_nearby
                 if new_people:
                     # New person detected - stop and let LLM decide
@@ -339,7 +356,7 @@ class Persona:
         if self._action_still_in_progress():
             if nearby_personas:
                 # Check if there's any NEW activity we haven't seen yet
-                current_nearby = set(nearby_personas)  # set of (name, activity) tuples
+                current_nearby = _seen_activity(nearby_personas)
                 new_activity = current_nearby - self._acknowledged_nearby
 
                 if new_activity:
@@ -418,6 +435,14 @@ class Persona:
             other_scratch = personas[name].scratch
             other_chat = other_scratch.chat or []
 
+            # Bystanders are not owed a reply; joining is offered separately
+            # via _get_nearby_conversations.
+            if not other_chat or (
+                other_scratch.chatting_with != self.name
+                and self.name not in other_scratch.get_conversation_participants()
+            ):
+                continue
+
             for entry in other_chat:
                 if isinstance(entry, (list, tuple)) and len(entry) >= 2:
                     speaker, line = entry[0], entry[1]
@@ -491,12 +516,9 @@ class Persona:
             return False
 
         # Check if we're already at the destination
-        curr_tile_info = maze.access_tile(self.scratch.curr_tile)
-        if curr_tile_info:
-            # Get current location's address components
-            curr_addr = curr_tile_info.get("address", "")
-            if isinstance(curr_addr, str) and target_address in curr_addr:
-                return False  # Already at destination
+        curr_compare, target_compare = self._address_compare(target_address, maze)
+        if curr_compare == target_compare:
+            return False  # Already at destination
 
         # We have a destination and no path - need to resume walking
         return True
@@ -507,43 +529,13 @@ class Persona:
 
         Called when a conversation ended mid-journey and we need to resume.
         """
-        # Look up destination tiles from address
-        # maze.address_tiles is a dict: address -> set of tiles
-        target_tiles = maze.address_tiles.get(address)
-        if target_tiles:
-            target_tile_set = set(target_tiles)
+        # Same resolution as the original walk (partial address matching), so
+        # an object name that isn't a verbatim map key still resolves.
+        next_tile = self._resolve_location_to_tile(address, maze, personas)
+        if self.scratch.act_path_set and next_tile != self.scratch.curr_tile:
+            return (next_tile, emoji, f"{description} @ {address}")
 
-            # Collect other personas' positions to avoid
-            other_persona_tiles = set()
-            for name, persona in personas.items():
-                if name != self.name and persona.scratch.curr_tile:
-                    other_persona_tiles.add(tuple(persona.scratch.curr_tile))
-
-            # Find an unoccupied target tile
-            unoccupied = [
-                t for t in target_tile_set if tuple(t) not in other_persona_tiles
-            ]
-            target_tile = (
-                list(unoccupied)[0] if unoccupied else list(target_tile_set)[0]
-            )
-
-            # Don't walk if we're already there
-            if target_tile == self.scratch.curr_tile:
-                return self._continue_current_action(emoji, description, address)
-
-            # Create pathfinder that avoids other personas
-            pf = PathFinder(
-                maze.collision_maze, collision_block_id, other_persona_tiles
-            )
-            path = pf.find_path(self.scratch.curr_tile, target_tile)
-            if path and len(path) > 1:
-                # Set up path for walking
-                self.scratch.planned_path = path[1:]
-                self.scratch.act_path_set = True
-                next_tile = path[1]
-                return (next_tile, emoji, f"{description} @ {address}")
-
-        # Can't find path, just stay in place
+        # Already there or no path: stay in place
         return self._continue_current_action(emoji, description, address)
 
     # =========================================================================
@@ -901,6 +893,11 @@ class Persona:
             chat.append([self.name, social.conversation_line])
             cli.print_conversation_line(self.name, social.conversation_line)
 
+        if chatting_with is None:
+            # Leaving (or not in) a conversation: drop old partners, otherwise
+            # add_new_action merges them into the next chat's buffer.
+            self.scratch.chatting_with_buffer = {}
+
         # Update scratch with the new action
         self.scratch.add_new_action(
             action_address=act_address,
@@ -982,6 +979,26 @@ class Persona:
                             adjacent.add((adj_x, adj_y))
         return list(adjacent)
 
+    def _address_compare(self, act_address, maze):
+        """(current, target) address strings at the target's specificity."""
+        curr_tile_info = maze.access_tile(self.scratch.curr_tile) or {}
+        curr_address_parts = [
+            curr_tile_info.get("world", ""),
+            curr_tile_info.get("sector", ""),
+            curr_tile_info.get("arena", ""),
+            curr_tile_info.get("game_object", ""),
+        ]
+        target_parts = act_address.split(":")
+
+        # If target has 4 parts (includes object), compare full address
+        # Otherwise compare at arena level (3 parts)
+        if len(target_parts) >= 4 and target_parts[3]:
+            return ":".join(curr_address_parts), act_address
+        target_compare = (
+            ":".join(target_parts[:3]) if len(target_parts) >= 3 else act_address
+        )
+        return ":".join(curr_address_parts[:3]), target_compare
+
     def _resolve_location_to_tile(self, act_address, maze, personas):
         """
         Resolve an action address to tile coordinates.
@@ -1013,30 +1030,7 @@ class Persona:
 
         # Check if we're already at the target location - stay in place
         # This prevents unnecessary movement when doing the same activity
-        curr_tile_info = maze.access_tile(self.scratch.curr_tile)
-        curr_address_parts = [
-            curr_tile_info.get("world", ""),
-            curr_tile_info.get("sector", ""),
-            curr_tile_info.get("arena", ""),
-            curr_tile_info.get("game_object", ""),
-        ]
-        curr_full_address = ":".join(curr_address_parts)
-
-        # Compare at the appropriate level based on target specificity
-        target_parts = act_address.split(":")
-
-        # If target has 4 parts (includes object), compare full address
-        # Otherwise compare at arena level (3 parts)
-        if len(target_parts) >= 4 and target_parts[3]:
-            # Target specifies an object - compare full address
-            curr_compare = curr_full_address
-            target_compare = act_address
-        else:
-            # Target is arena-level - compare arenas
-            curr_compare = ":".join(curr_address_parts[:3])
-            target_compare = (
-                ":".join(target_parts[:3]) if len(target_parts) >= 3 else act_address
-            )
+        curr_compare, target_compare = self._address_compare(act_address, maze)
 
         # DEBUG: Log location resolution
         from persona.prompt_template.claude_structure import DEBUG_VERBOSITY
@@ -1100,9 +1094,13 @@ class Persona:
         is_occupiable = self._is_occupiable_object(object_name)
 
         if is_occupiable:
-            # For beds, chairs, etc. - target the center of the object
-            center_tile = self._get_center_tile(object_tiles)
-            target_tiles = [center_tile] if center_tile else list(object_tiles)
+            # For beds, sofas, etc. - every object tile is a spot (a shared
+            # bed has room for two); prefer the center, then nearby tiles
+            center = self._get_center_tile(object_tiles)
+            target_tiles = sorted(
+                object_tiles,
+                key=lambda t: (abs(t[0] - center[0]) + abs(t[1] - center[1]), t),
+            )
             # No extra blocked tiles - can walk onto the object
             extra_blocked = set()
         else:
@@ -1117,15 +1115,20 @@ class Persona:
                 target_tiles = list(object_tiles)
                 extra_blocked = set()
 
-        # Sample a few target tiles and pick the closest unoccupied one
-        if len(target_tiles) > 4:
-            target_tiles = random.sample(target_tiles, 4)
-
         # Collect other personas' current positions to avoid
         other_persona_tiles = set()
         for name, persona in personas.items():
             if name != self.name and persona.scratch.curr_tile:
                 other_persona_tiles.add(tuple(persona.scratch.curr_tile))
+
+        if is_occupiable:
+            # Occupied spots are blocked below, so drop them before choosing
+            target_tiles = [
+                t for t in target_tiles if tuple(t) not in other_persona_tiles
+            ][:4]
+        elif len(target_tiles) > 4:
+            # Sample a few target tiles and pick the closest unoccupied one
+            target_tiles = random.sample(target_tiles, 4)
 
         # Filter out tiles occupied by other personas
         unoccupied_tiles = [
@@ -1140,10 +1143,18 @@ class Persona:
         # Create pathfinder with extra blocked tiles
         path_finder = PathFinder(maze.collision_maze, collision_block_id, all_blocked)
 
-        # Find path to nearest target tile
-        path, closest_tile = path_finder.find_path_to_nearest(
-            self.scratch.curr_tile, target_tiles
-        )
+        if is_occupiable:
+            # Take the first reachable spot in center-first order
+            path = []
+            for tile in target_tiles:
+                path = path_finder.find_path(self.scratch.curr_tile, tile)
+                if path:
+                    break
+        else:
+            # Find path to nearest target tile
+            path, closest_tile = path_finder.find_path_to_nearest(
+                self.scratch.curr_tile, target_tiles
+            )
 
         if path and len(path) > 1:
             self.scratch.planned_path = path[1:]

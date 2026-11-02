@@ -59,10 +59,18 @@ def _record_cost(persona_name: str, session_total: float | None) -> None:
     global _spent_usd
     if session_total is None:
         return
+    # The baseline is reset whenever a session is (re)created
     seen = _session_cost_seen.get(persona_name, 0.0)
-    # A smaller total means a fresh session (after compaction)
-    _spent_usd += session_total - seen if session_total >= seen else session_total
+    _spent_usd += max(0.0, session_total - seen)
     _session_cost_seen[persona_name] = session_total
+
+
+def _to_int(value: Any, default: int) -> int:
+    """Coerce an LLM-supplied number (possibly quoted) to int."""
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 # ============================================================================
@@ -940,7 +948,7 @@ def parse_step_response(
 
         result.action = ActionDecision(
             description=action_data.get("description", "idle"),
-            duration_minutes=action_data.get("duration_minutes", 30),
+            duration_minutes=_to_int(action_data.get("duration_minutes", 30), 30),
             sector=sector,
             arena=arena,
             game_object=obj,
@@ -965,16 +973,19 @@ def parse_step_response(
             result.thoughts.append(
                 ThoughtDecision(
                     content=thought.get("content", ""),
-                    importance=thought.get("importance", 5),
+                    importance=_to_int(thought.get("importance", 5), 5),
                 )
             )
 
     # Parse schedule update
     schedule_data = data.get("schedule_update")
     if schedule_data and isinstance(schedule_data, list):
-        result.schedule_update = [
-            (item[0], item[1]) for item in schedule_data if len(item) >= 2
-        ]
+        result.schedule_update = []
+        for item in schedule_data:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                duration = _to_int(item[1], -1)
+                if duration >= 0:
+                    result.schedule_update.append((str(item[0]), duration))
 
     return result
 
@@ -1020,6 +1031,7 @@ class UnifiedPersonaClient:
                     model=os.environ.get("CLAUDEVILLE_MODEL", "opus"),
                 )
                 client = ClaudeSDKClient(options)
+                _session_cost_seen.pop(self.persona_name, None)
                 try:
                     await asyncio.wait_for(client.connect(), timeout=30.0)
                 except asyncio.TimeoutError:
@@ -1032,7 +1044,7 @@ class UnifiedPersonaClient:
             return _persona_clients[self.persona_name]
 
     async def _send_prompt(
-        self, prompt: str, timeout: float = 120.0
+        self, prompt: str, timeout: float = 120.0, check_compaction: bool = True
     ) -> tuple[str, dict[str, Any] | None]:
         """Send a prompt and return (response_text, usage_stats)."""
         if over_budget():
@@ -1085,6 +1097,9 @@ class UnifiedPersonaClient:
             )
         except asyncio.TimeoutError:
             cli.print_error(f"  ⚠ {self.persona_name} timed out after {timeout}s")
+            # The turn keeps running in the CLI and its answer would be read as
+            # the next prompt's answer; drop the session instead.
+            await self._drop_session()
             return "", None
         except Exception as e:
             cli.print_error(f"  ⚠ {self.persona_name} error: {e}")
@@ -1099,8 +1114,13 @@ class UnifiedPersonaClient:
             )
             _persona_usage[self.persona_name] = {"context_tokens": context_tokens}
 
-            # Check for compaction
-            if context_tokens >= COMPACTION_TOKEN_LIMIT:
+            # Check for compaction (not for the summary call itself, and not once
+            # the budget is gone: this step's answer is already paid for)
+            if (
+                check_compaction
+                and context_tokens >= COMPACTION_TOKEN_LIMIT
+                and not over_budget()
+            ):
                 await self._trigger_compaction()
 
         return result_text, usage
@@ -1126,18 +1146,22 @@ class UnifiedPersonaClient:
 
 Write this as your internal thoughts, not a list."""
 
-        summary, _ = await self._send_prompt(summary_prompt)
+        summary, _ = await self._send_prompt(summary_prompt, check_compaction=False)
         self._compaction_summary = summary
 
-        # Disconnect and recreate client
-        if self.persona_name in _persona_clients:
+        await self._drop_session()
+
+    async def _drop_session(self):
+        """Disconnect the persona's client; the next call starts a fresh session."""
+        client = _persona_clients.pop(self.persona_name, None)
+        if client is not None:
             try:
-                await _persona_clients[self.persona_name].disconnect()
+                await asyncio.wait_for(client.disconnect(), timeout=10.0)
             except Exception:
                 pass
-            del _persona_clients[self.persona_name]
-
         _persona_initialized[self.persona_name] = False
+        _persona_usage[self.persona_name] = {"context_tokens": 0}
+        _session_cost_seen.pop(self.persona_name, None)
 
     async def _ensure_initialized(self):
         """Ensure session has received initial prompt."""
@@ -1156,7 +1180,9 @@ Write this as your internal thoughts, not a list."""
                     flush=True,
                 )
             await self._send_prompt(initial)
-            _persona_initialized[self.persona_name] = True
+            # Only if the session survived (a timeout drops it)
+            if self.persona_name in _persona_clients:
+                _persona_initialized[self.persona_name] = True
             self._compaction_summary = None  # Clear after use
 
             if DEBUG_VERBOSITY >= 1:
@@ -1273,6 +1299,7 @@ Write this as your internal thoughts, not a list."""
         # Retry once if parse errors
         if result.parse_errors:
             retry_prompt = build_retry_prompt(prompt, result.parse_errors)
+            await self._ensure_initialized()  # session may have been dropped
             response_text, usage = await self._send_prompt(retry_prompt)
             result = parse_step_response(
                 response_text,
@@ -1303,6 +1330,7 @@ Write this as your internal thoughts, not a list."""
         # Retry once if parse errors
         if result.parse_errors:
             retry_prompt = build_retry_prompt(prompt, result.parse_errors)
+            await self._ensure_initialized()  # session may have been dropped
             response_text, usage = await self._send_prompt(retry_prompt)
             result = parse_day_planning_response(response_text)
 
@@ -1750,7 +1778,9 @@ def _get_recent_memories(persona: Persona) -> str:
 
     # Collect today's conversations (last few lines of each)
     if hasattr(persona.a_mem, "seq_chat") and persona.a_mem.seq_chat:
-        recent_chats = persona.a_mem.seq_chat[-3:]  # Last 3 conversations
+        # seq_chat is newest-first (AssociativeMemory prepends): take the
+        # latest 3 and show them in chronological order.
+        recent_chats = reversed(persona.a_mem.seq_chat[:3])
         for node in recent_chats:
             created = getattr(node, "created", None)
             time_str = created.strftime("%H:%M") if created else ""
@@ -1830,6 +1860,10 @@ def _get_recent_memories(persona: Persona) -> str:
     return "\n".join(lines) if lines else ""
 
 
+def _clock(minute_of_day: int) -> str:
+    return f"{minute_of_day // 60 % 24:02d}:{minute_of_day % 60:02d}"
+
+
 def _format_remaining_schedule(scratch) -> str:
     """Format remaining schedule items for today."""
     if not hasattr(scratch, "f_daily_schedule") or not scratch.f_daily_schedule:
@@ -1846,11 +1880,10 @@ def _format_remaining_schedule(scratch) -> str:
     for item in scratch.f_daily_schedule:
         if isinstance(item, (list, tuple)) and len(item) >= 2:
             task, duration = item[0], item[1]
+            start = accumulated
             accumulated += duration
-            if accumulated > curr_min:  # This item is in the future
-                hour = accumulated // 60
-                minute = accumulated % 60
-                lines.append(f"- {hour:02d}:{minute:02d} {task}")
+            if accumulated > curr_min:  # In progress or still ahead
+                lines.append(f"- {_clock(start)}-{_clock(accumulated)} {task}")
 
     return "\n".join(lines[:8]) if lines else "(schedule complete for today)"
 
