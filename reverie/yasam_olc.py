@@ -46,7 +46,8 @@ Dimensions (weight; score 0-100):
       per persona awake >= 0.5 h: mobility = min(1, distinct_tiles / clamp(6*awake_h, 6, 40))
       q = max(0, 1 - 10*teleports/max(1,moves) - 5*collision_steps/steps - 0.8*stuck/max(1,walk_steps))
       teleport = Chebyshev distance > 2 between consecutive steps (code moves 1 tile/step,
-      no legitimate teleport). stuck = walking action on the same tile for the 3rd+ step.
+      no legitimate teleport). stuck = walking action on the same tile for the 3rd+ step
+      while not yet in the sector its address names.
       s = 100 * mobility * q. Collision map missing: collision term counts every step.
  3. Günlük ritim / daily rhythm (15), per persona:
       night = share of in-window steps asleep, day = share of out-of-window steps awake;
@@ -617,6 +618,14 @@ def score_stability(run):
     return _result(s, ev, notes)
 
 
+def _arrived(run, st):
+    """Standing in the sector the action names: Turkish "X'e geçip/dönüp Y yapıyor" is the
+    activity at the destination, not a walk in progress."""
+    parts = (st["addr"] or "").split(":")
+    sec = run.sector_of(st["tile"])
+    return len(parts) >= 2 and sec is not None and sec.lower() == parts[1].strip().lower()
+
+
 def score_movement(run):
     if not run.steps or run.source != "movement":
         return _result(0, [], ["veri yok: movement/<step>.json (karo konumları)"])
@@ -640,7 +649,7 @@ def score_movement(run):
                     if n - pn == 1 and d > 2:
                         teleports += 1
                 same = same + 1 if d == 0 else 0
-                if walking and same >= 2:
+                if walking and same >= 2 and not _arrived(run, st):
                     stuck += 1
         cols = [run.is_collision(t) for t in tiles]
         collisions = len(tiles) if cols[0] is None else sum(1 for c in cols if c)

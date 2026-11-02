@@ -285,6 +285,27 @@ class YasamOlc(unittest.TestCase):
         self.assertRegex(ev, r"Ali Kaya: .*duvarda [1-9]")
         self.assertLess(rep["dimensions"]["movement"]["score"], base - 20)
 
+    def test_arrived_walk_phrase_is_not_stuck(self):
+        # "kafeye geçip çalışmaya başlıyor" while already in the cafe is not stuck;
+        # the same phrase while standing in another sector is.
+        run, log, matrix = make_run(self.root, True)
+
+        def stuck_with(sector):
+            for n in range(100, 140):
+                path = f"{run}/movement/{n}.json"
+                with open(path, encoding="utf-8") as f:
+                    m = json.load(f)
+                m["persona"]["Ali Kaya"]["movement"] = [20, 5]  # Kafe sector
+                m["persona"]["Ali Kaya"]["description"] = (
+                    f"kafeye dönüyor, çalışmaya başlıyor @ the Ville:{sector}:salon:masa")
+                _write(path, m)
+            rep, _ = yo.measure(run, log, matrix, self.dreams)
+            ev = next(e for e in rep["dimensions"]["movement"]["evidence"] if e.startswith("Ali Kaya:"))
+            return int(re.search(r"takılı (\d+)/", ev).group(1))
+
+        self.assertGreaterEqual(stuck_with("Ev"), 35)
+        self.assertLess(stuck_with("Kafe"), 5)
+
     def test_log_only_run_has_no_movement_data(self):
         run, log, matrix = make_run(self.root, True)
         shutil.rmtree(f"{run}/movement")
