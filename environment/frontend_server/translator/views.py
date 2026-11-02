@@ -268,7 +268,15 @@ def home(request):
         return render(request, "home/error_start_backend.html", {})
 
     persona_names, persona_names_set = _run_personas(sim_code)
-    persona_init_pos = _persona_init_pos(sim_code, persona_names_set)
+    # Live tiles from the running backend; meta.json only holds the last save,
+    # so sprites spawned from it would jump on the first step after a reload.
+    live = status.get("personas_tile") or {}
+    if isinstance(live, dict) and persona_names_set <= set(live):
+        persona_init_pos = [
+            [name, xy[0], xy[1]] for name, xy in live.items() if name in persona_names_set
+        ]
+    else:
+        persona_init_pos = _persona_init_pos(sim_code, persona_names_set)
 
     context = {
         "sim_code": sim_code,

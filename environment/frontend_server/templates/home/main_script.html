@@ -139,8 +139,20 @@
 
 	var personas = {};
 	var pronunciatios = {};
-	let anims_direction;
-	let pre_anims_direction_dict = {};
+	var nameLabels = {};
+
+	// Emoji bubble: LLM text may be a sentence; show only the first grapheme
+	// (keeps ZWJ sequences like 🚶‍♀️ whole).
+	const graphemeSegmenter = (typeof Intl !== "undefined" && Intl.Segmenter)
+		? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+	function firstGrapheme(text) {
+		const s = String(text || "").trim();
+		if (!s) return "";
+		if (graphemeSegmenter) {
+			for (const g of graphemeSegmenter.segment(s)) return g.segment;
+		}
+		return Array.from(s)[0];
+	}
 
 	// Persona activity tracking for dynamic panel ordering
 	let personaLastActivity = {};  // { personaName: timestamp }
@@ -182,14 +194,33 @@
 
 	let curr_maze = "the_ville";
 	let tile_width = 32;
-	let movement_speed = 32;
 
-	// Movement display variables
+	// Movement display. A backend step moves a persona at most one tile; the
+	// sprite walks there over tileDuration() ms instead of hopping.
+	// Sprites use origin (0.5, 1): x/y is the feet, at the tile's bottom centre.
 	let pollInProgress = false;
-	let execute_movement = null;
-	let execute_count_max = tile_width/movement_speed;
-	let execute_count = 0;
-	let movement_target = {};
+	let movementQueue = [];     // fetched steps not shown yet
+	const PREFETCH = 3;         // fetched ahead so walking never waits on a poll
+	let segment = null;         // { movement, t: 0..1 } step being animated
+	let personaTile = {};       // name -> [x, y] tile of the step shown (walk goal)
+	let walkFrom = {};          // name -> [x, y] feet position when the step began
+	let facing = {};            // name -> "l" | "r" | "u" | "d"
+	let lastPersonaData = {};   // name -> latest movement entry (chatting_with)
+	const TELEPORT_PX = 2 * tile_width;  // farther (reload, replay loop): snap
+	// Depth: tiles 0, foreground layers 2, night overlay 2.5, personas 3 + y-sort
+	// in [3, 3.5), emoji/name labels 4. Sprites are one tile tall, so a
+	// foreground tile can only cover a persona standing on it (wall tops on
+	// walkable rows), hiding it entirely: personas stay above foreground.
+	const NIGHT_DEPTH = 2.5;
+	const PERSONA_DEPTH = 3;
+	const LABEL_DEPTH = 4;
+	const IDLE_FRAME = { d: 1, l: 4, r: 7, u: 10 };
+	const MISA_IDLE = { d: "misa-front", l: "misa-left", r: "misa-right", u: "misa-back" };
+	const WALK_ANIM = { d: "front", l: "left", r: "right", u: "back" };
+
+	function tileFeet(tile) {
+		return [tile[0] * tile_width + tile_width / 2, (tile[1] + 1) * tile_width];
+	}
 
 	// ==========================================================================
 	// Playback Controls
@@ -197,8 +228,13 @@
 	let isPaused = false;
 	let isSkipping = false;
 	let playbackSpeed = 5;
-	let animationDelay = 200;
-	let lastAnimationTime = 0;
+
+	// ms per tile: speed 1 = 2400, default 5 = 480, 50 = 48. With no step
+	// buffered the walk slows a little so the next step has time to arrive.
+	function tileDuration() {
+		const base = 2400 / playbackSpeed;
+		return movementQueue.length === 0 ? base * 1.25 : base;
+	}
 
 	// ==========================================================================
 	// Simulation Control (Frontend-driven)
@@ -314,10 +350,7 @@
 				return { hasMovements: false, hadNewAction: false };
 			}
 
-			execute_movement = result;
-			execute_count = execute_count_max;
-			const hadNewAction = result.meta && result.meta.had_new_action;
-			return { hasMovements: true, hadNewAction: hadNewAction, movement: result };
+			return { hasMovements: true, movement: result };
 
 		} catch (error) {
 			console.error('[POLL] Request failed:', error);
@@ -345,9 +378,9 @@
 			const personaName = activePersonas[0];
 			const personaData = movement.persona[personaName];
 			if (personaData && mainCamera) {
-				const targetX = personaData.movement[0] * tile_width;
-				const targetY = personaData.movement[1] * tile_width;
-				mainCamera.pan(targetX, targetY, 300, 'Power2');
+				const [targetX, targetY] = tileFeet(personaData.movement);
+				stopFollowing();
+				mainCamera.pan(targetX, targetY - tile_width / 2, 300, 'Power2');
 				console.log('[SKIP] Centering on active persona:', personaName);
 			}
 		}
@@ -359,129 +392,130 @@
 		updateSimStatus('Hazır', false);
 	}
 
-	function getAnimationDelay() {
-		// Use selected speed for both normal and skip mode
-		// Scale delay: speed 1 = 400ms, speed 50 = 10ms
-		return Math.max(10, Math.floor(400 / playbackSpeed));
+	function setSpritePosition(name, x, y) {
+		const s = personas[name];
+		s.setPosition(x, y);
+		// y-sort: whoever stands lower on the map is drawn in front
+		s.setDepth(PERSONA_DEPTH + 0.5 * Math.min(1, y / Math.max(1, mapBounds.height)));
+		pronunciatios[name].setPosition(x, y - tile_width - 10);
+		nameLabels[name].setPosition(x, y + 1);
 	}
 
-	function animateMovements() {
-		if (!execute_movement || execute_count <= 0) {
-			return true;
-		}
+	function playWalk(name, durMs) {
+		const s = personas[name];
+		const key = (s.spriteKey || "misa") + "-" + WALK_ANIM[facing[name]] + "-walk";
+		s.anims.play(key, true);
+		// 2 walk frames per tile, whatever the tile duration (anims are 4 fps)
+		s.anims.timeScale = 500 / durMs;
+	}
 
-		const currTime = execute_movement["meta"]["curr_time"];
+	function setIdle(name) {
+		const s = personas[name];
+		if (s.anims.isPlaying) s.anims.stop();
+		let dir = facing[name] || "d";
+		// Chatting personas face their partner
+		const partnerName = lastPersonaData[name] && lastPersonaData[name].chatting_with;
+		const partner = partnerName && personas[partnerName];
+		if (partner && partner !== s) {
+			const dx = partner.x - s.x, dy = partner.y - s.y;
+			if (dx !== 0 || dy !== 0) {
+				dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "r" : "l") : (dy > 0 ? "d" : "u");
+			}
+		}
+		if (s.spriteKey) {
+			if (s.frame.name !== IDLE_FRAME[dir]) s.setFrame(IDLE_FRAME[dir]);
+		} else if (s.frame.name !== MISA_IDLE[dir]) {
+			s.setTexture("atlas", MISA_IDLE[dir]);
+		}
+	}
+
+	function idleAll() {
+		for (const name in personas) setIdle(name);
+	}
+
+	// A fetched step becomes the walk goal; panels and chat update when it is shown.
+	function startSegment(movement) {
+		segment = { movement, t: 0 };
+		const currTime = movement["meta"]["curr_time"];
 		document.getElementById("game-time-content").innerHTML = formatTimeTr(currTime);
 		updateDayNightCycle(currTime);
 
-		for (let i = 0; i < Object.keys(personas).length; i++) {
-			let curr_persona_name = Object.keys(personas)[i];
-			let curr_persona = personas[curr_persona_name];
-			let curr_pronunciatio = pronunciatios[curr_persona_name];
-
-			// A persona missing from this movement keeps its previous target
-			// instead of throwing and freezing the Phaser update loop.
-			const personaData = execute_movement["persona"][curr_persona_name];
-			if (personaData && execute_count == execute_count_max) {
-				let curr_x = personaData["movement"][0];
-				let curr_y = personaData["movement"][1];
-				movement_target[curr_persona_name] = [curr_x * tile_width, curr_y * tile_width];
-
-				let pronunciatio_content = personaData["pronunciatio"];
-				pronunciatios[curr_persona_name].setText(pronunciatio_content);
-
-				let curr_persona_name_os = curr_persona_name.replace(/ /g, "_");
-				let description_content = personaData["description"] || "";
-
-				// LLM-authored text: textContent, never innerHTML
-				document.getElementById("current_action__" + curr_persona_name_os).textContent = description_content.split("@")[0];
-				const moodEl = document.getElementById("mood__" + curr_persona_name_os);
-				const moodText = personaData["mood"];
-				if (moodEl && moodText) moodEl.textContent = moodText;
-				const playerReply = personaData["player_reply"];
-				if (playerReply) addPlayerLog(curr_persona_name, playerReply);
-				const moneyEl = document.getElementById("money__" + curr_persona_name_os);
-				const moneyVal = personaData["money"];
-				if (moneyEl && moneyVal !== undefined) moneyEl.textContent = moneyVal + " TL";
-				document.getElementById("target_address__" + curr_persona_name_os).textContent = description_content.split("@")[1] ?? "";
+		for (const curr_persona_name in personas) {
+			const s = personas[curr_persona_name];
+			walkFrom[curr_persona_name] = [s.x, s.y];
+			// A persona missing from this movement keeps its tile instead of
+			// throwing and freezing the Phaser update loop.
+			const personaData = movement["persona"][curr_persona_name];
+			if (!personaData) continue;
+			lastPersonaData[curr_persona_name] = personaData;
+			personaTile[curr_persona_name] = [personaData["movement"][0], personaData["movement"][1]];
+			const [gx, gy] = tileFeet(personaTile[curr_persona_name]);
+			if (Math.abs(gx - s.x) + Math.abs(gy - s.y) > TELEPORT_PX) {
+				walkFrom[curr_persona_name] = [gx, gy];
+				setSpritePosition(curr_persona_name, gx, gy);
 			}
 
-			if (curr_persona.body.x < movement_target[curr_persona_name][0]) {
-				curr_persona.body.x += movement_speed;
-				anims_direction = "r";
-				pre_anims_direction_dict[curr_persona_name] = "r";
-			} else if (curr_persona.body.x > movement_target[curr_persona_name][0]) {
-				curr_persona.body.x -= movement_speed;
-				anims_direction = "l";
-				pre_anims_direction_dict[curr_persona_name] = "l";
-			} else if (curr_persona.body.y < movement_target[curr_persona_name][1]) {
-				curr_persona.body.y += movement_speed;
-				anims_direction = "d";
-				pre_anims_direction_dict[curr_persona_name] = "d";
-			} else if (curr_persona.body.y > movement_target[curr_persona_name][1]) {
-				curr_persona.body.y -= movement_speed;
-				anims_direction = "u";
-				pre_anims_direction_dict[curr_persona_name] = "u";
-			} else {
-				anims_direction = "";
-			}
+			pronunciatios[curr_persona_name].setText(firstGrapheme(personaData["pronunciatio"]));
 
-			curr_pronunciatio.x = curr_persona.body.x + 16;  // Center over sprite (sprite is 32px wide)
-			curr_pronunciatio.y = curr_persona.body.y - 42;  // Well above sprite head
+			let curr_persona_name_os = curr_persona_name.replace(/ /g, "_");
+			let description_content = personaData["description"] || "";
 
-			let animKey = curr_persona.spriteKey || "misa";
-			if (anims_direction == "l") {
-				curr_persona.anims.play(animKey + "-left-walk", true);
-			} else if (anims_direction == "r") {
-				curr_persona.anims.play(animKey + "-right-walk", true);
-			} else if (anims_direction == "u") {
-				curr_persona.anims.play(animKey + "-back-walk", true);
-			} else if (anims_direction == "d") {
-				curr_persona.anims.play(animKey + "-front-walk", true);
-			} else {
-				curr_persona.anims.stop();
-
-				// Determine facing direction: face conversation partner if chatting
-				let facing_direction = pre_anims_direction_dict[curr_persona_name];
-				let chatting_with = execute_movement?.["persona"]?.[curr_persona_name]?.["chatting_with"];
-				if (chatting_with && personas[chatting_with]) {
-					let partner = personas[chatting_with];
-					let dx = partner.body.x - curr_persona.body.x;
-					let dy = partner.body.y - curr_persona.body.y;
-					// Face the direction with the larger difference
-					if (Math.abs(dx) > Math.abs(dy)) {
-						facing_direction = dx > 0 ? "r" : "l";
-					} else {
-						facing_direction = dy > 0 ? "d" : "u";
-					}
-				}
-
-				if (curr_persona.spriteKey) {
-					if (facing_direction == "l") curr_persona.setFrame(4);
-					else if (facing_direction == "r") curr_persona.setFrame(7);
-					else if (facing_direction == "u") curr_persona.setFrame(10);
-					else if (facing_direction == "d") curr_persona.setFrame(1);
-				} else {
-					if (facing_direction == "l") curr_persona.setTexture("atlas", "misa-left");
-					else if (facing_direction == "r") curr_persona.setTexture("atlas", "misa-right");
-					else if (facing_direction == "u") curr_persona.setTexture("atlas", "misa-back");
-					else if (facing_direction == "d") curr_persona.setTexture("atlas", "misa-front");
-				}
-			}
+			// LLM-authored text: textContent, never innerHTML
+			document.getElementById("current_action__" + curr_persona_name_os).textContent = description_content.split("@")[0];
+			const moodEl = document.getElementById("mood__" + curr_persona_name_os);
+			const moodText = personaData["mood"];
+			if (moodEl && moodText) moodEl.textContent = moodText;
+			const playerReply = personaData["player_reply"];
+			if (playerReply) addPlayerLog(curr_persona_name, playerReply);
+			const moneyEl = document.getElementById("money__" + curr_persona_name_os);
+			const moneyVal = personaData["money"];
+			if (moneyEl && moneyVal !== undefined) moneyEl.textContent = moneyVal + " TL";
+			document.getElementById("target_address__" + curr_persona_name_os).textContent = description_content.split("@")[1] ?? "";
 		}
 
-		execute_count--;
+		displayedStep++;
+		updateChatPopup(movement);
+		const hadNewAction = movement.meta && movement.meta.had_new_action;
+		if (hadNewAction) {
+			const activePersonas = movement.meta?.active_personas || [];
+			if (activePersonas.length > 0) updatePersonaActivity(activePersonas);
+		}
+		// During skip mode, stop (and pause) at the first step with an LLM action
+		if (isSkipping && hadNewAction) handleSkipActionFound(movement);
+	}
 
-		if (execute_count <= 0) {
-			for (let persona_name in personas) {
-				personas[persona_name].body.x = movement_target[persona_name][0];
-				personas[persona_name].body.y = movement_target[persona_name][1];
-			}
-			step = execute_movement["meta"]["step"] + 1;
-			return true;
+	// Walks every persona <ms> further along the current step; returns the
+	// ms left over once the step is complete (0 while it is still running).
+	function advanceSegment(ms) {
+		const dur = tileDuration();
+		const need = (1 - segment.t) * dur;
+		let left = 0;
+		if (ms >= need) {
+			segment.t = 1;
+			left = ms - need;
+		} else {
+			segment.t += ms / dur;
 		}
 
-		return false;
+		for (const name in personas) {
+			const goal = personaTile[name];
+			if (!goal) { setIdle(name); continue; }
+			const [gx, gy] = tileFeet(goal);
+			const [fx, fy] = walkFrom[name];
+			const dx = gx - fx, dy = gy - fy;
+			if (dx === 0 && dy === 0) {
+				setIdle(name);
+				continue;
+			}
+			facing[name] = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "r" : "l") : (dy > 0 ? "d" : "u");
+			setSpritePosition(name, fx + dx * segment.t, fy + dy * segment.t);
+			playWalk(name, dur);
+		}
+
+		if (segment.t < 1) return 0;
+		step = segment.movement["meta"]["step"] + 1;
+		segment = null;
+		return left;
 	}
 
 
@@ -522,16 +556,56 @@
 	  }
 	}
 
+	// interiors_pt1/2/3/5 are 512 px wide and 9024-10032 px tall. Where WebGL's
+	// MAX_TEXTURE_SIZE is 8192 (software GL, many laptop GPUs) the upload fails
+	// and every furniture/floor tile from them draws as a solid black square.
+	// Such an image is cut into stacked chunks of whole tile rows, each its own
+	// tileset whose firstgid continues where the previous chunk ended.
+	function addTilesetFitted(scene, map, name, key) {
+	  const gl = scene.sys.game.renderer.gl;
+	  const maxSize = gl ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : Infinity;
+	  const src = scene.textures.get(key).getSourceImage();
+	  if (src.height <= maxSize && src.width <= maxSize) return [map.addTilesetImage(name, key)];
+
+	  const base = map.tilesets.find(t => t.name === name);
+	  const tw = base.tileWidth, th = base.tileHeight;
+	  const cols = Math.floor(src.width / tw);
+	  const rowsPerChunk = Math.floor(maxSize / th);
+	  const chunks = [];
+	  for (let y = 0, i = 0; y + th <= src.height; y += rowsPerChunk * th, i++) {
+	    const h = Math.min(rowsPerChunk * th, src.height - y);
+	    const canvas = document.createElement("canvas");
+	    canvas.width = src.width;
+	    canvas.height = h;
+	    canvas.getContext("2d").drawImage(src, 0, y, src.width, h, 0, 0, src.width, h);
+	    const chunkKey = key + "__" + i;
+	    scene.textures.addCanvas(chunkKey, canvas);
+	    let tileset;
+	    if (i === 0) {
+	      tileset = map.addTilesetImage(name, chunkKey);  // keeps the map's firstgid
+	    } else {
+	      // addTilesetImage refuses names missing from Tiled data, so add directly
+	      tileset = new Phaser.Tilemaps.Tileset(chunkKey, base.firstgid + i * rowsPerChunk * cols, tw, th, 0, 0);
+	      tileset.setImage(scene.textures.get(chunkKey));
+	      map.tilesets.push(tileset);
+	    }
+	    chunks.push(tileset);
+	  }
+	  scene.textures.remove(key);  // the failed full-size upload
+	  return chunks;
+	}
+
 	function create() {
 	  const map = this.make.tilemap({ key: "map" });
 
 	  const collisions = map.addTilesetImage("blocks", "blocks_1");
 	  const walls = map.addTilesetImage("Room_Builder_32x32", "walls");
-	  const interiors_pt1 = map.addTilesetImage("interiors_pt1", "interiors_pt1");
-	  const interiors_pt2 = map.addTilesetImage("interiors_pt2", "interiors_pt2");
-	  const interiors_pt3 = map.addTilesetImage("interiors_pt3", "interiors_pt3");
-	  const interiors_pt4 = map.addTilesetImage("interiors_pt4", "interiors_pt4");
-	  const interiors_pt5 = map.addTilesetImage("interiors_pt5", "interiors_pt5");
+	  // Arrays: an image taller than the GPU allows is split into chunks
+	  const interiors_pt1 = addTilesetFitted(this, map, "interiors_pt1", "interiors_pt1");
+	  const interiors_pt2 = addTilesetFitted(this, map, "interiors_pt2", "interiors_pt2");
+	  const interiors_pt3 = addTilesetFitted(this, map, "interiors_pt3", "interiors_pt3");
+	  const interiors_pt4 = addTilesetFitted(this, map, "interiors_pt4", "interiors_pt4");
+	  const interiors_pt5 = addTilesetFitted(this, map, "interiors_pt5", "interiors_pt5");
 	  const CuteRPG_Field_B = map.addTilesetImage("CuteRPG_Field_B", "CuteRPG_Field_B");
 	  const CuteRPG_Field_C = map.addTilesetImage("CuteRPG_Field_C", "CuteRPG_Field_C");
 	  const CuteRPG_Harbor_C = map.addTilesetImage("CuteRPG_Harbor_C", "CuteRPG_Harbor_C");
@@ -544,7 +618,7 @@
 
 	  let tileset_group_1 = [CuteRPG_Field_B, CuteRPG_Field_C, CuteRPG_Harbor_C, CuteRPG_Village_B,
 	  											 CuteRPG_Forest_B, CuteRPG_Desert_C, CuteRPG_Mountains_B, CuteRPG_Desert_B, CuteRPG_Forest_C,
-	  											 interiors_pt1, interiors_pt2, interiors_pt3, interiors_pt4, interiors_pt5, walls];
+	  											 ...interiors_pt1, ...interiors_pt2, ...interiors_pt3, ...interiors_pt4, ...interiors_pt5, walls];
 
 	  const bottomGroundLayer = map.createLayer("Bottom Ground", tileset_group_1, 0, 0);
 	  const exteriorGroundLayer = map.createLayer("Exterior Ground", tileset_group_1, 0, 0);
@@ -584,6 +658,15 @@
 
 	  this.input.on('pointermove', function(pointer) {
 	    if (isDragging && pointer.isDown) {
+	      // Dragging the map releases a followed persona
+	      if (camera._follow && Math.hypot(pointer.x - dragStart.x, pointer.y - dragStart.y) > 4) {
+	        stopFollowing();
+	        dragStart.x = pointer.x;
+	        dragStart.y = pointer.y;
+	        scrollStart.x = camera.scrollX;
+	        scrollStart.y = camera.scrollY;
+	      }
+	      if (camera._follow) return;
 	      const dx = pointer.x - dragStart.x;
 	      const dy = pointer.y - dragStart.y;
 	      camera.scrollX = scrollStart.x - dx / camera.zoom;
@@ -622,16 +705,15 @@
 	  for (let i=0; i<Object.keys(spawn_tile_loc).length; i++) {
 	    let persona_name = Object.keys(spawn_tile_loc)[i];
 	    let sprite_key = persona_name.replace(/ /g, "_");
-	    // Use same coordinate system as movement_target in animateMovements()
-	    let start_pos = [spawn_tile_loc[persona_name][0] * tile_width,
-	                     spawn_tile_loc[persona_name][1] * tile_width];
+	    personaTile[persona_name] = spawn_tile_loc[persona_name].slice();
+	    facing[persona_name] = "d";
+	    // Frames are 32x32: with origin (0.5, 1) at the tile's bottom centre
+	    // the sprite covers exactly its tile (feet on the tile).
+	    const [feetX, feetY] = tileFeet(personaTile[persona_name]);
 
 	    let new_sprite;
 	    if (this.textures.exists(sprite_key)) {
-	      new_sprite = this.physics.add
-	                       .sprite(start_pos[0], start_pos[1], sprite_key, 1)
-	                       .setSize(30, 40)
-	                       .setOffset(0, 32);
+	      new_sprite = this.add.sprite(feetX, feetY, sprite_key, IDLE_FRAME.d).setOrigin(0.5, 1);
 
 	      anims.create({
 	        key: sprite_key + "-front-walk",
@@ -657,35 +739,35 @@
 	        frameRate: 4,
 	        repeat: -1 });
 	    } else {
-	      new_sprite = this.physics.add
-	                       .sprite(start_pos[0], start_pos[1], "atlas", "misa-front")
-	                       .setSize(30, 40)
-	                       .setOffset(0, 32);
+	      new_sprite = this.add.sprite(feetX, feetY, "atlas", MISA_IDLE.d).setOrigin(0.5, 1);
 	    }
 
 	    personas[persona_name] = new_sprite;
 	    personas[persona_name].spriteKey = this.textures.exists(sprite_key) ? sprite_key : null;
-	    new_sprite.setDepth(2.3);  // Above foreground (2) but below emojis (2.4) and night overlay (2.5)
 
-	    // Initialize movement target to match spawn position
-	    movement_target[persona_name] = [start_pos[0], start_pos[1]];
-
-	    // Create emoji display (no bubble, just the emoji with outline for visibility)
-	    const emojiText = this.add.text(
-	      new_sprite.body.x + 16,
-	      new_sprite.body.y - 42,
-	      "💭",
-	      {
-	        font: "18px sans-serif",
-	        resolution: 2,
-	        stroke: "#000000",
-	        strokeThickness: 3,
-	        shadow: { offsetX: 1, offsetY: 1, color: "#000000", blur: 2, fill: true }
-	      }
-	    );
-	    emojiText.setOrigin(0.5, 0.5);  // Center over sprite
-	    emojiText.setDepth(2.4);  // Below night overlay (2.5) so it gets darkened at night
+	    // Emoji above the head (no bubble, outlined for visibility)
+	    const emojiText = this.add.text(0, 0, "💭", {
+	      font: "18px sans-serif",
+	      resolution: 2,
+	      stroke: "#000000",
+	      strokeThickness: 3,
+	      shadow: { offsetX: 1, offsetY: 1, color: "#000000", blur: 2, fill: true }
+	    });
+	    emojiText.setOrigin(0.5, 0.5).setDepth(LABEL_DEPTH);
 	    pronunciatios[persona_name] = emojiText;
+
+	    // Small first-name label under the feet so people are identifiable
+	    const label = this.add.text(0, 0, persona_name.split(" ")[0], {
+	      font: "10px sans-serif",
+	      color: "#ffffff",
+	      resolution: 2,
+	      stroke: "#000000",
+	      strokeThickness: 3
+	    });
+	    label.setOrigin(0.5, 0).setDepth(LABEL_DEPTH);
+	    nameLabels[persona_name] = label;
+
+	    setSpritePosition(persona_name, feetX, feetY);
 	  }
 
 	  // Fallback misa animations
@@ -713,18 +795,18 @@
 	    frameRate: 4,
 	    repeat: -1 });
 
-	  // Create day/night overlay (covers entire map, above all tile layers but below personas)
-	  // Uses a dark blue tint that fades based on time of day
+	  // Day/night overlay: darkens every tile layer incl. foreground, but stays
+	  // below personas so they remain visible at night.
 	  const graphics = this.add.graphics();
 	  graphics.fillStyle(0x0a0a20, 1);  // Darker blue-purple night color
 	  graphics.fillRect(0, 0, map.widthInPixels, map.heightInPixels);
 	  nightOverlay = graphics;
-	  nightOverlay.setDepth(2.5);  // Above foreground layers (depth 2) but below personas (depth 3)
+	  nightOverlay.setDepth(NIGHT_DEPTH);
 	  nightOverlay.setAlpha(0);   // Start with no overlay (daytime)
 
 	  // Start the camera on the first persona instead of the empty map center
 	  const firstPersona = Object.values(personas)[0];
-	  if (firstPersona) mainCamera.centerOn(firstPersona.x, firstPersona.y);
+	  if (firstPersona) mainCamera.centerOn(firstPersona.x, firstPersona.y - tile_width / 2);
 	}
 
 
@@ -738,9 +820,19 @@
 	let lastPausedSimRequest = 0;
 	const PAUSED_SIM_INTERVAL_MS = 1000;
 
+	let lastFrameTime = null;
+
 	function update(time, delta) {
+	  // Real elapsed time: Phaser's delta is smoothed over 10 frames and
+	  // clamped after a stall, which makes the walk speed drift.
+	  const frameNow = performance.now();
+	  const elapsed = lastFrameTime === null ? delta : frameNow - lastFrameTime;
+	  lastFrameTime = frameNow;
+
 	  // Skip if paused or menu open (but NOT if skipping - we want to run fast during skip)
 	  if (isPaused || isMenuOpen()) {
+	    // Nobody walks in place while paused
+	    idleAll();
 	    // Animation stops, but the simulation keeps buffering steps ahead
 	    // (nothing is polled, so queuedMovements stays the backend's count).
 	    const now = Date.now();
@@ -751,47 +843,31 @@
 	    return;
 	  }
 
-	  // Throttle animation speed (getAnimationDelay returns 0 during skip mode)
-	  const now = Date.now();
-	  if (now - lastAnimationTime < getAnimationDelay()) {
-	    return;
-	  }
-	  lastAnimationTime = now;
-
-	  if (execute_count > 0) {
-	    // Animation in progress
-	    animateMovements();
-	  }
-	  else if (!pollInProgress) {
-	    // No animation, check for movements and maybe request more simulation
+	  // Fetch ahead so the next step is ready when this one's walk ends
+	  if (!pollInProgress && movementQueue.length < PREFETCH) {
 	    pollInProgress = true;
 	    pollMovements().then(result => {
 	      pollInProgress = false;
-
 	      if (result.hasMovements) {
-	        displayedStep++;
 	        queuedMovements = Math.max(0, queuedMovements - 1);
-
-	        // Update chat popup with conversation data
-	        updateChatPopup(result.movement);
-
-	        // Track persona activity for panel ordering
-	        if (result.hadNewAction) {
-	          const activePersonas = result.movement.meta?.active_personas || [];
-	          if (activePersonas.length > 0) {
-	            updatePersonaActivity(activePersonas);
-	          }
-	        }
-
-	        // During skip mode, check if this movement had an LLM action
-	        if (isSkipping && result.hadNewAction) {
-	          handleSkipActionFound(result.movement);
-	        }
+	        movementQueue.push(result.movement);
 	      }
-
 	      maybeRequestSimulation();
 	    });
 	  }
+
+	  // Walk; time left over when a step ends carries into the next one
+	  let ms = Math.min(elapsed, 250);  // a backgrounded tab returns a huge gap
+	  while (ms > 0) {
+	    if (!segment) {
+	      if (movementQueue.length === 0) break;
+	      startSegment(movementQueue.shift());
+	      if (isPaused) return;  // skip mode found an action
+	    }
+	    ms = advanceSegment(ms);
+	  }
+	  // Out of buffered steps: stand still with the idle frame
+	  if (!segment) idleAll();
 	}
 
 	function isMenuOpen() {
@@ -901,13 +977,20 @@
 		panel.classList.toggle('collapsed');
 	});
 
-	// Click persona card to center camera on that persona
+	// Camera follow: clicking a persona card follows that persona until the
+	// map is dragged (or another pan takes over).
+	function stopFollowing() {
+		if (mainCamera) mainCamera.stopFollow();
+		document.querySelectorAll('.persona-card.following').forEach(c => c.classList.remove('following'));
+	}
+
 	document.querySelectorAll('.persona-card').forEach(function(card) {
 		card.addEventListener('click', function() {
 			const personaName = this.getAttribute('data-persona-name');
 			if (personaName && personas[personaName] && mainCamera) {
-				const personaSprite = personas[personaName];
-				mainCamera.pan(personaSprite.body.x, personaSprite.body.y, 500, 'Power2');
+				stopFollowing();
+				mainCamera.startFollow(personas[personaName], true, 0.1, 0.1, 0, tile_width / 2);
+				this.classList.add('following');
 			}
 		});
 	});
@@ -1084,6 +1167,7 @@
 					// Pan camera to the conversation's current location
 					const current = conversations[convoId] || convo;
 					if (mainCamera && current.location) {
+						stopFollowing();
 						mainCamera.pan(
 							current.location.x * tile_width,
 							current.location.y * tile_width,
