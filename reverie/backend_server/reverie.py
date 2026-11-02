@@ -676,6 +676,16 @@ class ReverieServer:
             for group_id, group in self.active_conversations.items()
         }
 
+        # Per-step record on disk (replay and reverie/yasam_olc.py read it)
+        for name, persona in self.personas.items():
+            if name in movements["persona"]:
+                movements["persona"][name]["needs"] = dict(getattr(persona.scratch, "needs", None) or {})
+        try:
+            with open(f"{fs_storage_runs}/{self.sim_code}/movement/{self.step}.json", "w") as f:
+                json.dump(movements, f, ensure_ascii=False, default=str)
+        except Exception as e:  # side record only; never break the step
+            cli.print_error(f"Could not write movement file: {e}")
+
         # Advance simulation state
         self.step += 1
         self.curr_time += datetime.timedelta(seconds=self.sec_per_step)
