@@ -53,7 +53,8 @@ Dimensions (weight; score 0-100):
       sleep = sqrt(night*day) when both observed, else the observed one.
       meal = eating action within 30 min of each meal window fully covered by the run
         (breakfast wake..wake+2.5h, lunch 11:30-14:30, dinner lifestyle hour (else 19) +-1.5h).
-      work (job words, or address/action containing an owned place): if >= 2 h of the
+      work (job words, an owned place in address/action, or for a student/researcher
+        (scratch learned/currently) study words in the action): if >= 2 h of the
         persona's day (wake+1..bed-2, within 08-20) is covered, min(1, work_share/0.15).
       s = 100 * (0.6*sleep + 0.2*meal + 0.2*work), n/a re-weighted.
  4. Etkinlik çeşitliliği / variety & coherence (10), per persona:
@@ -122,6 +123,12 @@ WAKE_RE = re.compile(r"\b(wak(e|es|ing)|awake|uyan|uyuyamı|can't sleep|cannot s
 EAT_RE = re.compile(
     r"\b(eat(s|ing)?|breakfast|brunch|lunch|dinner|supper|snack|meal)|yemek|yiyor|yemeğ"
     r"|kahvalt|atıştır|çorba|sandviç", re.I)
+STUDENT_RE = re.compile(r"\b(student|researcher|phd)|öğrenci|araştırmacı", re.I)
+# Bare "çalışıyor" is also "trying" ("uyumaya çalışıyor"), so only study phrases
+STUDY_RE = re.compile(
+    r"\b(stud(y|ies|ying)|homework|assignment|essay|thesis|research|lecture|class)\b"
+    r"|ödev|makale|araştırma|\bders|çalışmaya|üzerinde çalış|\bnot(lar|ları)|okuyup|okuma", re.I)
+BREAK_RE = re.compile(r"yiyip|\bmola|\bbreak\b|uyu", re.I)  # meal/rest that mentions study
 BATH_RE = re.compile(r"\b(bathroom|toilet|restroom|lavatory)|tuvalet|lavabo|banyo", re.I)
 WALK_RE = re.compile(
     r"\b(walk(s|ing)?|going to|goes to|heading|head(s)? (to|toward|home)|on (his|her|their|the) way"
@@ -720,8 +727,11 @@ def _meal_score(run, name, ser, wake):
     return hits / len(covered)
 
 
-def _is_work(job, st):
+def _is_work(job, st, student=False):
     text = f"{st['act'] or ''} @ {st['addr'] or ''}".lower()
+    act = st["act"] or ""
+    if student and STUDY_RE.search(act) and not (EAT_RE.search(act) or BREAK_RE.search(act)):
+        return True  # "dersten önce yoğurt yiyip" is a meal, not study
     words = job.get("words") or []
     if any(re.search(rf"\b{re.escape(w.lower())}", text) for w in words):
         return True
@@ -729,15 +739,18 @@ def _is_work(job, st):
 
 
 def _work_score(run, name, ser, bed, wake):
-    job = (run.scratch.get(name) or {}).get("job") or {}
-    if not (job.get("words") or job.get("owns")):
+    sc = run.scratch.get(name) or {}
+    job = sc.get("job") or {}
+    # job.words are the paid gig (money.py wage); a student's day job is studying
+    student = bool(STUDENT_RE.search(f"{sc.get('learned') or ''} {sc.get('currently') or ''}"))
+    if not (job.get("words") or job.get("owns") or student):
         return None
     start_h, end_h = max(8, wake + 1), min(20, (bed - 2) % 24 or 22)
     day = [(t, st) for _, t, st in ser
            if st["act"] and start_h * 60 <= t.hour * 60 + t.minute < end_h * 60]
     if len(day) * run.h < 2:
         return None
-    share = sum(1 for _, st in day if _is_work(job, st)) / len(day)
+    share = sum(1 for _, st in day if _is_work(job, st, student)) / len(day)
     return min(1.0, share / 0.15)
 
 

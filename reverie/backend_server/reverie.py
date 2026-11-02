@@ -1551,6 +1551,7 @@ class ReverieServer:
                         self.run_steps(int_count)
                         elapsed = time.time() - start_time
                         cli.print_run_complete(int_count, elapsed)
+                        cli.print_spent(spent_usd())
                     except ValueError:
                         cli.print_error(f"Invalid step count: {parts[-1]}")
 
@@ -1664,6 +1665,9 @@ class ReverieServer:
                 cli.print_error(str(e))
                 if debug:
                     traceback.print_exc()
+
+        # Every way out of the loop (finish, quit, discard) reports the cost
+        cli.print_spent(spent_usd())
 
 
 def load_local_config():

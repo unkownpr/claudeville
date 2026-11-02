@@ -8,6 +8,9 @@ emotions that fade, a mood that drifts, loneliness and boredom that build up,
 and per-person affection, trust and resentment.
 """
 
+import json
+import os
+
 from limbic import Limbic, Store
 
 DB_PATH = ":memory:"  # ReverieServer points this at <sim_folder>/limbic.db
@@ -88,6 +91,7 @@ def feel(persona, feelings, present=(), visitors=()):
             m.feel(item, now=now, speaker=None if absent else target)
         except (TypeError, ValueError):
             continue
+        _log_feeling(persona, item)
         if kept:
             # limbic stamps last_seen for any target; missing someone must not
             rel["last_seen"], rel["interactions"] = kept
@@ -96,6 +100,37 @@ def feel(persona, feelings, present=(), visitors=()):
             m.note_channel(target, "in person", now)
             if not m.state.relationships[target].get("reachable"):
                 m.set_relationship(target, reachable=True)
+
+
+def _log_feeling(persona, item):
+    """One line per accepted feeling in feelings.log next to limbic.db."""
+    if not DB_PATH.endswith("limbic.db"):
+        return  # in-memory store (tests): no run folder to write into
+    path = os.path.join(os.path.dirname(DB_PATH), "feelings.log")
+    stamp = persona.scratch.curr_time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with open(path, "a", encoding="utf-8") as log:
+            log.write(f"[{stamp}] {persona.scratch.name}: "
+                      f"{json.dumps(item, ensure_ascii=False)}\n")
+    except OSError:
+        pass
+
+
+def hear(persona, lines):
+    """Lines townspeople said to the persona: real contact for limbic.
+
+    Talking is contact whether or not the persona names a feeling about it:
+    it eases loneliness and slowly builds the relationship (limbic appraises
+    the line itself; a plain chat is a mild, mundane event).
+    """
+    m = mind(persona)
+    now = _now(persona)
+    for speaker, text in lines:
+        if not speaker or speaker == persona.scratch.name or not text:
+            continue
+        m.observe(str(text), speaker=speaker, now=now, channel="in person")
+        if not m.state.relationships[speaker].get("reachable"):
+            m.set_relationship(speaker, reachable=True)
 
 
 def new_urges(persona):

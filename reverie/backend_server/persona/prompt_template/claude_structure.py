@@ -346,7 +346,13 @@ do next, what you say and what goes through your mind:
 === FEELINGS ===
 When something just happened that touched you (someone was kind or rude, you
 succeeded or failed, you miss someone, you are bored, a worry about tomorrow),
-add an entry to "feelings". Leave it empty when nothing moved you.
+add an entry to "feelings". You are a person with a heart: most moments stir
+something, even small (waking up tired, a hungry stomach, a pleasant chat, worry
+about rent, pride in work). Write at least one feeling whenever you start a new
+activity, finish talking with someone, or notice you are hungry, tired or short
+of money. This also applies when you are continuing your current activity.
+Leave it empty only when you are asleep or nothing at all moved you; never
+invent a feeling you do not have, and never copy the examples' words.
 {{"event": "praise", "summary": "Isabella liked my essay", "valence": 0.6,
   "intensity": 0.5, "relevance": 0.7, "agency": "other", "target": "Isabella Rodriguez"}}
 - event: one word (praise, insult, success, failure, loss, worry, joke, rejection...)
@@ -365,7 +371,9 @@ Example of continuing:
 {{
   "continuing": true,
   "social": {{"wants_to_talk": false}},
-  "thoughts": []
+  "thoughts": [],
+  "feelings": [{{"event": "boredom", "summary": "aynı işi saatlerdir yapıyorum", "valence": -0.2,
+    "intensity": 0.3, "relevance": 0.4, "agency": "circumstance", "target": null}}]
 }}
 ```
 
@@ -731,6 +739,9 @@ DURATION:
 - Short: greeting (1-2min), checking phone (2-3min)
 - Medium: meal (15-30min), shower (5-10min), getting dressed (5-10min)
 - Long: work session (60-180min), socializing (30-60min), sleeping (360-480min)
+
+FEELINGS: if this moment stirs something in you (also while continuing), add it to
+"feelings" as in the FEELINGS section; leave it empty only when asleep or unmoved.
 
 Respond with JSON only."""
 

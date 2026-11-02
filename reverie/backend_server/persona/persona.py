@@ -11,6 +11,7 @@ original multi-step cognitive chain.
 
 import datetime
 import random
+import re
 
 from path_finder import PathFinder
 from utils import collision_block_id
@@ -55,6 +56,14 @@ OCCUPIABLE_OBJECTS = {
     "sleeping bag",
     "cot",
 }
+# An action that is itself a walk ("Hobbs Cafe'ye yürüyor"). Once the walk is
+# over the persona must decide what to do there, not stand still "walking".
+TRAVEL_RE = re.compile(
+    r"\b(walk(s|ing)?|going to|goes to|heading|head(s)? (to|toward|home|back)"
+    r"|on (his|her|their|my|the) way)|yürü|gidiyor|yola çık|yolda",
+    re.I,
+)
+
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
 from persona import emotions, money, needs
@@ -182,6 +191,7 @@ class Persona:
         perceived_nodes = self.perceive(maze)
         perceptions = self._build_perception_strings(maze, perceived_nodes)
         nearby_personas = self._get_nearby_personas(maze, personas, personas_tile)
+        self._hear_new_lines()
 
         # =====================================================================
         # SKIP LOGIC - Avoid unnecessary LLM calls
@@ -234,6 +244,9 @@ class Persona:
         # Add encounter context if set by sequential initiative system
         if hasattr(self, "_encounter_context") and self._encounter_context:
             perceptions = perceptions + [self._encounter_context]
+        if getattr(self, "_arrival_context", None):
+            perceptions = perceptions + [self._arrival_context]
+            self._arrival_context = None
 
         try:
             step_response = await self.unified_client.step(
@@ -374,9 +387,14 @@ class Persona:
             # Check if we were interrupted mid-journey (path was cleared during conversation)
             # If so, recalculate path to resume walking to destination
             if self._should_resume_walking(maze):
-                return self._resume_path_to_destination(
+                result = self._resume_path_to_destination(
                     maze, personas, curr_emoji, curr_action, curr_address
                 )
+                if self.scratch.planned_path:
+                    return result
+
+            if self._walk_is_over():
+                return None
 
             return self._continue_current_action(curr_emoji, curr_action, curr_address)
 
@@ -396,6 +414,46 @@ class Persona:
             self.scratch.curr_time - self.scratch.act_start_time
         ).total_seconds() / 60
         return elapsed < self.scratch.act_duration
+
+    def _walk_is_over(self) -> bool:
+        """True once per walking action, when its walk has ended.
+
+        The LLM often makes the walk itself the action ("Hobbs Cafe'ye
+        yürüyor", 15 min) and arrives within a minute; without this the
+        persona stood at the destination "walking" until the 15 min ran out.
+        """
+        s = self.scratch
+        if s.planned_path or s.chatting_with:
+            return False
+        if not TRAVEL_RE.search(s.act_description or ""):
+            return False
+        if getattr(self, "_walk_over_for", None) == s.act_start_time:
+            return False  # already asked once; the LLM chose to continue
+        self._walk_over_for = s.act_start_time
+        self._arrival_context = (
+            "You have arrived; your walk is over. Decide what you do here now "
+            "with a new action instead of continuing to walk."
+        )
+        return True
+
+    def _hear_new_lines(self):
+        """Each line someone else said in our conversation reaches limbic once."""
+        chat = self.scratch.chat or []
+        if not chat:
+            self._heard_lines = set()
+            return
+        heard = getattr(self, "_heard_lines", set())
+        new = []
+        for entry in chat:
+            if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+                continue
+            key = (entry[0], entry[1])
+            if entry[0] != self.name and key not in heard:
+                heard.add(key)
+                new.append(key)
+        self._heard_lines = heard
+        if new:
+            emotions.hear(self, new)
 
     def _has_unheard_dialogue(self, nearby_personas, personas) -> bool:
         """
@@ -515,10 +573,11 @@ class Persona:
         if "<waiting>" in target_address or "<random>" in target_address:
             return False
 
-        # Check if we're already at the destination
-        curr_compare, target_compare = self._address_compare(target_address, maze)
-        if curr_compare == target_compare:
-            return False  # Already at destination
+        # Already there: on the object, or next to it for things you stand at.
+        # (Comparing address strings never matched next to a counter or desk, so
+        # every cleared path re-walked; a sleeper wandered off.)
+        if self._at_destination(target_address, maze):
+            return False
 
         # We have a destination and no path - need to resume walking
         return True
@@ -961,7 +1020,44 @@ class Persona:
         """
         Get walkable tiles adjacent to the object tiles.
         Returns tiles where a persona can stand to interact with the object.
+
+        Neighbours in another room are dropped when the object's own room has
+        some: Hobbs Cafe's counter borders Isabella's flat, and standing there
+        put her "at the counter" inside her apartment.
         """
+        adjacent = self._adjacent_walkable(object_tiles, maze)
+        room = {self._room(maze, t) for t in object_tiles}
+        same_room = [t for t in adjacent if self._room(maze, t) in room]
+        return same_room or adjacent
+
+    @staticmethod
+    def _room(maze, tile):
+        info = maze.access_tile(tile) or {}
+        return (info.get("world", ""), info.get("sector", ""), info.get("arena", ""))
+
+    def _destination_tiles(self, act_address, maze):
+        """(tiles, matched_address) for an address; partial matches drop the tail."""
+        parts = act_address.split(":")
+        for i in range(len(parts), 0, -1):
+            partial = ":".join(parts[:i])
+            if partial in maze.address_tiles:
+                return set(maze.address_tiles[partial]), partial
+        return set(), ""
+
+    def _at_destination(self, act_address, maze):
+        """Is the persona where this action happens (on/next to its object)?"""
+        tiles, matched = self._destination_tiles(act_address, maze)
+        if not tiles:
+            return True  # nowhere to walk to
+        curr = tuple(self.scratch.curr_tile)
+        if curr in tiles:
+            return True
+        parts = matched.split(":")
+        if len(parts) >= 4 and parts[3] and not self._is_occupiable_object(parts[3]):
+            return curr in self._get_adjacent_walkable_tiles(tiles, maze)
+        return False
+
+    def _adjacent_walkable(self, object_tiles, maze):
         adjacent = set()
         for tile in object_tiles:
             x, y = tile
@@ -978,26 +1074,6 @@ class Persona:
                         if (adj_x, adj_y) not in object_tiles:
                             adjacent.add((adj_x, adj_y))
         return list(adjacent)
-
-    def _address_compare(self, act_address, maze):
-        """(current, target) address strings at the target's specificity."""
-        curr_tile_info = maze.access_tile(self.scratch.curr_tile) or {}
-        curr_address_parts = [
-            curr_tile_info.get("world", ""),
-            curr_tile_info.get("sector", ""),
-            curr_tile_info.get("arena", ""),
-            curr_tile_info.get("game_object", ""),
-        ]
-        target_parts = act_address.split(":")
-
-        # If target has 4 parts (includes object), compare full address
-        # Otherwise compare at arena level (3 parts)
-        if len(target_parts) >= 4 and target_parts[3]:
-            return ":".join(curr_address_parts), act_address
-        target_compare = (
-            ":".join(target_parts[:3]) if len(target_parts) >= 3 else act_address
-        )
-        return ":".join(curr_address_parts[:3]), target_compare
 
     def _resolve_location_to_tile(self, act_address, maze, personas):
         """
@@ -1030,17 +1106,12 @@ class Persona:
 
         # Check if we're already at the target location - stay in place
         # This prevents unnecessary movement when doing the same activity
-        curr_compare, target_compare = self._address_compare(act_address, maze)
-
-        # DEBUG: Log location resolution
         from persona.prompt_template.claude_structure import DEBUG_VERBOSITY
 
         if DEBUG_VERBOSITY >= 2:
-            print(
-                f"    [LOC] {self.name}: curr='{curr_compare}' target='{target_compare}'"
-            )
+            print(f"    [LOC] {self.name}: tile={self.scratch.curr_tile} target='{act_address}'")
 
-        if curr_compare == target_compare:
+        if self._at_destination(act_address, maze):
             # Already at the target location - stay in place
             if DEBUG_VERBOSITY >= 2:
                 print(f"    [LOC] {self.name}: Already at target, staying in place")
@@ -1069,31 +1140,28 @@ class Persona:
             clean_address = ":".join(act_address.split(":")[:-1])
             act_address = clean_address
 
-        # Standard location resolution
-        object_tiles = None
-        if act_address in maze.address_tiles:
-            object_tiles = set(maze.address_tiles[act_address])
-        else:
-            # Try partial address matching (without object)
-            parts = act_address.split(":")
-            for i in range(len(parts), 0, -1):
-                partial = ":".join(parts[:i])
-                if partial in maze.address_tiles:
-                    object_tiles = set(maze.address_tiles[partial])
-                    break
+        # Standard location resolution (partial matching drops an unknown object)
+        object_tiles, matched = self._destination_tiles(act_address, maze)
 
         if not object_tiles:
             # Fallback: stay in place
             return self.scratch.curr_tile
 
-        # Extract object name from address (last part after the last colon)
-        parts = act_address.split(":")
-        object_name = parts[-1] if len(parts) >= 4 else ""
+        # Object name from the address that matched: an unknown object
+        # ("...:room:yatak") means "somewhere in the room", not next to it.
+        parts = matched.split(":")
+        object_name = parts[3] if len(parts) >= 4 else ""
 
         # Determine target tiles and pathfinding strategy based on object type
         is_occupiable = self._is_occupiable_object(object_name)
 
-        if is_occupiable:
+        if not object_name:
+            # A room (or bigger): any walkable tile inside it
+            target_tiles = [
+                t for t in object_tiles if maze.collision_maze[t[1]][t[0]] == "0"
+            ] or list(object_tiles)
+            extra_blocked = set()
+        elif is_occupiable:
             # For beds, sofas, etc. - every object tile is a spot (a shared
             # bed has room for two); prefer the center, then nearby tiles
             center = self._get_center_tile(object_tiles)
@@ -1155,6 +1223,15 @@ class Persona:
             path, closest_tile = path_finder.find_path_to_nearest(
                 self.scratch.curr_tile, target_tiles
             )
+            if not path and extra_blocked:
+                # The object's tiles are floor and the only way in (the stairs
+                # from Isabella's flat land on the cafe counter): cross them.
+                path_finder = PathFinder(
+                    maze.collision_maze, collision_block_id, other_persona_tiles
+                )
+                path, closest_tile = path_finder.find_path_to_nearest(
+                    self.scratch.curr_tile, target_tiles
+                )
 
         if path and len(path) > 1:
             self.scratch.planned_path = path[1:]

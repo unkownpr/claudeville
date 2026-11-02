@@ -385,6 +385,11 @@ def print_run_complete(steps, total_time_sec):
     print()
 
 
+def print_spent(spent_usd):
+    """Print the Claude spend so far, so every measurement run reports its cost."""
+    print(c(f"  $ Spent so far: ${spent_usd:.4f}", Colors.BRIGHT_YELLOW))
+
+
 def clear_screen():
     """Clear the terminal screen."""
     os.system("cls" if os.name == "nt" else "clear")
