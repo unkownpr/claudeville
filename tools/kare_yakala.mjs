@@ -129,9 +129,19 @@ const INSTALL = `(() => {
       else if (typeof movement_target !== "undefined" && movement_target[n])
         tile = [movement_target[n][0] / ${TILE}, movement_target[n][1] / ${TILE}];
       const a = s.anims;
+      // Latest movement entry of the new frontend (undefined in older ones)
+      const d = (typeof lastPersonaData !== "undefined" && lastPersonaData[n]) || null;
+      const desc = (d && d.description) || "";
+      const bub = typeof speechBubbles !== "undefined" && speechBubbles[n];
       out.personas[n] = { x: s.x, y: s.y, frame: s.frame && s.frame.name,
         anim: a.currentAnim ? a.currentAnim.key : null, playing: a.isPlaying,
-        feetX: b.centerX, feetY: b.bottom, tile, depth: s.depth };
+        feetX: b.centerX, feetY: b.bottom, tile, depth: s.depth,
+        lying: !!s.isCropped || s.rotation !== 0,
+        pron: d ? d.pronunciatio : null, action: desc.split("@")[0],
+        obj: (desc.split("@")[1] || "").split(":").pop().trim(),
+        chatWith: (d && d.chatting_with) || null, chatLen: d && d.chat ? d.chat.length : 0,
+        lastLine: d && d.chat && d.chat.length ? d.chat[d.chat.length - 1] : null,
+        bubble: bub && bub.visible ? bub.text : null };
     }
     return out;
   };
@@ -141,6 +151,69 @@ const INSTALL = `(() => {
 })()`;
 
 const isWalking = (p) => p.playing && /-walk$/.test(p.anim || "");
+// Asleep in bed by the data: sleep emoji or "uyu/uzan" (not "kalk/uyan"), at a bed
+const isAsleep = (p) => p.obj === "bed" && (/😴|💤|🛌/u.test(p.pron || "") ||
+  (/uyu|uzan/i.test(p.action || "") && !/kalk|uyan/i.test(p.action || "")));
+const DIRS = ["d", "l", "r", "u"]; // spritesheet rows: frames 0-2, 3-5, 6-8, 9-11
+
+// Sleep pose, conversation (distance, facing, bubbles) and idle stillness.
+export function lifeMetrics(grid, interval) {
+  let asleep = 0, upright = 0, talk = 0, facingOk = 0, still = {};
+  const dists = [], events = [];
+  const lastLen = {};
+  for (let i = 0; i < grid.length; i++) {
+    const P = grid[i].personas;
+    for (const [n, p] of Object.entries(P)) {
+      if (p.pron === undefined) continue;
+      if (isAsleep(p) && !isWalking(p)) { asleep++; if (!p.lying) upright++; }
+      const q = p.chatWith && P[p.chatWith];
+      if (q && p.tile && q.tile) {
+        talk++;
+        dists.push(Math.max(Math.abs(p.tile[0] - q.tile[0]), Math.abs(p.tile[1] - q.tile[1])));
+        const dx = q.x - p.x, dy = q.y - p.y;
+        const want = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "r" : "l") : (dy > 0 ? "d" : "u");
+        if (!isWalking(p) && typeof p.frame === "number" && DIRS[Math.floor(p.frame / 3)] === want) facingOk++;
+      }
+      const key = [n, p.chatWith || ""].sort().join("|");
+      if (p.chatLen > (lastLen[key] || 0) && p.lastLine) {
+        events.push({ i, line: p.lastLine[1], speaker: p.lastLine[0] });
+      }
+      lastLen[key] = p.chatLen;
+      // longest identical pose while awake, idle and not talking
+      const sig = `${p.frame}|${p.x.toFixed(1)}|${p.y.toFixed(1)}`;
+      const st = still[n] || (still[n] = { sig: null, run: 0, max: 0 });
+      if (!isWalking(p) && !isAsleep(p) && !p.chatWith && sig === st.sig) st.run++;
+      else st.run = 0;
+      st.sig = sig;
+      st.max = Math.max(st.max, st.run);
+    }
+  }
+  const seen = new Set();
+  let lines = 0, bubbled = 0;
+  for (const e of events) {
+    const k = e.speaker + "|" + e.line;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    lines++;
+    const head = String(e.line).slice(0, 20);
+    const hit = grid.slice(e.i, e.i + 4).some((g) =>
+      Object.values(g.personas).some((p) => p.bubble && p.bubble.startsWith(head)));
+    if (hit) bubbled++;
+  }
+  dists.sort((a, b) => a - b);
+  return {
+    asleep_samples: asleep,
+    asleep_upright_pct: asleep ? +((100 * upright) / asleep).toFixed(1) : null,
+    talk_samples: talk,
+    talker_distance_tiles: dists.length
+      ? { min: dists[0], median: dists[Math.floor(dists.length / 2)], max: dists[dists.length - 1] } : null,
+    facing_partner_pct: talk ? +((100 * facingOk) / talk).toFixed(1) : null,
+    new_chat_lines: lines,
+    new_lines_with_bubble: bubbled,
+    longest_identical_idle_s: Object.fromEntries(
+      Object.entries(still).map(([n, st]) => [n, +((st.max * interval) / 1000).toFixed(1)])),
+  };
+}
 
 // Latest render sample at or before each grid tick.
 export function toGrid(samples, start, interval, frames) {
@@ -179,7 +252,7 @@ export function metrics(grid, render) {
       } else if (isWalking(p)) {
         inPlace++;
       }
-      if (d <= EPS && !isWalking(p) && p.tile) {
+      if (d <= EPS && !isWalking(p) && !p.lying && p.tile) {
         const key = `${Math.round(p.feetX - (p.tile[0] * TILE + TILE / 2))},${Math.round(
           p.feetY - (p.tile[1] * TILE + TILE))}`;
         offsets[key] = (offsets[key] || 0) + 1;
@@ -297,6 +370,7 @@ async function main() {
     const render = await cdp.eval("window.__kare.samples");
     const grid = toGrid(render, start, a.interval, a.frames);
     const m = metrics(grid, render);
+    Object.assign(m, lifeMetrics(grid, a.interval));
     m.page_errors = errors;
     m.info = await cdp.eval("window.__kareInfo || null"); // set by --setup if wanted
     fs.writeFileSync(path.join(a.out, "positions.json"),
