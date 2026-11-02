@@ -277,14 +277,29 @@ def _own_life_lines(scratch) -> str:
     return "\n".join(lines)
 
 
+def _people_here(present) -> str:
+    """'Klaus Mueller (eat lunch)' for each (name, activity, ...) tuple."""
+    out = []
+    for name, *rest in present or []:
+        activity = rest[0] if rest else None
+        if isinstance(activity, (tuple, list)):
+            activity = " ".join(str(a) for a in activity if a)
+        out.append(f"{name} ({activity})" if activity else str(name))
+    return ", ".join(out)
+
+
 def build_initial_prompt(
-    persona: Persona, compaction_summary: str | None = None
+    persona: Persona, compaction_summary: str | None = None, present=None
 ) -> str:
     """
     Build the initial prompt sent at session start or after compaction.
 
     This establishes the persona's identity and world context.
     Only sent once per session.
+
+    present: nearby (name, activity, ...) tuples. After a compaction the
+    summary's worries are an hour old: Isabella's "the cafe is empty" came
+    back with Klaus sitting at a table.
     """
     scratch = persona.scratch
 
@@ -307,9 +322,14 @@ def build_initial_prompt(
     # Memory context
     memory_section = ""
     if compaction_summary:
+        people = _people_here(present)
         memory_section = f"""
 === YOUR MEMORIES ===
 {compaction_summary}
+
+=== RIGHT NOW ===
+You wrote these memories a little while ago; what is around you now counts more.
+{f"People with you right now: {people}." if people else "Nobody else is with you right now."}
 """
     else:
         # Get recent important memories for fresh session
@@ -544,7 +564,7 @@ def build_step_prompt(
     money.update(scratch)
     money_str = money.describe(scratch)
     feel_str = emotions.describe(persona) or "nothing special"
-    urges = emotions.urge_lines(persona)
+    urges = emotions.urge_lines(persona, present={n for n, *_ in nearby_personas or []})
     if urges:
         feel_str += "\nUrges:\n" + "\n".join(f"- {u}" for u in urges)
 
@@ -874,6 +894,8 @@ IMPORTANT:
 - Write goals and activities in Turkish, concretely, as YOU would do them (what,
   where, with whom) - never generic labels like "work" or "afternoon activities"
 - Your every-day routine above goes into the schedule at its real time
+- Build only on what really happened: do not plan to fix, finish or go on with
+  something from last night or yesterday unless your memories say you did it
 - Schedule activities should add up to 1440 minutes (24 hours)
 - Start with sleeping until your wake_up_hour
 - Respond with ONLY the JSON, no other text."""
@@ -1302,8 +1324,8 @@ Write this as your internal thoughts, not a list."""
         _persona_usage[self.persona_name] = {"context_tokens": 0}
         _session_cost_seen.pop(self.persona_name, None)
 
-    async def _ensure_initialized(self):
-        """Ensure session has received initial prompt."""
+    async def _ensure_initialized(self, present=None):
+        """Ensure session has received initial prompt (present: who is nearby now)."""
         if not _persona_initialized.get(self.persona_name, False):
             if DEBUG_VERBOSITY >= 1:
                 print(
@@ -1312,7 +1334,7 @@ Write this as your internal thoughts, not a list."""
                     + cli.c(" initializing...", cli.Colors.DIM),
                     flush=True,
                 )
-            initial = build_initial_prompt(self.persona, self._compaction_summary)
+            initial = build_initial_prompt(self.persona, self._compaction_summary, present)
             if DEBUG_VERBOSITY >= 2:
                 print(
                     cli.c(f"    prompt built ({len(initial)} chars)", cli.Colors.DIM),
@@ -1418,7 +1440,7 @@ Write this as your internal thoughts, not a list."""
 
         Returns a StepResponse with all parsed decisions.
         """
-        await self._ensure_initialized()
+        await self._ensure_initialized(nearby_personas)
 
         # Build step prompt
         prompt = build_step_prompt(
@@ -1443,7 +1465,7 @@ Write this as your internal thoughts, not a list."""
         # Retry once if parse errors
         if result.parse_errors:
             retry_prompt = build_retry_prompt(prompt, result.parse_errors)
-            await self._ensure_initialized()  # session may have been dropped
+            await self._ensure_initialized(nearby_personas)  # session may have been dropped
             response_text, usage = await self._send_prompt(retry_prompt)
             result = parse_step_response(
                 response_text,

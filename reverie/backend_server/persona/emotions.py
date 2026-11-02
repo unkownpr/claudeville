@@ -172,16 +172,40 @@ URGE_SHOWN_MIN = 15
 FAREWELL_RE = re.compile(
     r"görüşürüz|görüşmek üzere|hoşça kal|hoşçakal|güle güle|sonra konuşuruz|kendine iyi bak"
     r"|iyi (günler|akşamlar|geceler|çalışmalar)|\bbye\b|see you", re.I)
+# A focus that is about other people: telling, inviting or asking them.
+SPREAD_RE = re.compile(
+    r"\b(tell(s|ing)?|ask(s|ing)?) (everyone|everybody|people|others)\b|\binvit"
+    r"|\bwith others\b|herkese|davet", re.I)
 
 
-def _drive_urges(persona):
-    """(key, line) for what the body and day are asking for right now."""
+def _spreading_goal(currently):
+    """The sentence of `currently` about telling or asking people, or ''."""
+    for sentence in re.split(r"(?<=[.!?])\s+", currently or ""):
+        if SPREAD_RE.search(sentence):
+            return sentence.strip()
+    return ""
+
+
+def _drive_urges(persona, present=()):
+    """(key, line) for what the body and day are asking for right now.
+
+    present: people with the persona now.
+    """
     s = persona.scratch
     doing = getattr(s, "act_description", None) or ""
     started = getattr(s, "act_start_time", None)
-    if not s.curr_time or needs._relieving("fatigue", doing.lower()):
+    if not s.curr_time or needs.is_asleep(s, doing):
         return []  # asleep: nothing is felt
     out = []
+    goal = _spreading_goal(getattr(s, "currently", None))
+    if goal and present:
+        # Isabella was "telling everyone to join the party" and invited nobody
+        # all day, with Klaus at a table for half an hour. Once a day per person.
+        known = mind(persona).state.relationships
+        for name in sorted(n for n in present if n in known):
+            out.append((f"tell@{s.curr_time.date()}@{name}",
+                        f"{name} is here. You have not brought this up with them yet: "
+                        f"{goal}"))
     if mind(persona).state.drives.get("social", 0.0) >= LONELY_AT:
         out.append(("lonely", "You have hardly talked to anyone for hours; you would "
                               "like some company."))
@@ -216,10 +240,11 @@ def new_urges(persona, present=()):
     """
     m = mind(persona)
     now = _now(persona)
+    _keep_closed_talks_closed(persona, m)
     created = m.evaluate_intents(now)
     if present:
         _close(m, "check_in", set(present), now)
-    keys = {key for key, _ in _drive_urges(persona)}
+    keys = {key for key, _ in _drive_urges(persona, present)}
     seen = getattr(persona, "_urges_seen", set())
     fired = getattr(persona, "_urges_fired", {})
     for key in keys - seen:
@@ -243,11 +268,30 @@ def conversation_closed(persona, partner, lines, walked_off=False):
     if not (walked_off or said_bye):
         return
     m = mind(persona)
-    th = m.state.thread
-    if th and th.get("partner") in names:
-        th["checked_in"] = True
+    closed = getattr(persona, "_talks_closed", set())
+    persona._talks_closed = closed | names
+    _keep_closed_talks_closed(persona, m)
     _close(m, "check_in", names, _now(persona))
     m.save()
+
+
+def _keep_closed_talks_closed(persona, m):
+    """No check_in for a talk that ended with a goodbye, until a new talk starts.
+
+    Marking the thread once was not enough: any later line or feeling about
+    the partner (Isabella's warmth for Maria right after "Yarın da gel")
+    re-opens limbic's thread, and 20 minutes later she wondered whether
+    something had happened to Maria.
+    """
+    closed = getattr(persona, "_talks_closed", None)
+    if not closed:
+        return
+    s = persona.scratch
+    if s.chatting_with:
+        closed -= set(s.get_conversation_participants())  # talking again
+    th = m.state.thread
+    if th and th.get("partner") in closed:
+        th["checked_in"] = True
 
 
 def unanswered(persona, target, line):
@@ -263,7 +307,7 @@ def unanswered(persona, target, line):
     m.save()
 
 
-def urge_lines(persona):
+def urge_lines(persona, present=()):
     """Open intents and drive urges as felt urges for the step prompt."""
     lines = []
     for it in mind(persona).intents():
@@ -287,7 +331,7 @@ def urge_lines(persona):
     fired = getattr(persona, "_urges_fired", {})
     now = persona.scratch.curr_time
     shown = datetime.timedelta(minutes=URGE_SHOWN_MIN)
-    return lines + [line for key, line in _drive_urges(persona)
+    return lines + [line for key, line in _drive_urges(persona, present)
                     if key in fired and now - fired[key] <= shown]
 
 

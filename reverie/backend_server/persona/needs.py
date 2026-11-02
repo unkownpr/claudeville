@@ -56,6 +56,9 @@ TRAVEL_RE = re.compile(
 # işe gidiyor" is breakfast.
 _LATER_RE = re.compile(r",|;|\b(sonra|ardından|then)\b", re.I)
 NIGHT_SLEEP_MIN = 180  # minutes; shorter lying down in the day is a nap
+# Eyes closed in bed (in the sleep hours) is sleep; with a phone or a book it is not.
+RESTING_RE = re.compile(r"gözler(i|ini) kapa|eyes closed|yatakta\b[^,;]*\buzan", re.I)
+AWAKE_IN_BED_RE = re.compile(r"telefon|kitap|oku|mesaj|izl|yaz|konuş|dinl|phone|read", re.I)
 DEFAULT_SLEEP_HOURS = (22, 7)
 
 
@@ -93,9 +96,9 @@ def update(scratch):
         minutes = (scratch.curr_time - scratch.needs_time).total_seconds() / 60
         action = (scratch.act_description or "").lower()
         here = _on_site(scratch)
-        asleep = here and _relieving("fatigue", action)
+        asleep = here and is_asleep(scratch, action)
         for need, level in scratch.needs.items():
-            if here and _relieving(need, action):
+            if here and (asleep if need == "fatigue" else _relieving(need, action)):
                 level -= RELIEF[need] * minutes
                 if need == "hunger" and minutes > 0:
                     scratch.last_meal = scratch.curr_time
@@ -134,16 +137,35 @@ def last_meal_line(scratch):
     return f"you last ate at {when:%H:%M}"
 
 
-def is_night_sleep(scratch, description, minutes):
-    """Going to bed for the night, not a nap: long, or in the usual sleep hours."""
-    if not _relieving("fatigue", (description or "").lower()):
-        return False
-    if (minutes or 0) >= NIGHT_SLEEP_MIN:
-        return True
+def in_sleep_hours(scratch):
     hours = (getattr(scratch, "temperament", None) or {}).get("sleep_hours")
     start, end = hours if hours and len(hours) == 2 else DEFAULT_SLEEP_HOURS
     hour = scratch.curr_time.hour if scratch.curr_time else 0
     return (hour >= start or hour < end) if start > end else (start <= hour < end)
+
+
+def is_asleep(scratch, action=None):
+    """Asleep: a sleep word, or lying in bed eyes closed in one's sleep hours.
+
+    "yatakta gözleri kapalı, sabahı bekleyerek uzanıyor" at 05:00 counted
+    as awake: no dream, and fatigue rose all night (+56 by the afternoon).
+    """
+    if action is None:
+        action = getattr(scratch, "act_description", None) or ""
+    action = action.lower()
+    if _relieving("fatigue", action):
+        return True
+    return (bool(RESTING_RE.search(action)) and not AWAKE_IN_BED_RE.search(action)
+            and in_sleep_hours(scratch))
+
+
+def is_night_sleep(scratch, description, minutes):
+    """Going to bed for the night, not a nap: long, or in the usual sleep hours."""
+    if not is_asleep(scratch, description or ""):
+        return False
+    if (minutes or 0) >= NIGHT_SLEEP_MIN:
+        return True
+    return in_sleep_hours(scratch)
 
 
 def urgent(scratch):
@@ -153,7 +175,8 @@ def urgent(scratch):
     for need, level in scratch.needs.items():
         if level < CRITICAL:
             scratch.needs_alerted.discard(need)
-        elif need not in scratch.needs_alerted and not _relieving(need, action):
+        elif need not in scratch.needs_alerted and not (
+                is_asleep(scratch, action) if need == "fatigue" else _relieving(need, action)):
             scratch.needs_alerted.add(need)
             hit = True
     return hit

@@ -54,13 +54,31 @@ def _price(action, address):
     return 0
 
 
+def _visit(scratch, action, address):
+    """(venue, arrival) of the stay at a place: what is paid there is paid once.
+
+    Keyed by the action, "öğle yemeğini bekliyor" and then "siparişi veriyor"
+    were two lunches. A visit ends with a walk or an action somewhere else,
+    not with a few steps inside (to the counter).
+    """
+    venue = address.split(":")[1] if address.count(":") >= 1 else ""
+    visit = getattr(scratch, "money_visit", None)
+    if is_travel(action) or (visit and visit[0] != venue):
+        visit = None
+    if visit is None and venue and _on_site(scratch) and not is_travel(action):
+        visit = (venue, getattr(scratch, "curr_time", None))
+    scratch.money_visit = visit
+    return visit
+
+
 def _pay(scratch, action, owners):
-    """Pay for a meal or a purchase, once, standing inside the place."""
+    """Pay for a meal or a purchase, once per visit, standing inside the place."""
+    address = scratch.act_address or ""
+    visit = _visit(scratch, action, address)
     if not _on_site(scratch) or is_travel(action):
         # Still on the way: "Kahvesini alıp Hobbs Cafe'ye yürüyor" is a coffee
         # carried from home, not a meal bought at the cafe
         return
-    address = scratch.act_address or ""
     # Home is the building (world:sector), not just the room you sleep in
     home = ":".join((scratch.living_area or "").split(":")[:2])
     if home and address.startswith(home):
@@ -70,11 +88,16 @@ def _pay(scratch, action, owners):
         return
     if any(place in address and owner == scratch.name for place, owner in owners.items()):
         return  # your own cafe is free
-    key = f"{scratch.act_description}@{scratch.act_start_time}"
+    key = f"{visit[0]}@{visit[1]}" if visit else f"{action}@{scratch.act_start_time}"
     if scratch.money_last_paid == key:
         return
     scratch.money_last_paid = key
     scratch.money -= price
+    what = "your shopping" if price == PURCHASE_PRICE else (
+        "coffee" if _matches(COFFEE_WORDS, action) and not _relieving("hunger", action)
+        else "a meal")
+    # "you now have 440 TL" right after paying read as good news ("relief")
+    scratch.money_spent = f"you just paid {price} TL for {what} at {visit[0] if visit else 'the place'}"
     for place, owner in owners.items():
         if place in address and owner != scratch.name:
             _pending_income.setdefault(owner, []).append((scratch.name, price, place))
@@ -88,9 +111,16 @@ def describe(scratch):
     job = scratch.job or {}
     rent = job.get("rent_per_day", 0)
     amount = round(scratch.money)
-    if amount != getattr(scratch, "money_shown", None):
+    before = getattr(scratch, "money_shown", None)
+    spent = getattr(scratch, "money_spent", None)
+    if amount != before:
         scratch.money_shown = amount
-        text = f"you now have {amount} TL"
+        if spent:
+            text = f"{spent}; {amount} TL left"
+        elif before is not None:
+            text = f"you now have {amount} TL ({'up' if amount > before else 'down'} from {before})"
+        else:
+            text = f"you now have {amount} TL"
         if getattr(scratch, "money_note", None):
             text += f" ({scratch.money_note})"
     elif scratch.money < 0:
@@ -99,7 +129,7 @@ def describe(scratch):
         text = "money is low"
     else:
         text = "you have enough for now"
-    scratch.money_note = None
+    scratch.money_note = scratch.money_spent = None
     if rent:
         text += f"; {rent} TL rent and bills are due every night"
     if scratch.money < 0:

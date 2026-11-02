@@ -560,11 +560,14 @@ class Run:
                 db.execute("SELECT 1 FROM agents LIMIT 1")
             except sqlite3.Error:
                 db = sqlite3.connect(path)
-            for agent, t, kind, appraisal in db.execute(
-                    "SELECT agent, t, kind, appraisal FROM events WHERE t BETWEEN ? AND ? ORDER BY t",
-                    (lo, hi)):
+            # source: manual = a feeling the persona named; observe = a line it
+            # heard (kind 'chat'); autonomy = an intent limbic made
+            for agent, t, kind, appraisal, source, speaker in db.execute(
+                    "SELECT agent, t, kind, appraisal, source, speaker FROM events "
+                    "WHERE t BETWEEN ? AND ? ORDER BY t", (lo, hi)):
                 ap = json.loads(appraisal or "null") or {}
-                self.lim_events[agent].append((t, kind, ap.get("summary") or "", ap.get("target")))
+                self.lim_events[agent].append(
+                    (t, kind, ap.get("summary") or "", ap.get("target") or speaker, source))
             for agent, t, data in db.execute(
                     "SELECT agent, t, data FROM snapshots WHERE t BETWEEN ? AND ? ORDER BY t", (lo, hi)):
                 self.lim_snaps[agent].append((t, json.loads(data)))
@@ -878,7 +881,8 @@ def score_inner(run):
     fell_asleep = _fell_asleep(run)
     for name in run.names:
         awake_h = run.awake_h(name)
-        events = run.lim_events.get(name, [])
+        # Only feelings the persona named; heard lines and intents are not feelings
+        events = [e for e in run.lim_events.get(name, []) if e[4] == "manual"]
         feel = min(1, len(events) / max(2, awake_h))
         snaps = run.lim_snaps.get(name, [])
         mood = 0.0
@@ -1051,9 +1055,10 @@ def _excerpt(run, rep, max_acts, max_lines, max_feel):
         if ln["t"]:
             buckets[ln["t"].replace(minute=0, second=0)]["lines"].append(ln)
     for name, evs in run.lim_events.items():
-        for t, kind, summary, target in evs:
+        for t, kind, summary, target, source in evs:
             tt = dt.datetime.fromtimestamp(t, dt.timezone.utc).replace(tzinfo=None)
-            buckets[tt.replace(minute=0, second=0)]["feel"].append((tt, name, kind, summary, target))
+            buckets[tt.replace(minute=0, second=0)]["feel"].append(
+                (tt, name, kind, summary, target, source))
     for t, name, text in run.dreams:
         if t:
             buckets[t.replace(minute=0, second=0)]["dream"].append((t, name, text))
@@ -1074,8 +1079,13 @@ def _excerpt(run, rep, max_acts, max_lines, max_feel):
                 out.append(f"> {ln['t']:%H:%M} {ln['speaker']} → {ln['to'] or '?'}: {ln['text']}")
             if len(b["lines"]) > max_lines:
                 out.append(f"> (… {len(b['lines']) - max_lines} satır daha)")
-        for tt, name, kind, summary, target in b["feel"][:max_feel]:
-            out.append(f"* {tt:%H:%M} {name} hissetti: {kind}" + (f" ({target})" if target else "")
+        for tt, name, kind, summary, target, source in b["feel"][:max_feel]:
+            if source == "observe":  # a line heard, not a feeling
+                out.append(f"* {tt:%H:%M} {name} duydu" + (f" ({target})" if target else "")
+                           + (f": {summary}" if summary else ""))
+                continue
+            verb = "hissetti" if source == "manual" else "niyet"
+            out.append(f"* {tt:%H:%M} {name} {verb}: {kind}" + (f" ({target})" if target else "")
                        + (f" — {summary}" if summary else ""))
         for t, name, text in b["dream"]:
             out.append(f"* 💤 {t:%H:%M} {name} rüya: {text[:400]}")

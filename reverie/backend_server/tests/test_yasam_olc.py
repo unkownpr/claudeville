@@ -215,7 +215,8 @@ def make_run(root, lively=True):
             for k in range(8):
                 t = START.replace(hour=7) + dt.timedelta(minutes=40 * k)
                 ap = {"event": "joy", "summary": f"Güzel bir an {k}", "target": None}
-                db.execute("INSERT INTO events(agent, t, kind, appraisal) VALUES (?,?,?,?)",
+                db.execute("INSERT INTO events(agent, t, kind, source, appraisal) "
+                           "VALUES (?,?,?,'manual',?)",
                            (name, yo._ts(t), "joy", json.dumps(ap, ensure_ascii=False)))
             for k, label in enumerate(("neutral", "content", "cheerful")):
                 t = START.replace(hour=5 + 3 * k)

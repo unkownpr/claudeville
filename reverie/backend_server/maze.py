@@ -13,6 +13,8 @@ import math
 from utils import env_matrix
 from utils.file_utils import read_file_to_list
 
+DOOR_MAX_WIDTH = 4  # tiles; wider openings are open edges, not doorways
+
 
 class Maze:
     def __init__(self, maze_name):
@@ -160,6 +162,7 @@ class Maze:
 
                 row += [tile_details]
             self.tiles += [row]
+        self.doorways = self._claim_doorways()
         # Each game object occupies an event in the tile. We are setting up the
         # default event value here.
         for i in range(self.maze_height):
@@ -212,6 +215,56 @@ class Maze:
                         self.address_tiles[add].add((j, i))
                     else:
                         self.address_tiles[add] = set([(j, i)])
+
+    def _claim_doorways(self):
+        """Give each doorway threshold the room it opens into; returns those tiles.
+
+        The map leaves the gap in a room's wall untagged (no sector, or no
+        arena). Someone standing in Hobbs Cafe's doorway was then "in no
+        room": the counter became a wall between them and the owner, who
+        kept saying the cafe was empty with two customers in it. A threshold
+        is a walkable untagged tile that touches exactly one room and sits in
+        a gap at most DOOR_MAX_WIDTH wide with walls on both sides, so the
+        street along a garden or an open facade is not claimed.
+        """
+
+        def walkable(x, y):
+            return (0 <= x < self.maze_width and 0 <= y < self.maze_height
+                    and not self.tiles[y][x]["collision"])
+
+        def bare(x, y):
+            return walkable(x, y) and not self.tiles[y][x]["arena"]
+
+        def gap_width(x, y, px, py):
+            """Untagged walkable tiles across the opening, or None if it is open."""
+            width = 1
+            for sign in (1, -1):
+                a, b = x + sign * px, y + sign * py
+                while bare(a, b):
+                    width, a, b = width + 1, a + sign * px, b + sign * py
+                if walkable(a, b):
+                    return None  # the opening runs into a room: not a gap in a wall
+            return width
+
+        claimed = {}
+        for y in range(self.maze_height):
+            for x in range(self.maze_width):
+                if not bare(x, y):
+                    continue
+                rooms = {}
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    if walkable(x + dx, y + dy) and self.tiles[y + dy][x + dx]["arena"]:
+                        n = self.tiles[y + dy][x + dx]
+                        rooms.setdefault((n["sector"], n["arena"]), []).append((dx, dy))
+                if len(rooms) != 1:
+                    continue
+                (room, sides), = rooms.items()
+                widths = [gap_width(x, y, dy, dx) for dx, dy in sides]  # across the opening
+                if any(w is not None and w <= DOOR_MAX_WIDTH for w in widths):
+                    claimed[(x, y)] = room
+        for (x, y), (sector, arena) in claimed.items():
+            self.tiles[y][x]["sector"], self.tiles[y][x]["arena"] = sector, arena
+        return set(claimed)
 
     def turn_coordinate_to_tile(self, px_coordinate):
         """

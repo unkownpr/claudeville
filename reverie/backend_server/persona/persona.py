@@ -27,6 +27,11 @@ CONVERSATION_DELIVERY_RANGE = 6
 # (an unreachable target cost one LLM call per step), and how long that lasts.
 APPROACH_TRIES = 2
 APPROACH_RETRY_AFTER = datetime.timedelta(minutes=30)
+# An owner at their own place with a guest nobody talks to is asked again
+# this often (one LLM call), not only when someone new comes in.
+OWNER_LOOKS_UP = datetime.timedelta(minutes=10)
+# A talk is held this close: the one who starts it walks up next to the other.
+WALK_UP_RANGE = 2
 
 # Objects that personas should stand ON (sit/lie down)
 # For all other objects, personas should stand NEXT TO them
@@ -226,6 +231,7 @@ class Persona:
         # =====================================================================
         # LLM DECISION - Need to make a new decision
         # =====================================================================
+        self._last_prompt_at = curr_time
         (
             accessible_locations,
             valid_sectors,
@@ -344,7 +350,7 @@ class Persona:
             self.scratch.act_path_set = False
             return None
 
-        if self._approach_is_over(personas, nearby_personas):
+        if self._approach_is_over(personas, nearby_personas, maze):
             return None
 
         # Get current action info
@@ -360,8 +366,11 @@ class Persona:
             # Check if anyone nearby has said something we should respond to
             if self._has_unheard_dialogue(nearby_personas, personas):
                 # Clear the old path so LLM's new decision can set a new destination
-                self.scratch.planned_path = []
-                self.scratch.act_path_set = False
+                # (a walk up to the one we are talking to goes on while we answer)
+                up = getattr(self, "_walking_up", None)
+                if not up or up != self.scratch.chatting_with:
+                    self.scratch.planned_path = []
+                    self.scratch.act_path_set = False
                 return None
 
             # Check if there's a NEW person nearby we haven't acknowledged
@@ -398,6 +407,9 @@ class Persona:
                 if self._has_unheard_dialogue(nearby_personas, personas):
                     return None
 
+                if self._guest_unattended(maze, personas, nearby_personas):
+                    return None
+
                 # All nearby activity already acknowledged - continue current action
 
             # Check if we were interrupted mid-journey (path was cleared during conversation)
@@ -420,6 +432,39 @@ class Persona:
 
         # Need to make a new decision
         return None
+
+    def _guest_unattended(self, maze, personas, nearby_personas) -> bool:
+        """At your own place, someone is in the room and nobody is talking: look up.
+
+        Once Isabella had seen Klaus eating at a table she was never asked
+        again; she stood at the counter for half an hour without a word.
+        At most once per OWNER_LOOKS_UP, and never while anyone talks.
+        """
+        s = self.scratch
+        owns = (getattr(s, "job", None) or {}).get("owns") or []
+        if s.chatting_with or not owns or not s.curr_time or not s.curr_tile:
+            return False
+        room = self._room(maze, s.curr_tile)
+        if room[1] not in owns:
+            return False
+        guests = sorted(
+            name for name, *_ in nearby_personas
+            if name in personas and personas[name].scratch.curr_tile
+            and not personas[name].scratch.chatting_with
+            and not needs.is_asleep(personas[name].scratch)
+            and self._room(maze, personas[name].scratch.curr_tile) == room
+        )
+        if not guests:
+            return False
+        last = getattr(self, "_last_prompt_at", None)
+        if last and s.curr_time - last < OWNER_LOOKS_UP:
+            return False
+        notes = getattr(self, "_notes", None) or []
+        verb = "is" if len(guests) == 1 else "are"
+        notes.append(f"{' and '.join(guests)} {verb} still here in {room[2] or room[1]}, "
+                     f"and nobody is talking.")
+        self._notes = notes
+        return True
 
     def _action_still_in_progress(self) -> bool:
         """Check if current action duration hasn't elapsed."""
@@ -473,28 +518,61 @@ class Persona:
         if tiles and len(want) >= 2 and s.curr_tile:
             s.on_site = list(self._room(maze, s.curr_tile)[:len(want)]) == want
 
-    def _approach_is_over(self, personas, nearby_personas=()) -> bool:
-        """True once the person we walked towards can hear us (or the walk ended).
+    def _approach_is_over(self, personas, nearby_personas=(), maze=None) -> bool:
+        """True once we stand next to the person we walked towards (or the walk ended).
 
-        "Can hear" is the same test the talk itself uses (in sight, within
-        talking range): distance alone said "they can hear you now" through a
-        wall, the line was dropped and the walk started again every step.
+        "Can hear" is the same test the talk itself uses (in sight, same room,
+        within talking range): distance alone said "they can hear you now"
+        through a wall. Stopping at 4 tiles left people talking across a room.
         """
         target = getattr(self, "_approaching", None)
         if not target:
             return False
-        near = any(name == target and (rest[1] if len(rest) > 1 else 0) <= CONVERSATION_INIT_RANGE
-                   for name, *rest in nearby_personas or [])
+        hears = target in self._in_earshot(nearby_personas, maze, personas)
+        near = hears and any(name == target and (rest[1] if len(rest) > 1 else 0) <= WALK_UP_RANGE
+                             for name, *rest in nearby_personas or [])
         if not near and self.scratch.planned_path:
             return False
         self._approaching = None
         self.scratch.planned_path = []
         self.scratch.act_path_set = False
         self._arrival_context = (
-            f"You have walked up to {target}; they can hear you now." if near else
+            f"You have walked up to {target}; they can hear you now." if hears else
             f"You got to where {target} was, but they are not within earshot."
         )
         return True
+
+    def _same_room(self, maze, personas, name) -> bool:
+        other = personas.get(name) if personas else None
+        if maze is None or other is None or not other.scratch.curr_tile:
+            return True  # nothing to compare with
+        return self._room(maze, self.scratch.curr_tile) == self._room(maze, other.scratch.curr_tile)
+
+    def _far_from(self, name, personas) -> bool:
+        """More than WALK_UP_RANGE tiles from someone (and they are not coming over)."""
+        other = personas.get(name) if personas else None
+        if other is None or not other.scratch.curr_tile or not self.scratch.curr_tile:
+            return False
+        if getattr(other, "_walking_up", None) == self.name:
+            return False
+        a, b = self.scratch.curr_tile, other.scratch.curr_tile
+        return max(abs(a[0] - b[0]), abs(a[1] - b[1])) > WALK_UP_RANGE
+
+    def _walk_up(self, target, maze, personas):
+        """Start a talk from across the room by walking up next to them."""
+        step = self._path_next_to(target, maze, personas)
+        self._walking_up = target if self.scratch.planned_path else None
+        return step
+
+    def _walk_up_step(self):
+        """Next tile of a walk up to the person we are talking to, or None."""
+        s = self.scratch
+        if getattr(self, "_walking_up", None) and s.chatting_with == self._walking_up \
+                and s.planned_path:
+            step, s.planned_path = s.planned_path[0], s.planned_path[1:]
+            return step
+        self._walking_up = None
+        return None
 
     def _may_approach(self, target):
         """target, unless the last APPROACH_TRIES walks to them never got in earshot."""
@@ -515,29 +593,36 @@ class Persona:
 
     def _approach(self, target, maze, personas):
         """Walk to a free tile next to someone; returns the first step."""
+        self._approaching = target
+        cli.print_info(f"  {self.name} walks over to {target} to talk")
+        return self._path_next_to(target, maze, personas)
+
+    def _path_next_to(self, target, maze, personas):
+        """Plan a path to a free tile next to someone, in their room; first step."""
         goal = tuple(personas[target].scratch.curr_tile)
         others = {
             tuple(p.scratch.curr_tile) for n, p in personas.items()
             if n != self.name and p.scratch.curr_tile
         }
         spots = [t for t in self._adjacent_walkable({goal}, maze) if t not in others]
+        room = self._room(maze, goal)
+        spots = [t for t in spots if self._room(maze, t) == room] or spots
         path, _ = PathFinder(maze.collision_maze, collision_block_id, others).find_path_to_nearest(
             self.scratch.curr_tile, spots or [goal]
         )
-        self._approaching = target
-        cli.print_info(f"  {self.name} walks over to {target} to talk")
         if path and len(path) > 1:
             self.scratch.planned_path = path[1:]
             self.scratch.act_path_set = True
             return path[1]
         return self.scratch.curr_tile
 
-    def _in_earshot(self, nearby_personas):
-        """Names close enough for a line to reach them (vision alone is not enough)."""
+    def _in_earshot(self, nearby_personas, maze=None, personas=None):
+        """Names close enough for a line to reach them: in sight, within range
+        and in the same room (vision alone is not enough)."""
         names = set()
         for name, *rest in nearby_personas or []:
             distance = rest[1] if len(rest) > 1 else 0
-            if distance <= CONVERSATION_DELIVERY_RANGE:
+            if distance <= CONVERSATION_DELIVERY_RANGE and self._same_room(maze, personas, name):
                 names.add(name)
         return names
 
@@ -984,7 +1069,7 @@ class Persona:
             # Handle social even when continuing (might want to respond to someone)
             next_tile = self._process_continuing_social(
                 social, nearby_personas, personas, maze
-            )
+            ) or self._walk_up_step()
 
             # Return current position with current action
             curr_emoji = self.scratch.act_pronunciatio or "💭"
@@ -1010,8 +1095,9 @@ class Persona:
 
         # Validate social target is actually within earshot (seeing someone 8
         # tiles away is not enough: such lines were dropped after the move)
-        nearby_names = self._in_earshot(nearby_personas)
+        nearby_names = self._in_earshot(nearby_personas, maze, personas)
         self._approaching = None  # a new decision replaces any walk towards someone
+        was_with = self.scratch.chatting_with
 
         # Process social decisions - build chat data if conversation is happening
         chatting_with = None
@@ -1030,7 +1116,8 @@ class Persona:
 
         # Check which targets are actually nearby
         nearby_targets = [
-            t for t in targets if t in nearby_names or self.scratch.chatting_with == t
+            t for t in targets if t in nearby_names
+            or (self.scratch.chatting_with == t and self._same_room(maze, personas, t))
         ]
         missing_targets = [t for t in targets if t not in nearby_targets]
 
@@ -1129,7 +1216,14 @@ class Persona:
         # The conversation takes priority over the action destination
         if chatting_with:
             self._chat_action = self.scratch.act_start_time  # this action is the talk
-            next_tile = self.scratch.curr_tile
+            # Whoever starts a talk from across the room walks up next to the
+            # other one; talkers stood 3-5 tiles apart in 4 of 6 talks.
+            walking_on = getattr(self, "_walking_up", None) == chatting_with
+            if (was_with != chatting_with or walking_on) and self._far_from(chatting_with, personas):
+                next_tile = self._walk_up(chatting_with, maze, personas)
+            else:
+                self._walking_up = None
+                next_tile = self.scratch.curr_tile
         elif approach:
             next_tile = self._approach(approach, maze, personas)
         else:
@@ -1179,7 +1273,8 @@ class Persona:
         """
         adjacent = self._adjacent_walkable(object_tiles, maze)
         room = {self._room(maze, t) for t in object_tiles}
-        same_room = [t for t in adjacent if self._room(maze, t) in room]
+        doorways = getattr(maze, "doorways", set())  # standing there blocks the way in
+        same_room = [t for t in adjacent if self._room(maze, t) in room and t not in doorways]
         return same_room or adjacent
 
     @staticmethod
@@ -1307,10 +1402,12 @@ class Persona:
         # Determine target tiles and pathfinding strategy based on object type
         is_occupiable = self._is_occupiable_object(object_name)
 
+        doorways = getattr(maze, "doorways", set())
         if not object_name:
-            # A room (or bigger): any walkable tile inside it
+            # A room (or bigger): any walkable tile inside it, not its doorway
             target_tiles = [
-                t for t in object_tiles if maze.collision_maze[t[1]][t[0]] == "0"
+                t for t in object_tiles
+                if maze.collision_maze[t[1]][t[0]] == "0" and t not in doorways
             ] or list(object_tiles)
             extra_blocked = set()
         elif is_occupiable:
@@ -1429,7 +1526,7 @@ class Persona:
             return None
 
         # Validate social target is actually within earshot
-        nearby_names = self._in_earshot(nearby_personas)
+        nearby_names = self._in_earshot(nearby_personas, maze, personas)
 
         # Normalize target to a list for uniform handling
         targets = []
@@ -1441,7 +1538,8 @@ class Persona:
 
         # Check which targets are actually nearby
         nearby_targets = [
-            t for t in targets if t in nearby_names or self.scratch.chatting_with == t
+            t for t in targets if t in nearby_names
+            or (self.scratch.chatting_with == t and self._same_room(maze, personas, t))
         ]
 
         if social.wants_to_talk and targets and social.conversation_line:
@@ -1461,7 +1559,8 @@ class Persona:
                     self.scratch.chat = [[self.name, social.conversation_line]]
 
                 # Update chatting_with if starting new conversation
-                if not self.scratch.chatting_with:
+                starting = not self.scratch.chatting_with
+                if starting:
                     self.scratch.chatting_with = nearby_targets[0]
                     self.scratch.chatting_with_buffer = {
                         t: self.scratch.vision_r for t in nearby_targets
@@ -1469,6 +1568,9 @@ class Persona:
                 self._keep_talking()
 
                 cli.print_conversation_line(self.name, social.conversation_line)
+                partner = self.scratch.chatting_with
+                if starting and maze is not None and self._far_from(partner, personas):
+                    return self._walk_up(partner, maze, personas)
 
         elif social.conversation_line and not social.wants_to_talk:
             # Just saying something (no formal conversation)

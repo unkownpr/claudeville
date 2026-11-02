@@ -11,6 +11,7 @@ import datetime
 import json
 import math
 import os
+import re
 import shutil
 import threading
 import time
@@ -31,12 +32,35 @@ from utils import (
     fs_temp_storage,
 )
 
-from persona import emotions, money
+from persona import emotions, money, needs
 from persona.persona import LINE_KEEPS_TALK, Persona
 
 # A conversation ends after this much sim time with nobody speaking. It was
 # 5 steps (50 sim-seconds), shorter than one person walking over to answer.
 CONVERSATION_SILENCE = datetime.timedelta(minutes=3)
+# An arena that is someone's own room (dorm rooms, family bedrooms).
+PRIVATE_ROOM_RE = re.compile(r"bedroom|'s room\b", re.I)
+# Talking is not an errand: "Maria ile sohbet ediyor" must not hold a silent talk open.
+TALK_ACT_RE = re.compile(r"konuş|sohbet|dinl|anlat|söyl|cevap|selam|talk|chat|listen", re.I)
+
+
+def _private(room):
+    """room: (world, sector, arena) as Persona._room returns it."""
+    return bool(PRIVATE_ROOM_RE.search(room[2] or ""))
+
+
+def _errand_for(scratch, others, now):
+    """Is this participant busy with something for one of the others right now?
+
+    "Maria için tost hazırlıyor": the talk cut off mid-toast and "Tostun
+    hazır" opened a second conversation.
+    """
+    doing = scratch.act_description or ""
+    if not doing or TALK_ACT_RE.search(doing) or not scratch.act_start_time:
+        return False
+    if now and now >= scratch.act_start_time + datetime.timedelta(minutes=scratch.act_duration or 0):
+        return False
+    return any(re.search(rf"\b{re.escape(name.split()[0])}", doing) for name in others if name)
 
 
 ##############################################################################
@@ -60,6 +84,7 @@ class ConversationGroup:
     end_time: datetime.datetime = None
     last_activity: datetime.datetime = None  # Last time a new message was added
     stale_steps: int = 0  # Steps since last new message
+    errand_at: datetime.datetime = None  # Last time someone was busy for another
 
     def add_participant(self, name: str) -> bool:
         """Add a participant to the conversation. Returns True if newly added."""
@@ -761,6 +786,16 @@ class ReverieServer:
                 if not self.maze.has_line_of_sight(tile_a, tile_b):
                     continue
 
+                # A sleeper sees nobody, and someone in their own bedroom is
+                # not met from outside it: Klaus felt "Maria noticed me but
+                # said nothing" about Maria asleep behind a wall.
+                if needs.is_asleep(persona_a.scratch) or needs.is_asleep(persona_b.scratch):
+                    continue
+                room_a = Persona._room(self.maze, tile_a)
+                room_b = Persona._room(self.maze, tile_b)
+                if room_a != room_b and (_private(room_a) or _private(room_b)):
+                    continue
+
                 # Create sorted pair to avoid duplicates
                 pair = tuple(sorted([name_a, name_b]))
                 if pair in checked_pairs:
@@ -880,9 +915,13 @@ class ReverieServer:
                 else:
                     # First declined - give second the knowledge and let them decide
                     # Add context that first saw them but didn't initiate
+                    # What is visible, not a judgement: "noticed you but didn't
+                    # start a conversation" became "awkward silence" feelings
                     persona_second = self.personas[second]
+                    doing = persona_first.scratch.act_description
                     persona_second._encounter_context = (
-                        f"{first} noticed you but didn't start a conversation"
+                        f"You can see {first}" + (f" ({doing})" if doing else "")
+                        + "; they have not said anything to you"
                     )
 
                     # Run second persona's move
@@ -942,13 +981,17 @@ class ReverieServer:
         # validation happens after moves complete - both parties may have moved 1 tile.
         CONVERSATION_DELIVERY_RANGE = 6
 
+        def same_room(tile1, tile2) -> bool:
+            return Persona._room(self.maze, tile1) == Persona._room(self.maze, tile2)
+
         def can_converse(tile1, tile2) -> bool:
-            """Check if two tiles are within conversation delivery range AND have line of sight."""
+            """In delivery range, in the same room and in sight (Klaus at his desk
+            talked to Maria in the bathroom through a wall)."""
             if not tile1 or not tile2:
                 return False
             if _tile_distance(tile1, tile2) > CONVERSATION_DELIVERY_RANGE:
                 return False
-            return self.maze.has_line_of_sight(tile1, tile2)
+            return same_room(tile1, tile2) and self.maze.has_line_of_sight(tile1, tile2)
 
         # Step 0: Collect who is actively chatting FIRST, before any range checks
         # We need this to know who's still engaged before deciding to kick anyone
@@ -970,12 +1013,17 @@ class ReverieServer:
                     to_remove.append(participant)
                     continue
 
+                my_tile = self.personas_tile.get(participant)
+
                 # If this participant is actively chatting this step, don't remove them
                 # They're still engaged even if positions shifted during parallel execution
-                if participant in active_chatters_quick:
+                # (but not from another room: that is talking through a wall)
+                if participant in active_chatters_quick and any(
+                    same_room(my_tile, self.personas_tile.get(other))
+                    for other in group.participants
+                    if other != participant and self.personas_tile.get(other) and my_tile
+                ):
                     continue
-
-                my_tile = self.personas_tile.get(participant)
 
                 # Check if this participant is within extended range of at least one other
                 has_nearby_partner = False
@@ -1154,10 +1202,10 @@ class ReverieServer:
             # Validate partner is actually within conversation delivery range
             tile_a = self.personas_tile.get(name)
             tile_b = self.personas_tile.get(partner)
-            if not _are_within_range(tile_a, tile_b, CONVERSATION_DELIVERY_RANGE):
+            if not can_converse(tile_a, tile_b):
                 cli.print_warning(
-                    f"  {name} tried to talk to {partner} but they're "
-                    f"not nearby (distance: {_tile_distance(tile_a, tile_b):.0f} tiles) - ignoring"
+                    f"  {name} tried to talk to {partner} but they're not nearby or "
+                    f"in another room (distance: {_tile_distance(tile_a, tile_b):.0f} tiles) - ignoring"
                 )
                 # Clear A's conversation state since target isn't reachable
                 persona_a.scratch.chatting_with = None
@@ -1209,6 +1257,8 @@ class ReverieServer:
                     group = (
                         self.active_conversations.get(group_id) if group_id else None
                     )
+                    if group and self._errand_in(group):
+                        continue  # still making the other one's toast
 
                     # End just for this persona - remove them from the group
                     # Others can still respond; group cleaned up when empty
@@ -1254,8 +1304,14 @@ class ReverieServer:
                         self.personas[participant].scratch.conversation_group_id = None
                 continue
 
-            # Auto-end stale conversations: nobody has spoken for a while
-            silent_since = group.last_activity or group.started_at
+            # Auto-end stale conversations: nobody has spoken for a while.
+            # Doing something for the other one (their toast) is not silence.
+            if self._errand_in(group):
+                group.errand_at = self.curr_time
+            silent_since = max(
+                (t for t in (group.last_activity or group.started_at, group.errand_at) if t),
+                default=None,
+            )
             if (
                 self.curr_time
                 and silent_since
@@ -1279,6 +1335,15 @@ class ReverieServer:
         for group_id in ended_groups:
             if group_id in self.active_conversations:
                 del self.active_conversations[group_id]
+
+    def _errand_in(self, group) -> bool:
+        """Someone in the talk is doing something for another participant now."""
+        for name in group.participants:
+            persona = self.personas.get(name)
+            if persona and _errand_for(persona.scratch, group.participants - {name},
+                                       self.curr_time):
+                return True
+        return False
 
     def _end_and_store_conversation(self, persona, reason=None):
         """
