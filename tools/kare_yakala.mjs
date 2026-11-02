@@ -136,7 +136,8 @@ const INSTALL = `(() => {
       out.personas[n] = { x: s.x, y: s.y, frame: s.frame && s.frame.name,
         anim: a.currentAnim ? a.currentAnim.key : null, playing: a.isPlaying,
         feetX: b.centerX, feetY: b.bottom, tile, depth: s.depth,
-        lying: !!s.isCropped || s.rotation !== 0,
+        lying: s.poseKind ? s.poseKind === "lying" : (!!s.isCropped || s.rotation !== 0),
+        pose: s.poseKind || null,
         pron: d ? d.pronunciatio : null, action: desc.split("@")[0],
         obj: (desc.split("@")[1] || "").split(":").pop().trim(),
         chatWith: (d && d.chatting_with) || null, chatLen: d && d.chat ? d.chat.length : 0,
@@ -154,11 +155,17 @@ const isWalking = (p) => p.playing && /-walk$/.test(p.anim || "");
 // Asleep in bed by the data: sleep emoji or "uyu/uzan" (not "kalk/uyan"), at a bed
 const isAsleep = (p) => p.obj === "bed" && (/😴|💤|🛌/u.test(p.pron || "") ||
   (/uyu|uzan/i.test(p.action || "") && !/kalk|uyan/i.test(p.action || "")));
+// Seated by the data: at a seat object or a sitting verb, no standing verb
+const SEAT_OBJECTS = new Set(["desk", "computer desk", "library table", "cafe customer seating",
+  "bar customer seating", "classroom student seating", "common room table",
+  "common room sofa", "library sofa", "garden chair", "piano"]);
+const isSeatedAction = (p) => !isAsleep(p) && !/ayakta|kalk|düzelt|temizl|sil(iyor|ip)|topl/i.test(p.action || "") &&
+  (SEAT_OBJECTS.has(p.obj) || /otur(?!ma alan)|kanepe|piyano\S* çal/i.test(p.action || ""));
 const DIRS = ["d", "l", "r", "u"]; // spritesheet rows: frames 0-2, 3-5, 6-8, 9-11
 
 // Sleep pose, conversation (distance, facing, bubbles) and idle stillness.
 export function lifeMetrics(grid, interval) {
-  let asleep = 0, upright = 0, talk = 0, facingOk = 0, still = {};
+  let asleep = 0, upright = 0, talk = 0, facingOk = 0, still = {}, seatedAct = 0, seatedShown = 0, shared = 0;
   const dists = [], events = [];
   const lastLen = {};
   for (let i = 0; i < grid.length; i++) {
@@ -166,6 +173,11 @@ export function lifeMetrics(grid, interval) {
     for (const [n, p] of Object.entries(P)) {
       if (p.pron === undefined) continue;
       if (isAsleep(p) && !isWalking(p)) { asleep++; if (!p.lying) upright++; }
+      if (isSeatedAction(p) && !isWalking(p)) { seatedAct++; if (p.pose === "seated") seatedShown++; }
+      for (const [m, o] of Object.entries(P)) {
+        if (m > n && p.tile && o.tile && p.tile[0] === o.tile[0] && p.tile[1] === o.tile[1] &&
+            Math.hypot(p.x - o.x, p.y - o.y) < 4) shared++;
+      }
       const q = p.chatWith && P[p.chatWith];
       if (q && p.tile && q.tile) {
         talk++;
@@ -204,6 +216,9 @@ export function lifeMetrics(grid, interval) {
   return {
     asleep_samples: asleep,
     asleep_upright_pct: asleep ? +((100 * upright) / asleep).toFixed(1) : null,
+    seated_action_samples: seatedAct,
+    seated_shown_pct: seatedAct ? +((100 * seatedShown) / seatedAct).toFixed(1) : null,
+    same_tile_overdrawn_pairs: shared,
     talk_samples: talk,
     talker_distance_tiles: dists.length
       ? { min: dists[0], median: dists[Math.floor(dists.length / 2)], max: dists[dists.length - 1] } : null,
