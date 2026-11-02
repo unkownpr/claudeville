@@ -56,17 +56,16 @@ OCCUPIABLE_OBJECTS = {
     "sleeping bag",
     "cot",
 }
-# An action that is itself a walk ("Hobbs Cafe'ye yürüyor"). Once the walk is
-# over the persona must decide what to do there, not stand still "walking".
-TRAVEL_RE = re.compile(
-    r"\b(walk(s|ing)?|going to|goes to|heading|head(s)? (to|toward|home|back)"
-    r"|on (his|her|their|my|the) way)|yürü|gidiyor|yola çık|yolda",
-    re.I,
-)
+# Each spoken line keeps a conversation going at least this long, so a lively
+# talk is not cut off by the few minutes planned with its first line.
+LINE_KEEPS_TALK = datetime.timedelta(minutes=1)
+# A last line that asks something or invites someone is owed an answer.
+ASKS_RE = re.compile(r"\?|\b(davet|gelir|gelsen|gelebilir|uğra)", re.I)
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
 from persona import emotions, money, needs
+from persona.needs import TRAVEL_RE  # an action that is itself a walk
 from persona.memory_structures.scratch import Scratch
 from persona.memory_structures.spatial_memory import MemoryTree
 from persona.prompt_template.claude_structure import StepResponse, UnifiedPersonaClient
@@ -247,6 +246,12 @@ class Persona:
         if getattr(self, "_arrival_context", None):
             perceptions = perceptions + [self._arrival_context]
             self._arrival_context = None
+        if getattr(self, "_notes", None):
+            perceptions = perceptions + self._notes
+            self._notes = []
+        # The line this persona is now being asked to react to (see _has_unheard_dialogue)
+        chat = self.scratch.chat or []
+        asked_about = tuple(chat[-1][:2]) if chat else None
 
         try:
             step_response = await self.unified_client.step(
@@ -271,6 +276,7 @@ class Persona:
 
         # Update acknowledged nearby after LLM call
         self._acknowledged_nearby = _seen_activity(nearby_personas)
+        self._prompted_for = asked_about
 
         # Process the step response (with nearby_personas for validation)
         result = self._process_step_response(
@@ -287,12 +293,13 @@ class Persona:
         if step_response.social.wants_to_talk and step_response.social.target:
             emotions.acted_on(self, step_response.social.target)
 
-        # Check if persona is going to sleep - trigger compaction
-        if step_response.action:
-            action_desc = step_response.action.description.lower()
-            if needs._relieving("fatigue", action_desc):
-                # Compact the context when going to sleep
-                await self.unified_client.compact_for_sleep()
+        # Going to bed for the night: dream and compact. A nap is neither: a
+        # 15-min lie-down after lunch dreamt, compacted and changed her voice.
+        act = step_response.action
+        if act and needs.is_night_sleep(
+            self.scratch, act.description, getattr(act, "duration_minutes", 0)
+        ):
+            await self.unified_client.compact_for_sleep()
 
         # Return with had_llm_call=True
         return (*result, True)
@@ -329,6 +336,9 @@ class Persona:
                 or self.scratch.player_inbox):
             self.scratch.planned_path = []
             self.scratch.act_path_set = False
+            return None
+
+        if self._approach_is_over(personas):
             return None
 
         # Get current action info
@@ -436,6 +446,74 @@ class Persona:
         )
         return True
 
+    def _approach_is_over(self, personas) -> bool:
+        """True once the person we walked towards can hear us (or the walk ended)."""
+        target = getattr(self, "_approaching", None)
+        if not target:
+            return False
+        other = personas.get(target)
+        tile = other.scratch.curr_tile if other else None
+        near = tile and max(abs(tile[0] - self.scratch.curr_tile[0]),
+                            abs(tile[1] - self.scratch.curr_tile[1])) <= CONVERSATION_INIT_RANGE
+        if not near and self.scratch.planned_path:
+            return False
+        self._approaching = None
+        self.scratch.planned_path = []
+        self.scratch.act_path_set = False
+        self._arrival_context = (
+            f"You have walked up to {target}; they can hear you now." if near else
+            f"You got to where {target} was, but they are not within earshot."
+        )
+        return True
+
+    def _approach(self, target, maze, personas):
+        """Walk to a free tile next to someone; returns the first step."""
+        goal = tuple(personas[target].scratch.curr_tile)
+        others = {
+            tuple(p.scratch.curr_tile) for n, p in personas.items()
+            if n != self.name and p.scratch.curr_tile
+        }
+        spots = [t for t in self._adjacent_walkable({goal}, maze) if t not in others]
+        path, _ = PathFinder(maze.collision_maze, collision_block_id, others).find_path_to_nearest(
+            self.scratch.curr_tile, spots or [goal]
+        )
+        self._approaching = target
+        cli.print_info(f"  {self.name} walks over to {target} to talk")
+        if path and len(path) > 1:
+            self.scratch.planned_path = path[1:]
+            self.scratch.act_path_set = True
+            return path[1]
+        return self.scratch.curr_tile
+
+    def _in_earshot(self, nearby_personas):
+        """Names close enough for a line to reach them (vision alone is not enough)."""
+        names = set()
+        for name, *rest in nearby_personas or []:
+            distance = rest[1] if len(rest) > 1 else 0
+            if distance <= CONVERSATION_DELIVERY_RANGE:
+                names.add(name)
+        return names
+
+    def _keep_talking(self):
+        """A spoken line keeps the conversation going a little longer."""
+        s = self.scratch
+        at_least = s.curr_time + LINE_KEEPS_TALK
+        if not s.chatting_end_time or s.chatting_end_time < at_least:
+            s.chatting_end_time = at_least
+
+    def conversation_ended(self, partner, lines, reason):
+        """Someone else ended our conversation: notice it and stop 'talking'."""
+        s = self.scratch
+        notes = getattr(self, "_notes", None) or []
+        notes.append(f"Your conversation with {partner} is over: {reason}.")
+        self._notes = notes
+        last = lines[-1] if lines else None
+        if last and last[0] == self.name and ASKS_RE.search(str(last[1])):
+            emotions.unanswered(self, partner, last[1])
+        if getattr(self, "_chat_action", None) == s.act_start_time and s.act_start_time:
+            # The action was the talk itself ("Maria ile konuşuyor"): it is over
+            s.act_duration = int((s.curr_time - s.act_start_time).total_seconds() // 60)
+
     def _hear_new_lines(self):
         """Each line someone else said in our conversation reaches limbic once."""
         chat = self.scratch.chat or []
@@ -470,12 +548,16 @@ class Persona:
         # Get our current chat
         my_chat = self.scratch.chat or []
 
-        # Check if it's our turn to respond (last message wasn't from us)
+        # Check if it's our turn to respond (last message wasn't from us).
+        # Once we were asked about that line and chose silence, staying silent
+        # is our answer: asking again every step cost a call per 10 s and made
+        # the silence look like 5 "inactive" steps.
         if my_chat:
             last_entry = my_chat[-1]
             if isinstance(last_entry, (list, tuple)) and len(last_entry) >= 2:
                 last_speaker = last_entry[0]
-                if last_speaker != self.name:
+                asked = getattr(self, "_prompted_for", None)
+                if last_speaker != self.name and tuple(last_entry[:2]) != asked:
                     # Someone else spoke last - it's our turn to respond
                     return True
 
@@ -841,6 +923,7 @@ class Persona:
                             Used to validate social targets.
         """
         social = step_response.social
+        self._left_conversation = None  # stored by this step's sync or never
 
         # Handle "continuing" flag - stay in place, keep doing what we're doing
         if step_response.continuing:
@@ -848,13 +931,16 @@ class Persona:
             self._store_thoughts(step_response.thoughts)
 
             # Handle social even when continuing (might want to respond to someone)
-            self._process_continuing_social(social, nearby_personas, personas)
+            next_tile = self._process_continuing_social(
+                social, nearby_personas, personas, maze
+            )
 
             # Return current position with current action
             curr_emoji = self.scratch.act_pronunciatio or "💭"
             curr_desc = self.scratch.act_description or f"{self.name} is idle"
             curr_address = self.scratch.act_address or ""
-            return (self.scratch.curr_tile, curr_emoji, f"{curr_desc} @ {curr_address}")
+            return (next_tile or self.scratch.curr_tile, curr_emoji,
+                    f"{curr_desc} @ {curr_address}")
 
         # Handle parse errors - fall back to idle if we got nothing useful
         if not step_response.action:
@@ -871,16 +957,17 @@ class Persona:
             f"{curr_world}:{action.sector}:{action.arena}:{action.game_object}"
         )
 
-        # Validate social target is actually nearby
-        nearby_names = set()
-        if nearby_personas:
-            nearby_names = {name for name, *_ in nearby_personas}
+        # Validate social target is actually within earshot (seeing someone 8
+        # tiles away is not enough: such lines were dropped after the move)
+        nearby_names = self._in_earshot(nearby_personas)
+        self._approaching = None  # a new decision replaces any walk towards someone
 
         # Process social decisions - build chat data if conversation is happening
         chatting_with = None
         chat = None
         chatting_with_buffer = None
         chatting_end_time = None
+        approach = None
 
         # Normalize target to a list for uniform handling
         targets = []
@@ -898,11 +985,13 @@ class Persona:
 
         if social.wants_to_talk and targets and social.conversation_line:
             if not nearby_targets:
-                # No targets are nearby - log and skip
-                cli.print_info(
-                    f"  {self.name} wanted to talk to {targets} "
-                    f"but none are nearby (ignoring)"
-                )
+                # Too far to be heard: walk over to them first
+                approach = next((t for t in targets if t in personas), None)
+                if not approach:
+                    cli.print_info(
+                        f"  {self.name} wanted to talk to {targets} "
+                        f"but none are nearby (ignoring)"
+                    )
             else:
                 if missing_targets:
                     # Some targets missing - log but continue with those present
@@ -936,8 +1025,8 @@ class Persona:
                 }
 
                 # Set conversation end time based on action duration
-                chatting_end_time = self.scratch.curr_time + datetime.timedelta(
-                    minutes=action.duration_minutes
+                chatting_end_time = self.scratch.curr_time + max(
+                    datetime.timedelta(minutes=action.duration_minutes), LINE_KEEPS_TALK
                 )
 
                 # Print conversation to CLI
@@ -953,6 +1042,13 @@ class Persona:
             cli.print_conversation_line(self.name, social.conversation_line)
 
         if chatting_with is None:
+            if self.scratch.chatting_with:
+                # Walking off: add_new_action wipes the chat before the server
+                # could store it, so the leaver forgot the whole conversation
+                self._left_conversation = (
+                    self.scratch.chatting_with,
+                    [list(line) for line in (self.scratch.chat or [])],
+                )
             # Leaving (or not in) a conversation: drop old partners, otherwise
             # add_new_action merges them into the next chat's buffer.
             self.scratch.chatting_with_buffer = {}
@@ -979,7 +1075,10 @@ class Persona:
         # If starting a conversation, stay in place instead of walking away
         # The conversation takes priority over the action destination
         if chatting_with:
+            self._chat_action = self.scratch.act_start_time  # this action is the talk
             next_tile = self.scratch.curr_tile
+        elif approach:
+            next_tile = self._approach(approach, maze, personas)
         else:
             # Resolve location to tile coordinates (adapted from execute.py)
             next_tile = self._resolve_location_to_tile(act_address, maze, personas)
@@ -1266,19 +1365,18 @@ class Persona:
                 None,
             )
 
-    def _process_continuing_social(self, social, nearby_personas, personas):
+    def _process_continuing_social(self, social, nearby_personas, personas, maze=None):
         """
         Process social decisions when persona is continuing their current activity.
 
         This allows the persona to respond in conversation even while staying in place.
+        Returns the next tile when the persona walks over to someone, else None.
         """
         if not social or not social.conversation_line:
-            return
+            return None
 
-        # Validate social target is actually nearby
-        nearby_names = set()
-        if nearby_personas:
-            nearby_names = {name for name, *_ in nearby_personas}
+        # Validate social target is actually within earshot
+        nearby_names = self._in_earshot(nearby_personas)
 
         # Normalize target to a list for uniform handling
         targets = []
@@ -1295,6 +1393,9 @@ class Persona:
 
         if social.wants_to_talk and targets and social.conversation_line:
             if not nearby_targets:
+                far = next((t for t in targets if t in personas), None)
+                if far and maze is not None:
+                    return self._approach(far, maze, personas)
                 cli.print_info(
                     f"  {self.name} wanted to talk to {targets} "
                     f"but none are nearby (ignoring)"
@@ -1312,6 +1413,7 @@ class Persona:
                     self.scratch.chatting_with_buffer = {
                         t: self.scratch.vision_r for t in nearby_targets
                     }
+                self._keep_talking()
 
                 cli.print_conversation_line(self.name, social.conversation_line)
 

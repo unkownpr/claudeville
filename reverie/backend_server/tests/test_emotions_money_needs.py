@@ -47,7 +47,9 @@ class UrgesTest(FreshMinds):
         self.assertFalse(emotions.new_urges(p))
         for _ in range(4):  # days apart, checked at the same daytime hour
             p.scratch.curr_time += datetime.timedelta(days=1)
-            if emotions.new_urges(p):
+            # a day alone first wakes a general wish for company; wait for Klaus
+            if emotions.new_urges(p) and any(
+                    "Klaus" in line for line in emotions.urge_lines(p)):
                 break
         else:
             self.fail("longing never turned into an urge")

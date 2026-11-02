@@ -13,6 +13,8 @@ import os
 
 from limbic import Limbic, Store
 
+from persona import needs
+
 DB_PATH = ":memory:"  # ReverieServer points this at <sim_folder>/limbic.db
 
 TR_MOOD = {
@@ -133,13 +135,60 @@ def hear(persona, lines):
             m.set_relationship(speaker, reachable=True)
 
 
+# Drives limbic only voices once they are strong (social > 0.6 is a day and a
+# half alone); a few hours without anyone is already felt as wanting company.
+LONELY_AT = 0.2
+DRIFT_AFTER_MIN = 120  # one activity this long and the mind starts to wander
+GOALS_REVIEW_HOUR = 15  # once each afternoon the day's own goals come back
+
+
+def _drive_urges(persona):
+    """(key, line) for what the body and day are asking for right now."""
+    s = persona.scratch
+    doing = getattr(s, "act_description", None) or ""
+    started = getattr(s, "act_start_time", None)
+    if not s.curr_time or needs._relieving("fatigue", doing.lower()):
+        return []  # asleep: nothing is felt
+    out = []
+    if mind(persona).state.drives.get("social", 0.0) >= LONELY_AT:
+        out.append(("lonely", "You have hardly talked to anyone for hours; you would "
+                              "like some company."))
+    if started and doing:
+        minutes = (s.curr_time - started).total_seconds() / 60
+        if minutes >= DRIFT_AFTER_MIN:
+            out.append((f"drift@{started}",
+                        f"You have been at this ({doing}) for over "
+                        f"{int(minutes // 60)} hours; your attention keeps drifting."))
+    goals = getattr(s, "daily_req", None) or []
+    if goals and s.curr_time.hour >= GOALS_REVIEW_HOUR:
+        out.append((f"goals@{s.curr_time.date()}",
+                    "It is afternoon. Your goals for today were: " + "; ".join(goals[:6])
+                    + ". Which of them have you not got to yet?"))
+    return out
+
+
 def new_urges(persona):
-    """Let limbic create intents (missing someone...); True if a new one appeared."""
-    return bool(mind(persona).evaluate_intents(_now(persona)))
+    """True if limbic created an intent (missing someone...) or a drive just
+    crossed into an urge. Each drive urge wakes the persona once."""
+    created = bool(mind(persona).evaluate_intents(_now(persona)))
+    keys = {key for key, _ in _drive_urges(persona)}
+    seen = getattr(persona, "_urges_seen", set())
+    persona._urges_seen = keys | {k for k in seen if "@" in k}  # "lonely" may come back
+    return created or bool(keys - seen)
+
+
+def unanswered(persona, target, line):
+    """The persona's last words to someone got no reply: it stays on their mind."""
+    from limbic.intents import _new_intent
+
+    m = mind(persona)
+    _new_intent(m.state, "unanswered", target, _now(persona), m.engine.t.intent_ttl_h,
+                urgency=0.5, line=str(line)[:160])
+    m.save()
 
 
 def urge_lines(persona):
-    """Open intents as felt urges for the step prompt."""
+    """Open intents and drive urges as felt urges for the step prompt."""
     lines = []
     for it in mind(persona).intents():
         if it["status"] != "pending":
@@ -154,7 +203,12 @@ def urge_lines(persona):
                 f"Your good talk with {it['target']} about "
                 f"{it.get('topic') or 'something'} stopped and you wonder why."
             )
-    return lines
+        elif it["kind"] == "unanswered":
+            lines.append(
+                f"You said to {it['target']}: \"{it.get('line', '')}\" and never got an "
+                f"answer. It is still on your mind."
+            )
+    return lines + [line for _, line in _drive_urges(persona)]
 
 
 def acted_on(persona, target):

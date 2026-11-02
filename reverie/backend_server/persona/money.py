@@ -5,7 +5,7 @@ so Isabella's cafe only makes money when people actually come.
 The persona sees the balance and a worry line, never the rules.
 """
 
-from persona.needs import RELIEF_WORDS
+from persona.needs import RELIEF_WORDS, TRAVEL_RE
 from persona.needs import matches as _matches
 
 MEAL_PRICE = 60  # TL for a meal or coffee eaten out
@@ -38,6 +38,10 @@ def _pay_for_meal(scratch, action, owners):
     home = ":".join((scratch.living_area or "").split(":")[:2])
     if not _matches(EAT_WORDS, action) or (home and address.startswith(home)):
         return
+    if getattr(scratch, "planned_path", None) or TRAVEL_RE.search(action):
+        # Still on the way: "Kahvesini alıp Hobbs Cafe'ye yürüyor" is a coffee
+        # carried from home, not a meal bought at the cafe
+        return
     if any(place in address and owner == scratch.name for place, owner in owners.items()):
         return  # eating at your own cafe is free
     key = f"{scratch.act_description}@{scratch.act_start_time}"
@@ -51,9 +55,22 @@ def _pay_for_meal(scratch, action, owners):
 
 
 def describe(scratch):
+    """How the persona feels about money; the exact amount only when it changed.
+
+    Repeating "you have 1620 TL" every step made personas recite the number.
+    """
     job = scratch.job or {}
     rent = job.get("rent_per_day", 0)
-    text = f"you have {scratch.money:.0f} TL"
+    amount = round(scratch.money)
+    if amount != getattr(scratch, "money_shown", None):
+        scratch.money_shown = amount
+        text = f"you now have {amount} TL"
+    elif scratch.money < 0:
+        text = "you owe money"
+    elif rent and scratch.money < rent * 3:
+        text = "money is low"
+    else:
+        text = "you have enough for now"
     if rent:
         text += f"; {rent} TL rent and bills are due every night"
     if scratch.money < 0:

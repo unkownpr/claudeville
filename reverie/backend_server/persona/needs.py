@@ -6,8 +6,11 @@ only how the body feels.
 
 import re
 
-# Points per simulated minute (0-100 scale).
-RISE = {"hunger": 100 / 360, "fatigue": 100 / 960, "bladder": 100 / 300}
+# Points per simulated minute (0-100 scale). A real body: "a little peckish"
+# about 2.8 h after a full meal, the bathroom about every 3-4 h (a run with
+# 100/300 and 100/360 sent three people to the toilet 8 times and Maria to
+# eat 4 times in one morning).
+RISE = {"hunger": 100 / 420, "fatigue": 100 / 960, "bladder": 100 / 480}
 RELIEF = {"hunger": 100 / 30, "fatigue": 100 / 420, "bladder": 100 / 5}
 RELIEF_WORDS = {
     # Turkish stems are kept long: "öğle" alone is also "öğleden sonra" (afternoon),
@@ -19,10 +22,11 @@ RELIEF_WORDS = {
     "bladder": ("bathroom", "toilet", "restroom", "tuvalet", "lavabo"),
 }
 FEELINGS = {
-    "hunger": ("a little peckish", "hungry", "starving"),
+    # Tier 1 is background: worded so it does not read as a task
+    "hunger": ("a little peckish, nothing that can't wait", "hungry", "starving"),
     "fatigue": ("a bit tired", "tired", "exhausted"),
     "bladder": (
-        "you need the bathroom soon",
+        "you will want the bathroom at some point, no hurry",
         "you really need the bathroom",
         "you desperately need the bathroom",
     ),
@@ -30,6 +34,15 @@ FEELINGS = {
 LEVELS = (40, 65, 85)
 CRITICAL = LEVELS[-1]
 DEFAULT = {"hunger": 20.0, "fatigue": 10.0, "bladder": 10.0}
+
+# An action that is itself a walk ("Hobbs Cafe'ye yürüyor").
+TRAVEL_RE = re.compile(
+    r"\b(walk(s|ing)?|going to|goes to|heading|head(s)? (to|toward|home|back)"
+    r"|on (his|her|their|my|the) way)|yürü|gidiyor|yola çık|yolda",
+    re.I,
+)
+NIGHT_SLEEP_MIN = 180  # minutes; shorter lying down in the day is a nap
+DEFAULT_SLEEP_HOURS = (22, 7)
 
 
 def matches(words, text):
@@ -59,14 +72,30 @@ def update(scratch):
     scratch.needs_time = scratch.curr_time
 
 
-def describe(needs):
-    """Plain-language body state for the prompt."""
+def describe(needs, busy=False):
+    """Plain-language body state for the prompt.
+
+    busy: the persona is in the middle of an activity. A mild need is then
+    left out; it was read as a task and sent people home mid-shift.
+    """
     feelings = []
     for need, level in needs.items():
         tier = sum(level >= t for t in LEVELS)
-        if tier:
+        if tier > (1 if busy else 0):
             feelings.append(FEELINGS[need][tier - 1])
     return ", ".join(feelings) if feelings else "fine"
+
+
+def is_night_sleep(scratch, description, minutes):
+    """Going to bed for the night, not a nap: long, or in the usual sleep hours."""
+    if not _relieving("fatigue", (description or "").lower()):
+        return False
+    if (minutes or 0) >= NIGHT_SLEEP_MIN:
+        return True
+    hours = (getattr(scratch, "temperament", None) or {}).get("sleep_hours")
+    start, end = hours if hours and len(hours) == 2 else DEFAULT_SLEEP_HOURS
+    hour = scratch.curr_time.hour if scratch.curr_time else 0
+    return (hour >= start or hour < end) if start > end else (start <= hour < end)
 
 
 def urgent(scratch):
@@ -92,7 +121,7 @@ if __name__ == "__main__":
         needs=dict(DEFAULT), needs_alerted=set(),
     )
     update(s)
-    s.curr_time = t0 + datetime.timedelta(hours=5)
+    s.curr_time = t0 + datetime.timedelta(hours=8)
     update(s)
     assert s.needs["bladder"] == 100 and "desperately" in describe(s.needs)
     assert urgent(s) and not urgent(s)  # fires once per crossing

@@ -32,7 +32,11 @@ from utils import (
 )
 
 from persona import emotions, money
-from persona.persona import Persona
+from persona.persona import LINE_KEEPS_TALK, Persona
+
+# A conversation ends after this much sim time with nobody speaking. It was
+# 5 steps (50 sim-seconds), shorter than one person walking over to answer.
+CONVERSATION_SILENCE = datetime.timedelta(minutes=3)
 
 
 ##############################################################################
@@ -984,7 +988,7 @@ class ReverieServer:
                     cli.print_info(
                         f"  {participant} left conversation [{group_id}] (moved out of range)"
                     )
-                    self._end_and_store_conversation(persona)
+                    self._end_and_store_conversation(persona, "you are too far apart now")
                     persona.scratch.conversation_group_id = None
                 group.remove_participant(participant)
 
@@ -1084,6 +1088,9 @@ class ReverieServer:
 
             # Get the full merged chat from the group
             full_chat = group.chat
+            # A line said this step keeps everyone in it talking a bit longer,
+            # listeners too (their own planned talk time may be up)
+            spoke_now = bool(self.curr_time) and group.last_activity == self.curr_time
 
             # Update each participant's scratch with the full conversation
             for participant_name in list(group.participants):
@@ -1092,6 +1099,9 @@ class ReverieServer:
 
                 persona = self.personas[participant_name]
                 persona.scratch.merge_chat_lines(full_chat)
+                end = persona.scratch.chatting_end_time
+                if spoke_now and end and end < self.curr_time + LINE_KEEPS_TALK:
+                    persona.scratch.chatting_end_time = self.curr_time + LINE_KEEPS_TALK
                 # Ensure group reference is set
                 persona.scratch.conversation_group_id = group_id
 
@@ -1193,7 +1203,7 @@ class ReverieServer:
 
                     # End just for this persona - remove them from the group
                     # Others can still respond; group cleaned up when empty
-                    self._end_and_store_conversation(persona)
+                    self._end_and_store_conversation(persona, "it has gone quiet")
                     scratch.conversation_group_id = None
 
                     if group:
@@ -1202,7 +1212,6 @@ class ReverieServer:
                         # Group will be cleaned up in Step 7 when it becomes empty/stale
 
         # Step 7: Clean up orphaned, single-participant, or stale groups
-        STALE_THRESHOLD = 5  # Auto-end after 5 steps of no new messages
         for group_id, group in list(self.active_conversations.items()):
             if group_id in ended_groups:
                 continue  # Already marked for deletion
@@ -1229,12 +1238,20 @@ class ReverieServer:
                 ended_groups.append(group_id)
                 for participant in list(group.participants):
                     if participant in self.personas:
-                        self._end_and_store_conversation(self.personas[participant])
+                        self._end_and_store_conversation(
+                            self.personas[participant],
+                            "they stopped talking with you and turned to something else",
+                        )
                         self.personas[participant].scratch.conversation_group_id = None
                 continue
 
-            # Auto-end stale conversations (no new messages for too long)
-            if group.stale_steps >= STALE_THRESHOLD:
+            # Auto-end stale conversations: nobody has spoken for a while
+            silent_since = group.last_activity or group.started_at
+            if (
+                self.curr_time
+                and silent_since
+                and self.curr_time - silent_since >= CONVERSATION_SILENCE
+            ):
                 cli.print_info(
                     f"  Auto-ending stale conversation [{group_id}] "
                     f"({group.stale_steps} steps inactive)"
@@ -1242,7 +1259,10 @@ class ReverieServer:
                 ended_groups.append(group_id)
                 for participant in list(group.participants):
                     if participant in self.personas:
-                        self._end_and_store_conversation(self.personas[participant])
+                        self._end_and_store_conversation(
+                            self.personas[participant],
+                            "nobody has said anything for a few minutes",
+                        )
                         self.personas[participant].scratch.conversation_group_id = None
                 continue
 
@@ -1251,13 +1271,20 @@ class ReverieServer:
             if group_id in self.active_conversations:
                 del self.active_conversations[group_id]
 
-    def _end_and_store_conversation(self, persona):
+    def _end_and_store_conversation(self, persona, reason=None):
         """
         End a conversation and store it in the persona's associative memory.
 
-        Called when chatting_end_time has been reached.
+        reason: why it ended, told to the persona (None when they walked off
+        themselves, which they already know).
         """
         partner, chat_lines = persona.scratch.end_conversation()
+        left = getattr(persona, "_left_conversation", None)
+        if left:
+            persona._left_conversation = None
+            if not partner:
+                partner, chat_lines = left
+                reason = None
         if not partner or not chat_lines:
             return
 
@@ -1298,6 +1325,10 @@ class ReverieServer:
         )
 
         cli.print_info(f"  Stored conversation: {s} <-> {partner} ({num_lines} lines)")
+
+        notice = getattr(persona, "conversation_ended", None)
+        if reason and notice:
+            notice(partner, chat_lines, reason)
 
     def start_http_server(self):
         """Start the Flask HTTP server in a background thread."""

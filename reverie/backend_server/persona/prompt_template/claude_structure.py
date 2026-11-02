@@ -240,6 +240,35 @@ async def _cleanup_all_clients():
 # ============================================================================
 
 
+def _humor(scratch) -> str:
+    humor = (getattr(scratch, "temperament", None) or {}).get("humor") or []
+    return ", ".join(humor) if humor else "your own kind"
+
+
+def _own_life_lines(scratch) -> str:
+    """Routine, work and tastes: what makes this persona do their own things."""
+    lines = []
+    if getattr(scratch, "daily_plan_req", None):
+        lines.append(f"Every day: {scratch.daily_plan_req}")
+    job = getattr(scratch, "job", None) or {}
+    work = []
+    if job.get("owns"):
+        work.append(f"you own {', '.join(job['owns'])}; what customers pay there is your income")
+    if job.get("words") and job.get("wage_per_hour"):
+        work.append(f"you earn {job['wage_per_hour']} TL an hour when you "
+                    f"{' / '.join(job['words'])}")
+    if job.get("daily_income"):
+        work.append(f"{job['daily_income']} TL a day comes in regardless")
+    if work:
+        lines.append("Work and money: " + "; ".join(work))
+    temp = getattr(scratch, "temperament", None) or {}
+    for key, label in (("likes", "You love"), ("dislikes", "You can't stand"),
+                       ("humor", "Your sense of humour")):
+        if temp.get(key):
+            lines.append(f"{label}: {', '.join(temp[key])}")
+    return "\n".join(lines)
+
+
 def build_initial_prompt(
     persona: Persona, compaction_summary: str | None = None
 ) -> str:
@@ -291,6 +320,7 @@ Background: {learned}
 Lifestyle: {lifestyle}
 Home: {living_area}
 Current focus: {currently}
+{_own_life_lines(scratch)}
 {soul_section}
 === YOUR LIFE ===
 You are {name}, a real human being, and this is your one real life. You were born,
@@ -310,7 +340,9 @@ a reason to; you have moods, opinions, bad days and secrets.
 === LANGUAGE ===
 You live in a Turkish-speaking town. Speak and think in Turkish: write
 "conversation_line", "thoughts", summaries and dreams in natural, everyday Turkish.
-Write "description" in Turkish too (e.g. "kahvaltı yapıyor", "yatakta uyuyor").
+Write "description" in Turkish too (e.g. "kahvaltı yapıyor", "yatakta uyuyor"):
+a short label of what you are doing as someone watching you would say it -
+third person, present tense, never "I", and no amounts copied from your status.
 Keep "event" and every place name in English exactly as written on the town's
 signs, because that is how those places are officially named.
 {memory_section}
@@ -356,7 +388,9 @@ invent a feeling you do not have, and never copy the examples' words.
 {{"event": "praise", "summary": "Isabella liked my essay", "valence": 0.6,
   "intensity": 0.5, "relevance": 0.7, "agency": "other", "target": "Isabella Rodriguez"}}
 - event: one word (praise, insult, success, failure, loss, worry, joke, rejection...)
-- summary: why, in Turkish; valence -1 (bad for me) .. 1 (good); intensity 0..1
+- summary: why, in Turkish; valence -1 (bad for me) .. 1 (good)
+- intensity: how strongly YOU feel it: 0.2 a passing flicker, 0.5 clearly felt,
+  0.8 it fills your mind. Anything worth writing down is usually 0.4 or more.
 - agency: self | other | circumstance; target: the person it is about, or null
 - optional: prospective (true for hopes/fears about the future), loss, blocked,
   humor 0..1, novelty 0..1, competence -1..1, romance 0..1, rebuff (they pulled back)
@@ -403,6 +437,15 @@ NATURAL CONVERSATION FLOW:
 - Conversations naturally end when: people walk away, start other activities, or go quiet
 - You can always start a new conversation later - even with the same person moments later
 - Don't feel obligated to keep talking just because someone spoke to you - respond only if you genuinely want to
+
+SPOKEN DIALOGUE (conversation_line is speech, not writing):
+- Keep it short: usually one or two short sentences, the way people talk out loud.
+- Sound like yourself. Your humour ({_humor(scratch)}) shows when it fits; you may
+  also be awkward, distracted, curt or petty.
+- React to what was actually said; like people do, you may answer only part of
+  it, dodge or change the subject.
+- No sign-off speeches: don't announce what you will do next or wrap up politely
+  like a service desk. When you are done, just stop talking or leave.
 
 GROUP ADDRESSING (lectures, announcements, etc):
 - Use a list of names when speaking to multiple people: "target": ["Student1", "Student2", "Student3"]
@@ -475,10 +518,12 @@ def build_step_prompt(
     # Current activity with duration info
     current_action = scratch.act_description or "idle"
     action_context = ""
+    busy = False
     if scratch.act_start_time and scratch.act_duration:
         elapsed = (scratch.curr_time - scratch.act_start_time).total_seconds() / 60
         remaining = scratch.act_duration - elapsed
         if remaining > 0:
+            busy = True
             action_context = (
                 f" (started {int(elapsed)} min ago, {int(remaining)} min remaining)"
             )
@@ -486,7 +531,7 @@ def build_step_prompt(
             action_context = f" (completed - {int(elapsed)} min elapsed, was planned for {scratch.act_duration} min)"
 
     needs.update(scratch)
-    body_str = needs.describe(scratch.needs)
+    body_str = needs.describe(scratch.needs, busy=busy)
     money.update(scratch)
     money_str = money.describe(scratch)
     feel_str = emotions.describe(persona) or "nothing special"
@@ -562,6 +607,10 @@ yourself - you do not know this person unless they tell you who they are.
 
     # Format schedule (remaining items for today)
     schedule_str = _format_remaining_schedule(scratch)
+    goals = getattr(scratch, "daily_req", None) or []
+    if goals:
+        # The day's own goals were only ever written to memory, never seen again
+        schedule_str += "\nYour goals for today:\n" + "\n".join(f"- {g}" for g in goals[:6])
 
     # Conversation context if active
     convo_section = ""
@@ -783,7 +832,8 @@ Core traits: {innate}
 Background: {learned}
 Lifestyle: {lifestyle}
 Home: {living_area}
-Current focus: {currently}{soul}
+Current focus: {currently}
+{_own_life_lines(scratch)}{soul}
 
 === TODAY ===
 Today is {date_str}. Plan your day.
@@ -797,28 +847,20 @@ Respond with JSON only:
 ```json
 {{
   "wake_up_hour": 7,
-  "daily_goals": [
-    "your goals here - include as many as you have"
-  ],
+  "daily_goals": ["<a goal of yours, in Turkish>"],
   "schedule": [
-    {{"activity": "sleeping", "duration_minutes": 420}},
-    {{"activity": "wake up and morning routine", "duration_minutes": 60}},
-    {{"activity": "have breakfast", "duration_minutes": 30}},
-    {{"activity": "work on main task", "duration_minutes": 180}},
-    {{"activity": "lunch break", "duration_minutes": 60}},
-    {{"activity": "afternoon activities", "duration_minutes": 180}},
-    {{"activity": "dinner", "duration_minutes": 60}},
-    {{"activity": "evening relaxation", "duration_minutes": 120}},
-    {{"activity": "prepare for bed", "duration_minutes": 30}},
-    {{"activity": "sleeping", "duration_minutes": 300}}
+    {{"activity": "uyuyor", "duration_minutes": 420}},
+    {{"activity": "<what you really do next, in Turkish>", "duration_minutes": 30}}
   ]
 }}
 ```
 
 IMPORTANT:
+- Write goals and activities in Turkish, concretely, as YOU would do them (what,
+  where, with whom) - never generic labels like "work" or "afternoon activities"
+- Your every-day routine above goes into the schedule at its real time
 - Schedule activities should add up to 1440 minutes (24 hours)
 - Start with sleeping until your wake_up_hour
-- Be specific about activities based on your personality and goals
 - Respond with ONLY the JSON, no other text."""
 
 
