@@ -11,6 +11,7 @@ from unittest import mock
 
 import reverie
 from persona import emotions, money, needs
+from persona.persona import LINE_KEEPS_TALK
 from persona.prompt_template import claude_structure as cs
 from persona.prompt_template.claude_structure import SocialDecision, StepResponse
 from tests.test_emotions_money_needs import FreshMinds
@@ -161,7 +162,7 @@ class ConversationLifecycleTest(FreshMinds):
         resp = StepResponse(continuing=True, social=SocialDecision(True, MARIA, "Selam canım!"))
         with mock.patch("persona.persona.cli"):
             isa._process_step_response(resp, Grid(set()), {ISA: isa}, [(MARIA, ("is", "x"), 1)])
-        self.assertGreaterEqual(isa.scratch.chatting_end_time - T0, datetime.timedelta(seconds=30))
+        self.assertGreaterEqual(isa.scratch.chatting_end_time - T0, LINE_KEEPS_TALK)
 
 
 class BodyPaceTest(FreshMinds):
@@ -285,7 +286,7 @@ class OwnLifeTest(FreshMinds):
         p = self.maria()
         p.scratch.daily_req = ["Sofia'ya mesaj atmak", "3 saat yayın yapmak"]
         self.assertIn("Sofia'ya mesaj atmak", cs.build_step_prompt(p, [], [], {}))
-        p.scratch.curr_time = datetime.datetime(2023, 2, 13, 11, 0)
+        p.scratch.curr_time = datetime.datetime(2023, 2, 13, 9, 30)  # before the morning look
         self.assertFalse(emotions.new_urges(p))
         p.scratch.curr_time = datetime.datetime(2023, 2, 13, 15, 10)
         self.assertTrue(emotions.new_urges(p))
@@ -297,13 +298,13 @@ class OwnLifeTest(FreshMinds):
               act_description="Kahvesini alıp Hobbs Cafe'ye yürüyor",
               act_address="the Ville:Hobbs Cafe:cafe", living_area="w:dorm:room",
               planned_path=[])
-        money._pay_for_meal(s, s.act_description.lower(), {})
+        money._pay(s, s.act_description.lower(), {})
         self.assertEqual(s.money, 100.0)
         s.act_description, s.planned_path = "kahvaltı yapıyor", [(3, 3)]  # still on the way
-        money._pay_for_meal(s, s.act_description, {})
+        money._pay(s, s.act_description, {})
         self.assertEqual(s.money, 100.0)
         s.planned_path = []  # sat down at the cafe
-        money._pay_for_meal(s, s.act_description, {})
+        money._pay(s, s.act_description, {})
         self.assertEqual(s.money, 100.0 - money.MEAL_PRICE)
 
 

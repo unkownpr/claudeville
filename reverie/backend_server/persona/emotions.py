@@ -8,8 +8,10 @@ emotions that fade, a mood that drifts, loneliness and boredom that build up,
 and per-person affection, trust and resentment.
 """
 
+import datetime
 import json
 import os
+import re
 
 from limbic import Limbic, Store
 
@@ -80,7 +82,7 @@ def feel(persona, feelings, present=(), visitors=()):
     now = _now(persona)
     here = set(present) | set(visitors)
     for item in feelings or []:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or _felt_lately(persona, item):
             continue
         target = item.get("target")
         target = str(target).strip() if isinstance(target, str) else ""
@@ -102,6 +104,29 @@ def feel(persona, feelings, present=(), visitors=()):
             m.note_channel(target, "in person", now)
             if not m.state.relationships[target].get("reachable"):
                 m.set_relationship(target, reachable=True)
+
+
+REPEAT_WINDOW = datetime.timedelta(minutes=60)
+
+
+def _felt_lately(persona, item):
+    """The same feeling (same words) within the hour is not a new event.
+
+    After a compaction Klaus filed "Maria kahvemi getirdi..." again eleven
+    minutes later, and limbic counted the kindness twice.
+    """
+    summary = " ".join(str(item.get("summary") or "").lower().split())
+    when = persona.scratch.curr_time
+    if not summary or not when:
+        return False
+    key = (str(item.get("target") or ""), summary)
+    recent = {k: t for k, t in getattr(persona, "_felt_recent", {}).items()
+              if when - t < REPEAT_WINDOW}
+    persona._felt_recent = recent
+    if key in recent:
+        return True
+    recent[key] = when
+    return False
 
 
 def _log_feeling(persona, item):
@@ -136,10 +161,17 @@ def hear(persona, lines):
 
 
 # Drives limbic only voices once they are strong (social > 0.6 is a day and a
-# half alone); a few hours without anyone is already felt as wanting company.
-LONELY_AT = 0.2
+# half alone); half a day without anyone is already felt as wanting company.
+# 0.2 was reached after a night's sleep, so everyone was "lonely" by mid-morning.
+LONELY_AT = 0.3
 DRIFT_AFTER_MIN = 120  # one activity this long and the mind starts to wander
-GOALS_REVIEW_HOUR = 15  # once each afternoon the day's own goals come back
+GOALS_REVIEW_HOURS = (10, 15)  # mid-morning and afternoon the day's goals come back
+# A drive urge is felt when it arises, then fades from the prompt: repeated in
+# every step it became the persona's whole day.
+URGE_SHOWN_MIN = 15
+FAREWELL_RE = re.compile(
+    r"görüşürüz|görüşmek üzere|hoşça kal|hoşçakal|güle güle|sonra konuşuruz|kendine iyi bak"
+    r"|iyi (günler|akşamlar|geceler|çalışmalar)|\bbye\b|see you", re.I)
 
 
 def _drive_urges(persona):
@@ -160,30 +192,74 @@ def _drive_urges(persona):
                         f"You have been at this ({doing}) for over "
                         f"{int(minutes // 60)} hours; your attention keeps drifting."))
     goals = getattr(s, "daily_req", None) or []
-    if goals and s.curr_time.hour >= GOALS_REVIEW_HOUR:
-        out.append((f"goals@{s.curr_time.date()}",
-                    "It is afternoon. Your goals for today were: " + "; ".join(goals[:6])
+    slot = max((h for h in GOALS_REVIEW_HOURS if s.curr_time.hour >= h), default=None)
+    if goals and slot is not None:
+        when = "It is mid-morning" if slot < 12 else "It is afternoon"
+        out.append((f"goals@{s.curr_time.date()}@{slot}",
+                    f"{when}. Your goals for today were: " + "; ".join(goals[:6])
                     + ". Which of them have you not got to yet?"))
     return out
 
 
-def new_urges(persona):
+def _close(m, kind, targets, now):
+    for it in m.intents("pending"):
+        if it["kind"] == kind and it["target"] in targets:
+            m.dismiss(it["id"], now)
+
+
+def new_urges(persona, present=()):
     """True if limbic created an intent (missing someone...) or a drive just
-    crossed into an urge. Each drive urge wakes the persona once."""
-    created = bool(mind(persona).evaluate_intents(_now(persona)))
+    crossed into an urge. Each drive urge wakes the persona once.
+
+    present: people with the persona now; wondering why a talk with them
+    stopped makes no sense once you meet again.
+    """
+    m = mind(persona)
+    now = _now(persona)
+    created = m.evaluate_intents(now)
+    if present:
+        _close(m, "check_in", set(present), now)
     keys = {key for key, _ in _drive_urges(persona)}
     seen = getattr(persona, "_urges_seen", set())
+    fired = getattr(persona, "_urges_fired", {})
+    for key in keys - seen:
+        fired[key] = persona.scratch.curr_time
+    persona._urges_fired = fired
     persona._urges_seen = keys | {k for k in seen if "@" in k}  # "lonely" may come back
-    return created or bool(keys - seen)
+    return any(it["status"] == "pending" for it in created) or bool(keys - seen)
+
+
+def conversation_closed(persona, partner, lines, walked_off=False):
+    """A talk ended with a goodbye, or the persona walked off: nothing to wonder about.
+
+    limbic opens a check_in ("stopped and you wonder why") for any engaging
+    talk that went quiet; after "Görüşürüz" Maria wondered three times.
+    """
+    names = set(partner if isinstance(partner, list) else [partner])
+    names |= {str(line[0]) for line in lines or [] if line}
+    names.discard(persona.scratch.name)
+    said_bye = any(len(line) > 1 and FAREWELL_RE.search(str(line[1]))
+                   for line in (lines or [])[-2:])
+    if not (walked_off or said_bye):
+        return
+    m = mind(persona)
+    th = m.state.thread
+    if th and th.get("partner") in names:
+        th["checked_in"] = True
+    _close(m, "check_in", names, _now(persona))
+    m.save()
 
 
 def unanswered(persona, target, line):
     """The persona's last words to someone got no reply: it stays on their mind."""
-    from limbic.intents import _new_intent
-
     m = mind(persona)
-    _new_intent(m.state, "unanswered", target, _now(persona), m.engine.t.intent_ttl_h,
-                urgency=0.5, line=str(line)[:160])
+    try:  # limbic has no public API for a host-made intent
+        from limbic.intents import _new_intent
+
+        _new_intent(m.state, "unanswered", target, _now(persona), m.engine.t.intent_ttl_h,
+                    urgency=0.5, line=str(line)[:160])
+    except (ImportError, AttributeError, TypeError, KeyError):
+        return  # a limbic change must not crash a step
     m.save()
 
 
@@ -208,7 +284,11 @@ def urge_lines(persona):
                 f"You said to {it['target']}: \"{it.get('line', '')}\" and never got an "
                 f"answer. It is still on your mind."
             )
-    return lines + [line for _, line in _drive_urges(persona)]
+    fired = getattr(persona, "_urges_fired", {})
+    now = persona.scratch.curr_time
+    shown = datetime.timedelta(minutes=URGE_SHOWN_MIN)
+    return lines + [line for key, line in _drive_urges(persona)
+                    if key in fired and now - fired[key] <= shown]
 
 
 def acted_on(persona, target):

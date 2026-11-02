@@ -23,6 +23,10 @@ import cli_interface as cli
 CONVERSATION_INIT_RANGE = 4
 # Messages can be delivered within this range (handles parallel movement)
 CONVERSATION_DELIVERY_RANGE = 6
+# Walks towards someone who stays out of earshot before the persona gives up
+# (an unreachable target cost one LLM call per step), and how long that lasts.
+APPROACH_TRIES = 2
+APPROACH_RETRY_AFTER = datetime.timedelta(minutes=30)
 
 # Objects that personas should stand ON (sit/lie down)
 # For all other objects, personas should stand NEXT TO them
@@ -65,7 +69,7 @@ ASKS_RE = re.compile(r"\?|\b(davet|gelir|gelsen|gelebilir|uğra)", re.I)
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
 from persona import emotions, money, needs
-from persona.needs import TRAVEL_RE  # an action that is itself a walk
+from persona.needs import is_travel  # an action that is itself a walk
 from persona.memory_structures.scratch import Scratch
 from persona.memory_structures.spatial_memory import MemoryTree
 from persona.prompt_template.claude_structure import StepResponse, UnifiedPersonaClient
@@ -175,6 +179,7 @@ class Persona:
             - had_llm_call: True if LLM was called, False if action was continued
         """
         self.scratch.curr_tile = curr_tile
+        self._note_place(maze)
 
         # Check for new day
         new_day = False
@@ -332,13 +337,14 @@ class Persona:
         # A body need just turned critical - let the LLM react to it
         needs.update(self.scratch)
         money.update(self.scratch)
-        if (needs.urgent(self.scratch) or emotions.new_urges(self)
+        present = {name for name, *_ in nearby_personas or []}
+        if (needs.urgent(self.scratch) or emotions.new_urges(self, present=present)
                 or self.scratch.player_inbox):
             self.scratch.planned_path = []
             self.scratch.act_path_set = False
             return None
 
-        if self._approach_is_over(personas):
+        if self._approach_is_over(personas, nearby_personas):
             return None
 
         # Get current action info
@@ -403,7 +409,7 @@ class Persona:
                 if self.scratch.planned_path:
                     return result
 
-            if self._walk_is_over():
+            if self._walk_is_over(maze):
                 return None
 
             return self._continue_current_action(curr_emoji, curr_action, curr_address)
@@ -425,36 +431,60 @@ class Persona:
         ).total_seconds() / 60
         return elapsed < self.scratch.act_duration
 
-    def _walk_is_over(self) -> bool:
+    def _walk_is_over(self, maze=None) -> bool:
         """True once per walking action, when its walk has ended.
 
         The LLM often makes the walk itself the action ("Hobbs Cafe'ye
         yürüyor", 15 min) and arrives within a minute; without this the
         persona stood at the destination "walking" until the 15 min ran out.
+        An empty path can also mean there was no way there: then say so.
         """
         s = self.scratch
         if s.planned_path or s.chatting_with:
             return False
-        if not TRAVEL_RE.search(s.act_description or ""):
+        if not is_travel(s.act_description or ""):
             return False
         if getattr(self, "_walk_over_for", None) == s.act_start_time:
             return False  # already asked once; the LLM chose to continue
         self._walk_over_for = s.act_start_time
-        self._arrival_context = (
-            "You have arrived; your walk is over. Decide what you do here now "
-            "with a new action instead of continuing to walk."
-        )
+        if maze is None or self._at_destination(s.act_address or "", maze):
+            self._arrival_context = (
+                "You have arrived; your walk is over. Decide what you do here now "
+                "with a new action instead of continuing to walk."
+            )
+        else:
+            self._arrival_context = (
+                "You could not get where you were walking to; you are still where "
+                "you are now. Decide what you do instead with a new action."
+            )
         return True
 
-    def _approach_is_over(self, personas) -> bool:
-        """True once the person we walked towards can hear us (or the walk ended)."""
+    def _note_place(self, maze):
+        """scratch.on_site: standing in the room (or building) the action is in.
+
+        Needs are only relieved and meals only paid there, not on the way.
+        """
+        s = self.scratch
+        s.on_site = True
+        if not isinstance(getattr(maze, "address_tiles", None), dict) or not s.act_address:
+            return
+        tiles, matched = self._destination_tiles(s.act_address, maze)
+        want = matched.split(":")[:3]
+        if tiles and len(want) >= 2 and s.curr_tile:
+            s.on_site = list(self._room(maze, s.curr_tile)[:len(want)]) == want
+
+    def _approach_is_over(self, personas, nearby_personas=()) -> bool:
+        """True once the person we walked towards can hear us (or the walk ended).
+
+        "Can hear" is the same test the talk itself uses (in sight, within
+        talking range): distance alone said "they can hear you now" through a
+        wall, the line was dropped and the walk started again every step.
+        """
         target = getattr(self, "_approaching", None)
         if not target:
             return False
-        other = personas.get(target)
-        tile = other.scratch.curr_tile if other else None
-        near = tile and max(abs(tile[0] - self.scratch.curr_tile[0]),
-                            abs(tile[1] - self.scratch.curr_tile[1])) <= CONVERSATION_INIT_RANGE
+        near = any(name == target and (rest[1] if len(rest) > 1 else 0) <= CONVERSATION_INIT_RANGE
+                   for name, *rest in nearby_personas or [])
         if not near and self.scratch.planned_path:
             return False
         self._approaching = None
@@ -465,6 +495,23 @@ class Persona:
             f"You got to where {target} was, but they are not within earshot."
         )
         return True
+
+    def _may_approach(self, target):
+        """target, unless the last APPROACH_TRIES walks to them never got in earshot."""
+        if not target:
+            return None
+        tries = getattr(self, "_approach_tries", {})
+        self._approach_tries = tries
+        count, since = tries.get(target, (0, self.scratch.curr_time))
+        if self.scratch.curr_time - since > APPROACH_RETRY_AFTER:
+            count, since = 0, self.scratch.curr_time
+        if count >= APPROACH_TRIES:
+            notes = getattr(self, "_notes", None) or []
+            notes.append(f"You tried to get to {target} but cannot reach them from here.")
+            self._notes = notes
+            return None
+        tries[target] = (count + 1, since)
+        return target
 
     def _approach(self, target, maze, personas):
         """Walk to a free tile next to someone; returns the first step."""
@@ -859,6 +906,9 @@ class Persona:
 
         if day_plan.parse_errors:
             self._set_default_schedule()
+            # The plan's own goals are still the persona's (an empty list
+            # left them with nothing to do but the template)
+            self.scratch.daily_req = list(day_plan.daily_goals or [])
         else:
             self.scratch.wake_up_hour = day_plan.wake_up_hour
             self.scratch.daily_req = day_plan.daily_goals
@@ -888,18 +938,19 @@ class Persona:
 
     def _set_default_schedule(self):
         """Set a default schedule when LLM planning fails."""
+        # Turkish like every other plan; English labels leaked into speech
         default_schedule = [
-            ["sleeping", 420],  # Until 7am
-            ["waking up and morning routine", 60],
-            ["having breakfast", 30],
-            ["working on daily tasks", 180],
-            ["having lunch", 60],
-            ["afternoon activities", 180],
-            ["relaxing", 120],
-            ["having dinner", 60],
-            ["evening leisure", 120],
-            ["getting ready for bed", 30],
-            ["sleeping", 180],
+            ["uyku", 420],  # Until 7am
+            ["uyanıp hazırlanma", 60],
+            ["kahvaltı", 30],
+            ["kendi işleri", 180],
+            ["öğle yemeği", 60],
+            ["öğleden sonra kendi işleri", 180],
+            ["dinlenme", 120],
+            ["akşam yemeği", 60],
+            ["akşam vakti", 120],
+            ["yatmaya hazırlık", 30],
+            ["uyku", 180],
         ]
         self.scratch.f_daily_schedule = default_schedule
         self.scratch.f_daily_schedule_hourly_org = default_schedule[:]
@@ -986,7 +1037,7 @@ class Persona:
         if social.wants_to_talk and targets and social.conversation_line:
             if not nearby_targets:
                 # Too far to be heard: walk over to them first
-                approach = next((t for t in targets if t in personas), None)
+                approach = self._may_approach(next((t for t in targets if t in personas), None))
                 if not approach:
                     cli.print_info(
                         f"  {self.name} wanted to talk to {targets} "
@@ -1009,6 +1060,8 @@ class Persona:
                 # Starting or continuing a conversation
                 # For chatting_with, use first target (primary addressee)
                 chatting_with = nearby_targets[0]
+                for t in nearby_targets:
+                    getattr(self, "_approach_tries", {}).pop(t, None)
 
                 # Build chat list - either append to existing or start new
                 if self.scratch.chat:

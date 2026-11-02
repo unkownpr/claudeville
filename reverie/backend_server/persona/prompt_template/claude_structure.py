@@ -25,6 +25,7 @@ import os
 import re
 import threading
 import time
+import zlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -176,6 +177,13 @@ def get_persona_color(persona_name: str) -> str:
         used_count = len(_persona_colors)
         _persona_colors[persona_name] = PERSONA_COLORS[used_count % len(PERSONA_COLORS)]
     return _persona_colors[persona_name]
+
+
+def _dreams_path() -> str | None:
+    """dreams.log next to the run's limbic.db; one file in the cwd mixed all runs."""
+    if not emotions.DB_PATH.endswith("limbic.db"):
+        return None  # in-memory store (tests): no run folder
+    return os.path.join(os.path.dirname(emotions.DB_PATH), "dreams.log")
 
 
 def _get_or_start_loop() -> asyncio.AbstractEventLoop:
@@ -376,17 +384,16 @@ do next, what you say and what goes through your mind:
 ```
 
 === FEELINGS ===
-When something just happened that touched you (someone was kind or rude, you
-succeeded or failed, you miss someone, you are bored, a worry about tomorrow),
-add an entry to "feelings". You are a person with a heart: most moments stir
-something, even small (waking up tired, a hungry stomach, a pleasant chat, worry
-about rent, pride in work). Write at least one feeling whenever you start a new
-activity, finish talking with someone, or notice you are hungry, tired or short
-of money. This also applies when you are continuing your current activity.
-Leave it empty only when you are asleep or nothing at all moved you; never
-invent a feeling you do not have, and never copy the examples' words.
-{{"event": "praise", "summary": "Isabella liked my essay", "valence": 0.6,
-  "intensity": 0.5, "relevance": 0.7, "agency": "other", "target": "Isabella Rodriguez"}}
+When something touches you (someone was kind or rude, you succeeded or failed,
+you miss someone, you are bored, a worry about tomorrow, pride in your work),
+add an entry to "feelings", also while you are continuing an activity.
+Hunger, tiredness, needing the bathroom or a stiff back are body states,
+not feelings: your body already tells you about them, so do not write them down.
+Write a feeling only when something really moved you and only once for the same
+thing; many quiet moments move nothing, and then the list stays empty. While
+asleep nothing is felt. Never invent a feeling you do not have.
+{{"event": "praise", "summary": "<why, in your own Turkish words>", "valence": 0.6,
+  "intensity": 0.5, "relevance": 0.7, "agency": "other", "target": "<their name or null>"}}
 - event: one word (praise, insult, success, failure, loss, worry, joke, rejection...)
 - summary: why, in Turkish; valence -1 (bad for me) .. 1 (good)
 - intensity: how strongly YOU feel it: 0.2 a passing flicker, 0.5 clearly felt,
@@ -406,8 +413,7 @@ Example of continuing:
   "continuing": true,
   "social": {{"wants_to_talk": false}},
   "thoughts": [],
-  "feelings": [{{"event": "boredom", "summary": "aynı işi saatlerdir yapıyorum", "valence": -0.2,
-    "intensity": 0.3, "relevance": 0.4, "agency": "circumstance", "target": null}}]
+  "feelings": []
 }}
 ```
 
@@ -532,6 +538,9 @@ def build_step_prompt(
 
     needs.update(scratch)
     body_str = needs.describe(scratch.needs, busy=busy)
+    meal = needs.last_meal_line(scratch)
+    if meal:
+        body_str += f"; {meal}"
     money.update(scratch)
     money_str = money.describe(scratch)
     feel_str = emotions.describe(persona) or "nothing special"
@@ -745,8 +754,14 @@ Time remaining: {int(remaining)} minutes
 Unless something important changed, use "continuing": true to keep doing what you're doing.
 Only set "continuing": false with a new action if you have a compelling reason to change."""
 
+    # The address is where the action happens; standing in the corridor
+    # outside it, Maria said "I must get out of this bathroom first"
+    where = f"{current_sector} > {current_arena}"
+    if getattr(scratch, "on_site", True) is False:
+        where = f"on the way to {where} (not there yet)"
+
     return f"""TIME: {time_str}
-CURRENT LOCATION: {current_sector} > {current_arena}
+CURRENT LOCATION: {where}
 CURRENT ACTIVITY: {current_action}{action_context}
 YOUR BODY: you feel {body_str}
 YOUR MONEY: {money_str}
@@ -789,8 +804,8 @@ DURATION:
 - Medium: meal (15-30min), shower (5-10min), getting dressed (5-10min)
 - Long: work session (60-180min), socializing (30-60min), sleeping (360-480min)
 
-FEELINGS: if this moment stirs something in you (also while continuing), add it to
-"feelings" as in the FEELINGS section; leave it empty only when asleep or unmoved.
+FEELINGS: only if this moment really moved you (also while continuing), add it to
+"feelings" as in the FEELINGS section. Your body is not a feeling.
 
 Respond with JSON only."""
 
@@ -923,12 +938,74 @@ def parse_day_planning_response(response_text: str) -> DayPlanResponse:
             elif isinstance(item, (list, tuple)) and len(item) >= 2:
                 result.schedule.append((str(item[0]), int(item[1])))
 
-    # Validate total duration (should be ~1440 minutes)
-    total = sum(d for _, d in result.schedule)
-    if total < 1400 or total > 1480:
-        result.parse_errors.append(f"Schedule total is {total} minutes, expected ~1440")
-
+    if not result.schedule:
+        result.parse_errors.append("Schedule is empty")
+    # The total is fitted to 1440 later (fit_day): rejecting a short plan threw
+    # away a personal day for the English fallback template.
     return result
+
+
+# Labels of the generic English day template ("work on main task",
+# "afternoon activities") and first-person labels ("kahvemi içiyorum").
+TEMPLATE_RE = re.compile(
+    r"\b(work on|main task|daily tasks|activities|routine|break|relax\w*|leisure|prepare for"
+    r"|sleeping|breakfast|lunch|dinner|morning|afternoon|evening|having|waking)\b", re.I)
+FIRST_PERSON_RE = re.compile(r"\w(yorum|yoruz|acağım|eceğim|malıyım|meliyim)\b", re.I)
+WAKE_JITTER_MIN = 10  # people with the same wake hour don't wake on the same tick
+
+
+def plan_style_errors(result: DayPlanResponse) -> list[str]:
+    """Reasons to ask for the day plan once more (English template, first person)."""
+    labels = [activity for activity, _ in result.schedule]
+    errors = []
+    english = [a for a in labels if TEMPLATE_RE.search(a)]
+    if len(english) >= 2:
+        errors.append("Schedule activities are generic English labels ("
+                      + ", ".join(english[:3]) + "); write each one in Turkish, concretely, "
+                      "as you would really do it")
+    first = [a for a in labels if FIRST_PERSON_RE.search(a)]
+    if first:
+        errors.append(f"Schedule activities must be plain activity names, not first person "
+                      f"(\"{first[0]}\")")
+    return errors
+
+
+def wake_jitter(name: str, date_str: str) -> int:
+    """A few minutes either side of the wake hour, fixed per person and day."""
+    span = 2 * WAKE_JITTER_MIN + 1
+    return zlib.crc32(f"{name}|{date_str}".encode()) % span - WAKE_JITTER_MIN
+
+
+def fit_day(schedule, wake_up_hour: int, jitter: int = 0) -> list[tuple[str, int]]:
+    """Sleep until the wake hour, then the rest of the plan stretched to 1440 min.
+
+    The plan said "wake 9:00" but its first block was 420 min of sleep, so
+    Maria woke at 07:00 and talked as if she had got up at nine.
+    """
+    items = [(str(a), max(0, int(d))) for a, d in schedule]
+    wake = max(0, min(23 * 60, wake_up_hour * 60 + jitter))
+    # The night's sleep: the first sleep block (a night owl may list a late
+    # stream before it); what comes before it stays as planned
+    idx = next((i for i, (a, _) in enumerate(items) if needs._relieving("fatigue", a.lower())),
+               None)
+    head = items[:idx] if idx is not None else []
+    start = sum(d for _, d in head)
+    if idx is None or start >= wake:
+        head, start, sleep, rest = [], 0, "uyku", items
+    else:
+        sleep, rest = items[idx][0], items[idx + 1:]
+    left = 1440 - wake
+    total = sum(d for _, d in rest)
+    out = head + [(sleep, wake - start)]
+    if not rest or total <= 0:
+        return out + ([("uyanık", left)] if left else [])
+    done, acc = 0, 0
+    for activity, duration in rest:
+        acc += duration
+        end = round(acc * left / total)
+        out.append((activity, end - done))
+        done = end
+    return out
 
 
 # ============================================================================
@@ -999,8 +1076,15 @@ def parse_step_response(
         else:
             event = (persona_name, "is", "idle")
 
+        description = str(action_data.get("description") or "idle")
+        if FIRST_PERSON_RE.search(description):
+            # Klaus labelled 8 actions "...yorum" until a compaction, then
+            # switched to third person: two narrators in one day
+            result.parse_errors.append(
+                "action.description must be written as an onlooker would say it "
+                "(third person, present tense), never in the first person")
         result.action = ActionDecision(
-            description=action_data.get("description", "idle"),
+            description=description,
             duration_minutes=_to_int(action_data.get("duration_minutes", 30), 30),
             sector=sector,
             arena=arena,
@@ -1196,6 +1280,8 @@ class UnifiedPersonaClient:
 4. Any promises or commitments
 5. Key events from today
 6. The dream you just had, if any, as you vaguely remember it
+7. What you already said, gave, thanked someone for, ate or did today, so that
+   you do not do or say it again
 
 Write this as your internal thoughts, not a list."""
 
@@ -1264,8 +1350,13 @@ Write this as your internal thoughts, not a list."""
         if not dream:
             return
         when = self.persona.scratch.curr_time
-        with open("dreams.log", "a") as f:
-            f.write(f"[{when}] {self.persona_name}: {dream}\n\n")
+        path = _dreams_path()
+        if path:
+            try:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(f"[{when}] {self.persona_name}: {dream}\n\n")
+            except OSError:
+                pass
         print(
             cli.c("  💤 ", cli.Colors.BRIGHT_BLUE)
             + cli.c(self.persona_name, self._get_persona_color(), cli.Colors.BOLD)
@@ -1379,13 +1470,19 @@ Write this as your internal thoughts, not a list."""
         prompt = build_day_planning_prompt(self.persona, date_str)
         response_text, usage = await self._send_prompt(prompt)
         result = parse_day_planning_response(response_text)
+        errors = result.parse_errors + plan_style_errors(result)
 
-        # Retry once if parse errors
-        if result.parse_errors:
-            retry_prompt = build_retry_prompt(prompt, result.parse_errors)
+        # Ask once more if the plan is broken or the English template
+        if errors:
+            retry_prompt = build_retry_prompt(prompt, errors)
             await self._ensure_initialized()  # session may have been dropped
             response_text, usage = await self._send_prompt(retry_prompt)
             result = parse_day_planning_response(response_text)
+            result.parse_errors += plan_style_errors(result)
+
+        if not result.parse_errors:
+            result.schedule = fit_day(result.schedule, result.wake_up_hour,
+                                      wake_jitter(self.persona_name, date_str))
 
         # Debug output
         self._print_day_plan_result(result)

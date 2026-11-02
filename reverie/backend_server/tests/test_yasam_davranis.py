@@ -181,8 +181,11 @@ class FeelingsFlowTest(FreshMinds):
         with mock.patch.object(cs, "_get_recent_memories", return_value=""):
             text = cs.build_initial_prompt(p)
         cont = text.split("Example of continuing:")[1].split("```", 2)[1]
-        self.assertIn('"feelings": [{', cont)
-        self.assertIn("asleep", text.split("=== FEELINGS ===")[1].split("===")[0])
+        # No ready-made feeling to copy (review of e83e8a4), but it is allowed
+        self.assertIn('"feelings": []', cont)
+        feel = text.split("=== FEELINGS ===")[1].split("===")[0]
+        self.assertIn("also while you are continuing", feel)
+        self.assertIn("asleep", feel)
         # Reminded every step too: after a compaction the session forgets the system text
         self.assertIn('"feelings"', cs.build_step_prompt(p, [], [], {}))
 

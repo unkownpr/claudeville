@@ -159,7 +159,7 @@ class TurkishWordsTest(unittest.TestCase):
     def meal(self, description, owners):
         s = N(name="Maria", money=100.0, money_last_paid=None, act_description=description,
               act_address="the Ville:Hobbs Cafe:cafe", act_start_time=T0, living_area="w:home:bed")
-        money._pay_for_meal(s, description, owners)
+        money._pay(s, description, owners)
         return s.money
 
     def test_money_ignores_lookalikes(self):

@@ -1335,6 +1335,9 @@ class ReverieServer:
 
         cli.print_info(f"  Stored conversation: {s} <-> {partner} ({num_lines} lines)")
 
+        # reason None: they walked off themselves; neither that nor a goodbye
+        # is a talk that "stopped" to wonder about later
+        emotions.conversation_closed(persona, partner, chat_lines, walked_off=reason is None)
         notice = getattr(persona, "conversation_ended", None)
         if reason and notice:
             notice(partner, chat_lines, reason)

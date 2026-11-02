@@ -166,6 +166,10 @@ class Scratch:
         self.needs = dict(needs.DEFAULT)
         self.needs_time = None
         self.needs_alerted = set()
+        # Not saved: when the last meal ended, and whether the persona stands
+        # where its action happens (set by Persona each step).
+        self.last_meal = None
+        self.on_site = True
 
         # Free-text inner life: desires, fears, secrets, inner voice.
         self.soul = None
@@ -175,6 +179,7 @@ class Scratch:
         self.money = 0.0
         self.money_time = None
         self.money_last_paid = None
+        self.money_note = None  # who just paid this owner (not saved)
         self.job = {}
         # Player visitor (not saved): lines waiting to be heard, and the last reply.
         self.player_inbox = []

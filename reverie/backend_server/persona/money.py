@@ -1,18 +1,25 @@
 """
 Money: wages while working, a daily allowance, nightly rent and paying for
-meals eaten out. A meal at a place someone owns becomes that owner's income,
-so Isabella's cafe only makes money when people actually come.
+what you eat out or buy in a shop. What is paid at a place someone owns
+becomes that owner's income, and the owner is told who paid.
 The persona sees the balance and a worry line, never the rules.
 """
 
-from persona.needs import RELIEF_WORDS, TRAVEL_RE
+import re
+
+from persona.needs import _on_site, _relieving, is_travel
 from persona.needs import matches as _matches
 
 MEAL_PRICE = 60  # TL for a meal or coffee eaten out
-EAT_WORDS = RELIEF_WORDS["hunger"] + ("coffee", "kahve(?!rengi)")  # not "kahverengi" (brown)
+PURCHASE_PRICE = 150  # TL for a shopping trip (party things, groceries)
+COFFEE_WORDS = ("coffee", "kahve(?!rengi)")  # not "kahverengi" (brown)
+BUY_WORDS = ("buy", "purchas", "satın al", "alışveriş", "ödüyor", "ödeme yap", r"öde(yip|yerek)")
+SHOP_RE = re.compile(r"market|store|shop|pharmacy|supply|bakery|mağaza|dükkan", re.I)
+# "Isabella'nın ikram ettiği tost": a treat costs the guest nothing
+GIFT_RE = re.compile(r"ikram|hediye|bedava|on the house|for free", re.I)
 
 OWNERS: dict[str, str] = {}  # place name -> owner, filled by ReverieServer
-_pending_income: dict[str, float] = {}  # owner name -> income not yet credited
+_pending_income: dict[str, list] = {}  # owner name -> [(payer, TL, place)] not yet credited
 
 
 def update(scratch, owners=None):
@@ -26,32 +33,51 @@ def update(scratch, owners=None):
             scratch.money += job.get("wage_per_hour", 0) * minutes / 60
         days = (scratch.curr_time.date() - scratch.money_time.date()).days
         scratch.money += days * (job.get("daily_income", 0) - job.get("rent_per_day", 0))
-        _pay_for_meal(scratch, action, owners)
+        _pay(scratch, action, owners)
     if scratch.curr_time:
         scratch.money_time = scratch.curr_time
-    scratch.money += _pending_income.pop(scratch.name, 0)
+    income = _pending_income.pop(scratch.name, [])
+    if income:
+        scratch.money += sum(amount for _, amount, _ in income)
+        # "60 TL more in the till, no idea from where" became a worry
+        scratch.money_note = "; ".join(
+            f"{payer} paid you {amount} TL at {place}" for payer, amount, place in income)
 
 
-def _pay_for_meal(scratch, action, owners):
-    address = scratch.act_address or ""
-    # Home is the building (world:sector), not just the room you sleep in
-    home = ":".join((scratch.living_area or "").split(":")[:2])
-    if not _matches(EAT_WORDS, action) or (home and address.startswith(home)):
-        return
-    if getattr(scratch, "planned_path", None) or TRAVEL_RE.search(action):
+def _price(action, address):
+    """What this action costs where it happens, or 0."""
+    if _relieving("hunger", action) or _matches(COFFEE_WORDS, action):
+        return 0 if GIFT_RE.search(action) else MEAL_PRICE
+    sector = address.split(":")[1] if address.count(":") >= 1 else ""
+    if _matches(BUY_WORDS, action) and SHOP_RE.search(sector):
+        return PURCHASE_PRICE
+    return 0
+
+
+def _pay(scratch, action, owners):
+    """Pay for a meal or a purchase, once, standing inside the place."""
+    if not _on_site(scratch) or is_travel(action):
         # Still on the way: "Kahvesini alıp Hobbs Cafe'ye yürüyor" is a coffee
         # carried from home, not a meal bought at the cafe
         return
+    address = scratch.act_address or ""
+    # Home is the building (world:sector), not just the room you sleep in
+    home = ":".join((scratch.living_area or "").split(":")[:2])
+    if home and address.startswith(home):
+        return
+    price = _price(action, address)
+    if not price:
+        return
     if any(place in address and owner == scratch.name for place, owner in owners.items()):
-        return  # eating at your own cafe is free
+        return  # your own cafe is free
     key = f"{scratch.act_description}@{scratch.act_start_time}"
     if scratch.money_last_paid == key:
         return
     scratch.money_last_paid = key
-    scratch.money -= MEAL_PRICE
+    scratch.money -= price
     for place, owner in owners.items():
         if place in address and owner != scratch.name:
-            _pending_income[owner] = _pending_income.get(owner, 0) + MEAL_PRICE
+            _pending_income.setdefault(owner, []).append((scratch.name, price, place))
 
 
 def describe(scratch):
@@ -65,12 +91,15 @@ def describe(scratch):
     if amount != getattr(scratch, "money_shown", None):
         scratch.money_shown = amount
         text = f"you now have {amount} TL"
+        if getattr(scratch, "money_note", None):
+            text += f" ({scratch.money_note})"
     elif scratch.money < 0:
         text = "you owe money"
     elif rent and scratch.money < rent * 3:
         text = "money is low"
     else:
         text = "you have enough for now"
+    scratch.money_note = None
     if rent:
         text += f"; {rent} TL rent and bills are due every night"
     if scratch.money < 0:

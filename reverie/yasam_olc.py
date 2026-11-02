@@ -23,8 +23,9 @@ prints "veri yok: ..."):
                                        events (feelings), snapshots (mood label/pad)
   storage/base/<fork>/personas/...     starting money when no per-step money exists
   --matrix (default static_dirs/assets/<maze>/matrix)  collision + sector map
-  --dreams (default reverie/backend_server/dreams.log, shared by all runs;
-            filtered by persona name and the run's sim-time window)
+  --dreams (<run_dir>/dreams.log when the run has one; else this path, default
+            reverie/backend_server/dreams.log shared by older runs, filtered by
+            persona name and the run's sim-time window)
 
 Common definitions:
   steps: every step seen in movement files or the log. h = sec_per_step/3600.
@@ -518,8 +519,11 @@ class Run:
 
     # -- dreams / limbic ------------------------------------------------------------
     def _load_dreams(self, path):
-        path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                    "backend_server", "dreams.log")
+        # A run writes its own <run_dir>/dreams.log; the shared file in
+        # backend_server mixes runs with identical sim dates
+        own = os.path.join(self.dir, "dreams.log")
+        path = own if os.path.exists(own) else path or os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "backend_server", "dreams.log")
         if not self.steps or not os.path.exists(path):
             return
         known = {(n, txt[:60]) for _, n, txt in self.dreams}
