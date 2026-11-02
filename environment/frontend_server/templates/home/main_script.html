@@ -392,6 +392,188 @@
 		updateSimStatus('Hazır', false);
 	}
 
+	// ==========================================================================
+	// Life details: lying in bed, speech bubbles, idle glances
+	// ==========================================================================
+	var speechBubbles = {};   // name -> { box, text, remaining, visible }
+	let gameScene = null;
+	let bedPoses = {};        // "x,y" -> lying pose for every bed tile on the map
+	let shownLines = new Set();
+	let glances = {};         // name -> idle look-around timer
+	let lyingWanted = {};     // name -> bed pose while the step says asleep there
+	const SLEEP_EMOJI = /😴|💤|🛌/u;
+
+	// Bed tiles come from the map's "Object Interaction Blocks" layer (ids per
+	// matrix/special_blocks/game_object_blocks.csv). The sleeper's tile is one
+	// of them. A bed whose whole row above is blocked (headboard) has its
+	// pillow on top; a one-tile bed blocked on one side only lies sideways
+	// with the pillow on that side.
+	function buildBedPoses(scene, map) {
+		const csv = scene.cache.text.get("object_blocks") || "";
+		const bedIds = new Set(csv.split("\n").map(l => l.split(","))
+			.filter(c => c.length >= 4 && c[c.length - 1].trim() === "bed")
+			.map(c => parseInt(c[0], 10)));
+		const obj = map.getLayer("Object Interaction Blocks");
+		const coll = map.getLayer("Collisions");
+		if (!obj || !coll || bedIds.size === 0) return;
+		const inside = (l, x, y) => x >= 0 && y >= 0 && x < l.width && y < l.height;
+		const isBed = (x, y) => inside(obj, x, y) && bedIds.has(obj.data[y][x].index);
+		const blocked = (x, y) => !inside(coll, x, y) || coll.data[y][x].index !== -1;
+		const T = tile_width;
+		const seen = new Set();
+		for (let y = 0; y < obj.height; y++) {
+			for (let x = 0; x < obj.width; x++) {
+				if (!isBed(x, y) || seen.has(x + "," + y)) continue;
+				const comp = [], stack = [[x, y]];
+				while (stack.length) {
+					const [cx, cy] = stack.pop();
+					const k = cx + "," + cy;
+					if (seen.has(k) || !isBed(cx, cy)) continue;
+					seen.add(k);
+					comp.push([cx, cy]);
+					stack.push([cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]);
+				}
+				const xs = comp.map(t => t[0]), ys = comp.map(t => t[1]);
+				const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+				let orient = "up";
+				let headboard = true;
+				for (let bx = x0; bx <= x1; bx++) headboard = headboard && blocked(bx, y0 - 1);
+				if (!headboard && x0 === x1 && y0 === y1) {
+					if (blocked(x0 - 1, y0) && !blocked(x1 + 1, y0)) orient = "left";
+					else if (blocked(x1 + 1, y0) && !blocked(x0 - 1, y0)) orient = "right";
+				}
+				const midY = y0 * T + T / 2;
+				// Sprite centre, rotation, head point and the line under the bed
+				const pose = orient === "up"
+					? { x: (x0 + x1 + 1) / 2 * T, y: y0 * T - 2, rot: 0, headY: y0 * T - 9, under: (y1 + 2) * T }
+					: orient === "left"
+						? { x: x0 * T - 7, y: midY, rot: -Math.PI / 2, headY: midY, under: (y1 + 1) * T }
+						: { x: (x1 + 1) * T + 7, y: midY, rot: Math.PI / 2, headY: midY, under: (y1 + 1) * T };
+				pose.headX = orient === "up" ? pose.x : orient === "left" ? x0 * T - 14 : (x1 + 1) * T + 14;
+				for (const [bx, by] of comp) bedPoses[bx + "," + by] = pose;
+			}
+		}
+	}
+
+	// Asleep (or lying down to rest) on a bed tile: "uyu"/"uzan" or a sleep
+	// emoji; waking up ("uyan", "kalk") stands up again.
+	function bedPoseFor(data) {
+		const action = String(data.description || "").split("@")[0];
+		const sleepy = SLEEP_EMOJI.test(data.pronunciatio || "") ||
+			(/uyu|uzan/i.test(action) && !/kalk|uyan/i.test(action));
+		return sleepy ? bedPoses[data.movement[0] + "," + data.movement[1]] || null : null;
+	}
+
+	function applyLying(name, pose) {
+		const s = personas[name];
+		if (s.anims.isPlaying) s.anims.stop();
+		if (s.lyingOn === pose) return;
+		s.lyingOn = pose;
+		// Front frame, head on the pillow, the blanket covers below the shoulders
+		if (s.spriteKey) s.setFrame(IDLE_FRAME.d); else s.setTexture("atlas", MISA_IDLE.d);
+		s.setOrigin(0.5, 0.5).setPosition(pose.x, pose.y).setRotation(pose.rot)
+			.setCrop(0, 0, s.width, 20).setTint(0xb8b8d0);
+		s.setDepth(PERSONA_DEPTH + 0.5 * Math.min(1, pose.under / Math.max(1, mapBounds.height)));
+		pronunciatios[name].setPosition(pose.headX, pose.headY - 22);
+		nameLabels[name].setPosition(pose.x, pose.under + 1);
+		placeBubble(name);
+	}
+
+	// Back to standing (origin at the feet); the caller sets the position.
+	function resetPose(name) {
+		const s = personas[name];
+		if (!s.lyingOn) return false;
+		s.lyingOn = null;
+		s.setOrigin(0.5, 1).setRotation(0).setCrop().clearTint();
+		return true;
+	}
+
+	// ms a line stays readable at the default 5x; the speed slider scales it
+	function readMs(text) {
+		return Math.min(6500, Math.max(2500, 1500 + 45 * text.length)) * 5 / playbackSpeed;
+	}
+
+	function placeBubble(name) {
+		const b = speechBubbles[name];
+		if (b) b.box.setPosition(pronunciatios[name].x, pronunciatios[name].y - 12);
+	}
+
+	function removeBubble(name) {
+		const b = speechBubbles[name];
+		if (!b) return;
+		b.box.destroy();
+		delete speechBubbles[name];
+	}
+
+	// Short, wrapped line above the speaker; the partner's older bubble goes.
+	function showBubble(name, line, convo) {
+		for (const other in speechBubbles) {
+			if (other === name || speechBubbles[other].convo === convo) removeBubble(other);
+		}
+		let txt = String(line).trim();
+		if (txt.length > 110) txt = txt.slice(0, 107).trimEnd() + "…";
+		// LLM text goes into a Phaser text object (canvas), never into HTML
+		const label = gameScene.add.text(0, 0, txt, {
+			font: "10px sans-serif", color: "#1b1b1b", resolution: 2,
+			wordWrap: { width: 140, useAdvancedWrap: true }
+		});
+		const pad = 4, w = label.width + pad * 2, h = label.height + pad * 2;
+		label.setPosition(-w / 2 + pad, -h - 6 + pad);
+		const g = gameScene.add.graphics();
+		g.fillStyle(0xffffff, 0.95);
+		g.lineStyle(1, 0x333333, 1);
+		g.fillRoundedRect(-w / 2, -h - 6, w, h, 4);
+		g.strokeRoundedRect(-w / 2, -h - 6, w, h, 4);
+		g.fillTriangle(-4, -6.5, 4, -6.5, 0, 0);
+		g.lineBetween(-4, -6, 0, 0);
+		g.lineBetween(4, -6, 0, 0);
+		const box = gameScene.add.container(0, 0, [g, label]).setDepth(LABEL_DEPTH + 0.5);
+		speechBubbles[name] = { box, text: txt, convo, remaining: readMs(txt) * 1.3, visible: true };
+		placeBubble(name);
+	}
+
+	function tickBubbles(ms) {
+		for (const name in speechBubbles) {
+			speechBubbles[name].remaining -= ms;
+			if (speechBubbles[name].remaining <= 0) removeBubble(name);
+		}
+	}
+
+	// Newest line of each transcript, once; returns the reading time it needs.
+	function showNewChatLines(movement) {
+		let need = 0;
+		for (const name in personas) {
+			const data = movement.persona[name];
+			const chat = data && data.chat;
+			if (!chat || chat.length === 0) continue;
+			const [speaker, line] = chat[chat.length - 1];
+			const key = speaker + "|" + chat.length + "|" + line;
+			if (shownLines.has(key)) continue;
+			shownLines.add(key);
+			if (shownLines.size > 500) shownLines = new Set([...shownLines].slice(-200));
+			if (!personas[speaker] || !line) continue;  // visitor lines: chat panel only
+			const convo = [speaker, (movement.persona[speaker] || {}).chatting_with || name].sort().join("|");
+			showBubble(speaker, line, convo);
+			need = Math.max(need, readMs(speechBubbles[speaker].text));
+		}
+		return need;
+	}
+
+	// Idle but awake: now and then look another way for a moment.
+	function glanceDir(name, base) {
+		const now = performance.now();
+		const g = glances[name] || (glances[name] = { next: now + 3000 + Math.random() * 6000, until: 0, dir: base });
+		if (now < g.until) return g.dir;
+		if (now >= g.next) {
+			const others = ["d", "l", "r", "u"].filter(d => d !== base);
+			g.dir = others[Math.floor(Math.random() * others.length)];
+			g.until = now + 1000 + Math.random() * 800;
+			g.next = g.until + 4000 + Math.random() * 6000;
+			return g.dir;
+		}
+		return base;
+	}
+
 	function setSpritePosition(name, x, y) {
 		const s = personas[name];
 		s.setPosition(x, y);
@@ -399,18 +581,24 @@
 		s.setDepth(PERSONA_DEPTH + 0.5 * Math.min(1, y / Math.max(1, mapBounds.height)));
 		pronunciatios[name].setPosition(x, y - tile_width - 10);
 		nameLabels[name].setPosition(x, y + 1);
+		placeBubble(name);
 	}
 
 	function playWalk(name, durMs) {
 		const s = personas[name];
 		const key = (s.spriteKey || "misa") + "-" + WALK_ANIM[facing[name]] + "-walk";
+		delete glances[name];
 		s.anims.play(key, true);
 		// 2 walk frames per tile, whatever the tile duration (anims are 4 fps)
 		s.anims.timeScale = 500 / durMs;
 	}
 
-	function setIdle(name) {
+	function setIdle(name, allowGlance = true) {
 		const s = personas[name];
+		if (lyingWanted[name]) return applyLying(name, lyingWanted[name]);
+		if (resetPose(name) && personaTile[name]) {
+			setSpritePosition(name, ...tileFeet(personaTile[name]));  // got out of bed
+		}
 		if (s.anims.isPlaying) s.anims.stop();
 		let dir = facing[name] || "d";
 		// Chatting personas face their partner
@@ -421,6 +609,8 @@
 			if (dx !== 0 || dy !== 0) {
 				dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "r" : "l") : (dy > 0 ? "d" : "u");
 			}
+		} else if (allowGlance) {
+			dir = glanceDir(name, dir);
 		}
 		if (s.spriteKey) {
 			if (s.frame.name !== IDLE_FRAME[dir]) s.setFrame(IDLE_FRAME[dir]);
@@ -429,28 +619,33 @@
 		}
 	}
 
-	function idleAll() {
-		for (const name in personas) setIdle(name);
+	function idleAll(allowGlance = true) {
+		for (const name in personas) setIdle(name, allowGlance);
 	}
 
 	// A fetched step becomes the walk goal; panels and chat update when it is shown.
 	function startSegment(movement) {
-		segment = { movement, t: 0 };
+		segment = { movement, t: 0, spent: 0, minDur: 0 };
 		const currTime = movement["meta"]["curr_time"];
 		document.getElementById("game-time-content").innerHTML = formatTimeTr(currTime);
 		updateDayNightCycle(currTime);
 
 		for (const curr_persona_name in personas) {
 			const s = personas[curr_persona_name];
-			walkFrom[curr_persona_name] = [s.x, s.y];
+			// A lying sprite is centred on the bed; walking starts from its tile
+			walkFrom[curr_persona_name] = s.lyingOn && personaTile[curr_persona_name]
+				? tileFeet(personaTile[curr_persona_name]) : [s.x, s.y];
 			// A persona missing from this movement keeps its tile instead of
 			// throwing and freezing the Phaser update loop.
 			const personaData = movement["persona"][curr_persona_name];
 			if (!personaData) continue;
 			lastPersonaData[curr_persona_name] = personaData;
 			personaTile[curr_persona_name] = [personaData["movement"][0], personaData["movement"][1]];
+			lyingWanted[curr_persona_name] = bedPoseFor(personaData);
 			const [gx, gy] = tileFeet(personaTile[curr_persona_name]);
-			if (Math.abs(gx - s.x) + Math.abs(gy - s.y) > TELEPORT_PX) {
+			const [fx, fy] = walkFrom[curr_persona_name];
+			if (Math.abs(gx - fx) + Math.abs(gy - fy) > TELEPORT_PX) {
+				resetPose(curr_persona_name);
 				walkFrom[curr_persona_name] = [gx, gy];
 				setSpritePosition(curr_persona_name, gx, gy);
 			}
@@ -475,6 +670,9 @@
 
 		displayedStep++;
 		updateChatPopup(movement);
+		// A new line holds the step until it can be read (not while skipping)
+		const readNeed = showNewChatLines(movement);
+		if (!isSkipping) segment.minDur = readNeed;
 		const hadNewAction = movement.meta && movement.meta.had_new_action;
 		if (hadNewAction) {
 			const activePersonas = movement.meta?.active_personas || [];
@@ -484,18 +682,25 @@
 		if (isSkipping && hadNewAction) handleSkipActionFound(movement);
 	}
 
-	// Walks every persona <ms> further along the current step; returns the
+	// Walks every persona <ms> further along the current step, then holds
+	// the step while a new chat line still needs reading time. Returns the
 	// ms left over once the step is complete (0 while it is still running).
 	function advanceSegment(ms) {
 		const dur = tileDuration();
-		const need = (1 - segment.t) * dur;
-		let left = 0;
-		if (ms >= need) {
-			segment.t = 1;
-			left = ms - need;
-		} else {
-			segment.t += ms / dur;
+		let left = ms;
+		if (segment.t < 1) {
+			const need = (1 - segment.t) * dur;
+			const used = Math.min(ms, need);
+			segment.t = used === need ? 1 : segment.t + used / dur;
+			segment.spent += used;
+			left = ms - used;
 		}
+		if (segment.t >= 1) {
+			const hold = Math.min(left, Math.max(0, segment.minDur - segment.spent));
+			segment.spent += hold;
+			left -= hold;
+		}
+		const done = segment.t >= 1 && segment.spent >= segment.minDur;
 
 		for (const name in personas) {
 			const goal = personaTile[name];
@@ -508,11 +713,14 @@
 				continue;
 			}
 			facing[name] = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "r" : "l") : (dy > 0 ? "d" : "u");
+			resetPose(name);
 			setSpritePosition(name, fx + dx * segment.t, fy + dy * segment.t);
-			playWalk(name, dur);
+			// Arrived but the step is held for reading: stand, don't walk in place
+			if (segment.t >= 1 && !done) setIdle(name);
+			else playWalk(name, dur);
 		}
 
-		if (segment.t < 1) return 0;
+		if (!done) return 0;
 		step = segment.movement["meta"]["step"] + 1;
 		segment = null;
 		return left;
@@ -541,6 +749,7 @@
 	  this.load.image("CuteRPG_Desert_B", "{% static 'assets/the_ville/visuals/map_assets/cute_rpg_word_VXAce/tilesets/CuteRPG_Desert_B.png' %}");
 	  this.load.image("CuteRPG_Forest_C", "{% static 'assets/the_ville/visuals/map_assets/cute_rpg_word_VXAce/tilesets/CuteRPG_Forest_C.png' %}");
 
+	  this.load.text("object_blocks", "{% static 'assets/the_ville/matrix/special_blocks/game_object_blocks.csv' %}");
 	  this.load.tilemapTiledJSON("map", "{% static 'assets/the_ville/visuals/the_ville_jan7.json' %}");
 
 	  this.load.atlas("atlas",
@@ -634,6 +843,8 @@
 	  foregroundL2Layer.setDepth(2);
 
 	  const collisionsLayer = map.createLayer("Collisions", collisions, 0, 0);
+	  gameScene = this;
+	  buildBedPoses(this, map);
 	  collisionsLayer.setCollisionByProperty({ collide: true });
 	  collisionsLayer.setDepth(-1);
 
@@ -822,17 +1033,31 @@
 
 	let lastFrameTime = null;
 
+	// A followed persona sits in the free band between the control bar and the
+	// chat popup (when open), a bit low so its speech bubble fits above it.
+	function updateFollowOffset() {
+		if (!mainCamera || !mainCamera._follow) return;
+		const H = mainCamera.height;
+		const bar = document.getElementById("control-bar");
+		const pop = document.getElementById("chat-popup");
+		const top = bar ? bar.getBoundingClientRect().bottom : 0;
+		const bottom = pop && !pop.classList.contains("hidden") ? pop.getBoundingClientRect().top : H;
+		const want = bottom - top >= 120 ? top + 0.6 * (bottom - top) : H / 2;
+		mainCamera.followOffset.set(0, tile_width / 2 + (want - H / 2) / mainCamera.zoom);
+	}
+
 	function update(time, delta) {
 	  // Real elapsed time: Phaser's delta is smoothed over 10 frames and
 	  // clamped after a stall, which makes the walk speed drift.
 	  const frameNow = performance.now();
 	  const elapsed = lastFrameTime === null ? delta : frameNow - lastFrameTime;
 	  lastFrameTime = frameNow;
+	  updateFollowOffset();
 
 	  // Skip if paused or menu open (but NOT if skipping - we want to run fast during skip)
 	  if (isPaused || isMenuOpen()) {
 	    // Nobody walks in place while paused
-	    idleAll();
+	    idleAll(false);
 	    // Animation stops, but the simulation keeps buffering steps ahead
 	    // (nothing is polled, so queuedMovements stays the backend's count).
 	    const now = Date.now();
@@ -858,6 +1083,7 @@
 
 	  // Walk; time left over when a step ends carries into the next one
 	  let ms = Math.min(elapsed, 250);  // a backgrounded tab returns a huge gap
+	  tickBubbles(ms);
 	  while (ms > 0) {
 	    if (!segment) {
 	      if (movementQueue.length === 0) break;
