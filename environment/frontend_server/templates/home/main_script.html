@@ -401,6 +401,17 @@
 	let shownLines = new Set();
 	let glances = {};         // name -> idle look-around timer
 	let lyingWanted = {};     // name -> bed pose while the step says asleep there
+	let seatWanted = {};      // name -> { dir } while the step says seated at furniture
+	let shareOffset = {};     // name -> px to the side when two stand on one tile
+	let objectAt = () => "";  // (x, y) -> object name from the map's object blocks
+	const SEAT_DROP = 6;      // seated sprite sits this much lower, legs cropped
+	// Furniture people sit at (desk, table) or on (sofa, piano bench)
+	const SEAT_OBJECTS = new Set(["desk", "computer desk", "library table", "cafe customer seating",
+		"bar customer seating", "classroom student seating", "common room table",
+		"common room sofa", "library sofa", "garden chair", "piano"]);
+	// "oturup/oturuyor" sits; "oturma alanı" is only the seating area's name
+	const SIT_VERB = /otur(?!ma alan)|kanepe|piyano\S* çal/i;
+	const STAND_VERB = /ayakta|kalk|düzelt|temizl|sil(iyor|ip)|topl/i;
 	const SLEEP_EMOJI = /😴|💤|🛌/u;
 
 	// Bed tiles come from the map's "Object Interaction Blocks" layer (ids per
@@ -410,14 +421,15 @@
 	// with the pillow on that side.
 	function buildBedPoses(scene, map) {
 		const csv = scene.cache.text.get("object_blocks") || "";
-		const bedIds = new Set(csv.split("\n").map(l => l.split(","))
-			.filter(c => c.length >= 4 && c[c.length - 1].trim() === "bed")
-			.map(c => parseInt(c[0], 10)));
+		const names = new Map(csv.split("\n").map(l => l.split(","))
+			.filter(c => c.length >= 4)
+			.map(c => [parseInt(c[0], 10), c[c.length - 1].trim()]));
 		const obj = map.getLayer("Object Interaction Blocks");
 		const coll = map.getLayer("Collisions");
-		if (!obj || !coll || bedIds.size === 0) return;
+		if (!obj || !coll || names.size === 0) return;
 		const inside = (l, x, y) => x >= 0 && y >= 0 && x < l.width && y < l.height;
-		const isBed = (x, y) => inside(obj, x, y) && bedIds.has(obj.data[y][x].index);
+		objectAt = (x, y) => (inside(obj, x, y) && names.get(obj.data[y][x].index)) || "";
+		const isBed = (x, y) => objectAt(x, y) === "bed";
 		const blocked = (x, y) => !inside(coll, x, y) || coll.data[y][x].index !== -1;
 		const T = tile_width;
 		const seen = new Set();
@@ -464,11 +476,48 @@
 		return sleepy ? bedPoses[data.movement[0] + "," + data.movement[1]] || null : null;
 	}
 
+	// Seated at furniture next to (or on) the tile: the step's object, or for
+	// a sitting verb any seat object, within one tile. Faces that furniture.
+	// Nothing within a tile: stays standing (sprites are never moved there).
+	function seatFor(data) {
+		const desc = String(data.description || "");
+		const action = desc.split("@")[0];
+		if (STAND_VERB.test(action)) return null;
+		const addr = (desc.split("@")[1] || "").split(":").pop().trim();
+		const wanted = SEAT_OBJECTS.has(addr) ? addr : null;
+		if (!wanted && !SIT_VERB.test(action)) return null;
+		const match = n => (wanted ? n === wanted : SEAT_OBJECTS.has(n));
+		const [x, y] = data.movement;
+		for (const [dir, dx, dy] of [["u", 0, -1], ["l", -1, 0], ["r", 1, 0], ["d", 0, 1]]) {
+			if (match(objectAt(x + dx, y + dy))) return { dir };
+		}
+		const own = objectAt(x, y);
+		if (match(own)) return { dir: /sofa|chair/.test(own) ? "d" : "u" };
+		return null;
+	}
+
+	function applySeated(name) {
+		const s = personas[name];
+		s.poseKind = "seated";
+		s.setCrop(0, 0, s.width, s.height - 8);
+		const [fx, fy] = standPoint(name);
+		setSpritePosition(name, fx, fy + SEAT_DROP);
+		nameLabels[name].setPosition(fx, fy + 1);
+	}
+
+	// Feet point of a persona's tile, nudged aside if someone else stands there
+	function standPoint(name) {
+		const [x, y] = tileFeet(personaTile[name]);
+		return [x + (shareOffset[name] || 0), y];
+	}
+
 	function applyLying(name, pose) {
 		const s = personas[name];
 		if (s.anims.isPlaying) s.anims.stop();
 		if (s.lyingOn === pose) return;
+		if (s.poseKind === "seated") resetPose(name);
 		s.lyingOn = pose;
+		s.poseKind = "lying";
 		// Front frame, head on the pillow, the blanket covers below the shoulders
 		if (s.spriteKey) s.setFrame(IDLE_FRAME.d); else s.setTexture("atlas", MISA_IDLE.d);
 		s.setOrigin(0.5, 0.5).setPosition(pose.x, pose.y).setRotation(pose.rot)
@@ -482,7 +531,8 @@
 	// Back to standing (origin at the feet); the caller sets the position.
 	function resetPose(name) {
 		const s = personas[name];
-		if (!s.lyingOn) return false;
+		if (!s.poseKind) return false;
+		s.poseKind = null;
 		s.lyingOn = null;
 		s.setOrigin(0.5, 1).setRotation(0).setCrop().clearTint();
 		return true;
@@ -596,11 +646,13 @@
 	function setIdle(name, allowGlance = true) {
 		const s = personas[name];
 		if (lyingWanted[name]) return applyLying(name, lyingWanted[name]);
-		if (resetPose(name) && personaTile[name]) {
-			setSpritePosition(name, ...tileFeet(personaTile[name]));  // got out of bed
+		const seat = seatWanted[name];
+		if (s.poseKind && !(seat && s.poseKind === "seated") && personaTile[name]) {
+			resetPose(name);
+			setSpritePosition(name, ...standPoint(name));  // got up
 		}
 		if (s.anims.isPlaying) s.anims.stop();
-		let dir = facing[name] || "d";
+		let dir = seat ? seat.dir : (facing[name] || "d");
 		// Chatting personas face their partner
 		const partnerName = lastPersonaData[name] && lastPersonaData[name].chatting_with;
 		const partner = partnerName && personas[partnerName];
@@ -617,6 +669,7 @@
 		} else if (s.frame.name !== MISA_IDLE[dir]) {
 			s.setTexture("atlas", MISA_IDLE[dir]);
 		}
+		if (seat && s.poseKind !== "seated") applySeated(name);
 	}
 
 	function idleAll(allowGlance = true) {
@@ -632,9 +685,9 @@
 
 		for (const curr_persona_name in personas) {
 			const s = personas[curr_persona_name];
-			// A lying sprite is centred on the bed; walking starts from its tile
-			walkFrom[curr_persona_name] = s.lyingOn && personaTile[curr_persona_name]
-				? tileFeet(personaTile[curr_persona_name]) : [s.x, s.y];
+			// A lying/seated sprite is off its feet point; walking starts from there
+			walkFrom[curr_persona_name] = s.poseKind && personaTile[curr_persona_name]
+				? standPoint(curr_persona_name) : [s.x, s.y];
 			// A persona missing from this movement keeps its tile instead of
 			// throwing and freezing the Phaser update loop.
 			const personaData = movement["persona"][curr_persona_name];
@@ -642,6 +695,7 @@
 			lastPersonaData[curr_persona_name] = personaData;
 			personaTile[curr_persona_name] = [personaData["movement"][0], personaData["movement"][1]];
 			lyingWanted[curr_persona_name] = bedPoseFor(personaData);
+			seatWanted[curr_persona_name] = lyingWanted[curr_persona_name] ? null : seatFor(personaData);
 			const [gx, gy] = tileFeet(personaTile[curr_persona_name]);
 			const [fx, fy] = walkFrom[curr_persona_name];
 			if (Math.abs(gx - fx) + Math.abs(gy - fy) > TELEPORT_PX) {
@@ -666,6 +720,15 @@
 			const moneyVal = personaData["money"];
 			if (moneyEl && moneyVal !== undefined) moneyEl.textContent = moneyVal + " TL";
 			document.getElementById("target_address__" + curr_persona_name_os).textContent = description_content.split("@")[1] ?? "";
+		}
+
+		// Two on one tile: the later ones (by name) step a little to the side
+		const byTile = {};
+		for (const name of Object.keys(personas).sort()) {
+			const t = personaTile[name];
+			if (!t) continue;
+			const k = t[0] + "," + t[1];
+			shareOffset[name] = 12 * (byTile[k] = (byTile[k] ?? -1) + 1);
 		}
 
 		displayedStep++;
@@ -705,7 +768,7 @@
 		for (const name in personas) {
 			const goal = personaTile[name];
 			if (!goal) { setIdle(name); continue; }
-			const [gx, gy] = tileFeet(goal);
+			const [gx, gy] = standPoint(name);
 			const [fx, fy] = walkFrom[name];
 			const dx = gx - fx, dy = gy - fy;
 			if (dx === 0 && dy === 0) {
