@@ -1653,6 +1653,8 @@ class UnifiedPersonaClient:
 
     async def _trigger_compaction(self):
         """Trigger context compaction."""
+        if getattr(self.persona, "scratch", None) is not None:
+            money.stream_untold(self.persona.scratch)
         if DEBUG_VERBOSITY >= 1:
             tokens = _persona_usage.get(self.persona_name, {}).get("context_tokens", 0)
             print(
