@@ -144,7 +144,13 @@ _FINITE_RE = re.compile(r"\w(yor|yorlar)\b|\w\wing\b", re.I)
 NIGHT_SLEEP_MIN = 180  # minutes; shorter lying down in the day is a nap
 # Falling asleep late in the evening is the night, before one's sleep hours too: run 17,
 # Maria (01-09) "yatağına uzanıp uykuya dalıyor" at 22:47 for 120 min had no dream
-FALLS_ASLEEP_RE = re.compile(r"uykuya dal|uyuyakal|yatağ(a|ına)\s+(uzanıp|girip)\s+uyu", re.I)
+# Run 23, Klaus at 22:55 "odasına dönüp yatağına uzanıyor, uyumaya çalışıyor" (fatigue 83,
+# sleep 23-07) had no dream: trying to sleep in bed late is the night too.
+FALLS_ASLEEP_RE = re.compile(r"uykuya dal|uyuyakal|yatağ(a|ına)\s+(uzanıp|girip)\s+uyu"
+                             r"|uyumaya çalış", re.I)
+# Not asleep yet: run 23, Isabella dreamt at 22:14 on "yatakta gözleri kapalı, uykuya
+# dalmadan dinleniyor" and was "yatakta uyuyor" only at 22:59. Still resting (is_asleep).
+NOT_ASLEEP_YET_RE = re.compile(r"uykuya dal(madan|mıyor|amıyor|amadan)|uyumadan", re.I)
 LATE_EVENING_HOUR, EARLY_MORNING_HOUR = 21, 5
 IN_BED_RE = re.compile(r"yata[kğ]", re.I)
 FALLS_ASLEEP_MIN = 60  # dozing off outside bed is the night only this long
@@ -800,6 +806,8 @@ def is_asleep(scratch, action=None):
 
 def _sleeping(action):
     """A sleep word (not "yatağa" alone) or eyes closed: asleep, not resting in bed."""
+    if NOT_ASLEEP_YET_RE.search(action):
+        return False
     words = [w for w in RELIEF_WORDS["fatigue"] if w != "yatağa"]
     return matches(words, action) or bool(EYES_CLOSED_RE.search(action))
 

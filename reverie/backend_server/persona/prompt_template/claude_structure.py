@@ -758,8 +758,8 @@ something for you. While asleep nothing is felt. Never invent a feeling you do
 not have.
 {{"event": "<one word from the list below>", "summary": "<why, in your own Turkish words>", "valence": 0.5,
   "intensity": 0.5, "relevance": 0.7, "agency": "other", "target": "<their name or null>"}}
-- event: one word (warmth, gratitude, invitation, joke, worry, success, failure, loss,
-  rejection, insult, praise...). A yes to an invitation is invitation or warmth, not
+- event: one word (worry, joke, rejection, success, loneliness, gratitude, failure,
+  invitation, insult, praise, loss, warmth...). A yes to an invitation is invitation, not
   praise; praise is being complimented on something you did.
 - summary: why, in Turkish; valence -1 (bad for me) .. 1 (good)
 - intensity: how strongly YOU feel it: 0.2 a passing flicker, 0.5 clearly felt,
@@ -929,7 +929,8 @@ def build_step_prompt(
     moment = emotions.moment_line(persona)  # asks for a feeling: _feel_now adds none
     on_mind = [x for x in (_toilet_line(persona), moment, _shopped_here(scratch))
                + tuple(_promise_lines(scratch)) + tuple(_appointment_lines(persona))
-               + tuple(_unasked_plan_lines(persona)) + tuple(_evening_lines(persona))
+               + tuple(_unasked_plan_lines(persona)) + tuple(_unbooked_plan_lines(persona))
+               + tuple(_evening_lines(persona))
                + tuple(_told_lines(persona, {n for n, *_ in nearby_personas or []}
                                    | set(getattr(persona, "_in_room", None) or [])
                                    | {e[0] for e in conversation_context or [] if e}))
@@ -1116,7 +1117,7 @@ yourself - you do not know this person unless they tell you who they are.
     if goals:
         # The day's own goals were only ever written to memory, never seen again
         schedule_str += "\nYour goals for today:\n" + "\n".join(
-            f"- {g}{_already_bought(scratch, g)}" for g in goals[:6])
+            f"- {g}{_already_bought(scratch, g)}{_already_done(scratch, g)}" for g in goals[:6])
 
     # Conversation context if active
     convo_section = ""
@@ -1394,8 +1395,10 @@ def _feel_now(persona, conversation_context, moment_asked=False) -> str:
     if not in_talk:
         text = f"Az önce bir konuşma bitti. Bu sahne sende ne bıraktı? {_FEEL_ASK}"
     elif speaker and speaker != s.name and (not to or s.name in str(to)) \
-            and getattr(persona, "_feel_talk", None) != in_talk:
-        # Said to someone else in a group is not "sana doğrudan"
+            and not getattr(persona, "_feel_talk", None):
+        # Said to someone else in a group is not "sana doğrudan". Once until a step out of
+        # the talk: keyed by in_talk, the partner's name on the first step and the group id
+        # after were two talks and asked twice (hakem-kosu23, 15 of 45 within 10 s)
         text = (f"{_first(speaker)} az önce sana doğrudan bir şey söyledi. Bu sende ne "
                 f"bıraktı? {_FEEL_ASK}")
         persona._feel_talk = in_talk
@@ -3089,9 +3092,12 @@ def today_so_far(persona: Persona) -> str:
     for who, inv in (getattr(s, "invites", None) or {}).items():
         if inv["at"].date() == today:
             reply = f"'{_short(inv['reply'], 30)}' dedi" if inv.get("reply") else None
+            # "bakarım" is no answer: asked again before the plan (hakem-kosu23 #1)
+            hedged = _hedged_reply(s, who, now)
             items.append((inv["at"], f"davet ettin: {_first(who)} — "
                                      f"{inv['answer'] or reply or 'henüz cevap vermedi'} "
-                                     "(tekrar davet etme)"))
+                                     + ("(kesin değil, yine sorabilirsin)"
+                                        if hedged else "(tekrar davet etme)")))
     # "Maria'ya 12:13'te kurabiye verdin": the cookies were offered again all afternoon
     if any(p.get("done_at") for p in getattr(s, "promises", None) or []):
         from persona.persona import _dative  # persona.persona imports this module
@@ -3492,6 +3498,8 @@ def _unasked_plan_lines(persona: Persona) -> list[str]:
     for plan in unasked_plans(s, [n for n in _town if n != persona.name]):
         who = plan["with"]
         first = _first(who)
+        if _hedged_reply(s, who, now):
+            continue  # asked, and "bakarım" came back: _unbooked_plan_lines says so
         if who not in sight | building and (now < plan["start"] - UNASKED_AHEAD
                                             or plan.get("open")):
             continue
@@ -3516,6 +3524,91 @@ def _unasked_plan_lines(persona: Persona) -> list[str]:
         out.append(f'Planında "{task}" var ({plan["start"]:%H:%M}); '
                    f"{where}{_dative(first)} henüz sormadın; {first} bundan habersiz, "
                    f"aranızda kararlaşmış bir şey yok: önce sor.{visit}")
+    return out
+
+
+# A plan naming someone with no hour agreed (hakem-kosu23 #1, #5): Maria's slot "Pub'da
+# Klaus'la bira" and Isabella's goal "Akşam Maria Lopez ile ... Pub'da buluşup" were walked
+# to and waited out; the only words were "bu akşam pub'a gidelim mi?" / "bu akşam bakarım".
+# Said when they meet, once in UNBOOKED_AGAIN; a hedge is no yes and is asked again.
+UNBOOKED_AGAIN = datetime.timedelta(minutes=30)
+HEDGE_RE = re.compile(r"\b(bakar[ıi]m|bakarız|bakalım|düşünürüm|düşüneceğim|düşünürüz|belki"
+                      r"|emin değilim|söz veremem|maybe)", re.I)
+
+
+def _together_in(task, name) -> bool:
+    """`task` is done with `name`: "Klaus'la", "Klaus ile", "Maria Lopez ile", "... ve"."""
+    first, *rest = str(name).split()
+    full = rf"{re.escape(first)}(\s+{re.escape(' '.join(rest))})?" if rest else re.escape(first)
+    return bool(re.search(rf"\b{full}(['’]?y?l[ae]\b|\s+ile\b|\s+ve\b)", str(task), re.I))
+
+
+def _booked(scratch, name, now) -> bool:
+    """An hour agreed with `name` today (scratch.appointments, not called off)."""
+    return any(a.get("with") == name and a.get("at") and a["at"].date() == now.date()
+               and not a.get("cancelled")
+               for a in getattr(scratch, "appointments", None) or [])
+
+
+def _hedged_reply(scratch, name, now) -> str:
+    """Their hedge ("bu akşam bakarım") to our invitation today, else ''."""
+    inv = (getattr(scratch, "invites", None) or {}).get(name) or {}
+    reply = inv.get("reply") or ""
+    when = inv.get("at")
+    if not when or when.date() != now.date() or inv.get("answer") not in (None, "belki dedi"):
+        return ""
+    said = next((x for x in re.findall(r"[^.!?]+[.!?]*", reply) if HEDGE_RE.search(x)), "")
+    return " ".join(said.split()).rstrip(".")
+
+
+def _plan_place(persona, task) -> str:
+    """The sector a task names ("The Rose and Crown Pub" for "Rose and Crown Pub'da")."""
+    tree = getattr(getattr(persona, "s_mem", None), "tree", None) or {}
+    low = str(task).lower()
+    for world in tree.values():
+        for sector in (world if isinstance(world, dict) else {}):
+            bare = re.sub(r"^the\s+", "", str(sector), flags=re.I).lower()
+            if bare and bare in low:
+                return sector
+    return ""
+
+
+def _unbooked_plan_lines(persona: Persona) -> list[str]:
+    """ 'Planında Klaus ile The Rose and Crown Pub var ama saat konuşmadınız; ona sor ya da
+    vazgeç.' when someone a slot ahead (already asked: else _unasked_plan_lines) or a goal
+    of today names is here and no hour is agreed with them; with their hedge ("bakarım")
+    to ask again before the slot."""
+    s = persona.scratch
+    now = getattr(s, "curr_time", None)
+    if not now:
+        return []
+    here = (set(getattr(persona, "_in_sight", None) or [])
+            | set(getattr(persona, "_in_room", None) or []) | {s.chatting_with}) - {None, s.name}
+    told = getattr(persona, "_unbooked_told", None) or {}
+    out = []
+    for name in sorted(here):
+        if name not in _town or _booked(s, name, now) \
+                or (told.get(name) and now - told[name] < UNBOOKED_AGAIN):
+            continue
+        hedge = _hedged_reply(s, name, now)
+        items = [(p["task"], p["start"]) for p in planned_with(s, name, now)
+                 if hedge or _asked_for(s, name, now, p["start"])]
+        items += [(g, None) for g in (getattr(s, "daily_req", None) or [])[:6]
+                  if _together_in(g, name) and not _already_done(s, g)]
+        if not items:
+            continue
+        task, start = items[0]
+        first = _first(name)
+        place = _plan_place(persona, task)
+        what = place or f'"{_short(task, 60)}"'
+        line = f"Planında {first} ile {what} var ama saat konuşmadınız; ona sor ya da vazgeç."
+        if hedge:
+            by = f"plan saatinden ({start:%H:%M}) önce" if start else "gitmeden önce"
+            line += (f" {first} '{_short(hedge, 45)}' dedi, bu bir evet değil; {by} bir kez "
+                     "daha sor.")
+        told[name] = now
+        out.append(line)
+    persona._unbooked_told = told
     return out
 
 
@@ -3928,6 +4021,9 @@ DONE_CHORES = (
      re.compile(r"süsl|dekore|decorat|\bas(ıyor|ıp|mak|ar)\b|\btak(ıyor|ıp|mak|ar)\b", re.I)),
     (re.compile(r"davetiye|invitation", re.I),
      re.compile(r"hazırl|yaz(ıyor|ıp|mak|ar)|bas(ıyor|ıp|mak)|\bwrit|prepar", re.I)),
+    # Run 23: the Sofia message written at 16:18 and again at 19:16 (hakem #8)
+    (re.compile(r"mesaj|message|mektup|e-?posta", re.I),
+     re.compile(r"yaz(ıyor|ıp|mak|ar)\b|gönder(iyor|ip|mek)|\bwrit|\bsend", re.I)),
 )
 _NOT_DONE_RE = re.compile(r"düşün|planl|hayal|kontrol|\bbak(ıyor|ıp|arak)|konuş|anlat|bahs"
                           r"|\bbekl|\bthink|\bplan", re.I)
