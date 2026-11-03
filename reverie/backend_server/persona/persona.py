@@ -1993,7 +1993,10 @@ class Persona:
         )
         toilet = needs.toilet_trip(action.description, act_address)
         if toilet:
-            act_address = self._nearest_toilet(act_address, maze)
+            nearest = self._nearest_toilet(act_address, maze)
+            # The words follow the address (run 18: "yurttaki doğu tuvaletine" to the cafe's)
+            action.description = needs.toilet_caption(action.description, act_address, nearest)
+            act_address = nearest
         act_address = self._kept_departure(act_address, toilet, social, maze)
         self._keep_promises(action.description)
 

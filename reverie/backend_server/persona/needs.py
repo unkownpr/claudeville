@@ -4,6 +4,7 @@ drop while the persona does a matching action. The LLM never sees numbers,
 only how the body feels.
 """
 
+import datetime
 import re
 
 # Points per simulated minute (0-100 scale). A real body: "a little peckish"
@@ -58,7 +59,11 @@ _FINISHING = (r"\b(" + "|".join(MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WO
 # alıyor" and "tostunu ısırıyor": Klaus paid five meals and was fed two and a half.
 # Only as verbs: "bir lokma bile yemedi", "kaşıkları yıkıyor", "ısırgan çayı" and
 # "çiğnenmiş sakız" fed people (inceleme-b12 #2).
-_CHEW = (r"\b(yi(yor|yip|yerek)|yerken|atıştır|kahvaltı\w* (yap|ed)|eat"
+# Not the noun: "hafif bir atıştırmalık hazırlıyor" fed Isabella 44->22 (run 18 13:23);
+# taken ("buzdolabından bir atıştırmalık alıyor") it is still had, as before
+_CHEW = (r"\b(yi(yor|yip|yerek)|yerken"
+         r"|atıştır(?!malı[kğ](?!\w*(\s+bir\s+şey\w*)?\s+al(ıyor|ıp|arak)\b))"
+         r"|kahvaltı\w* (yap|ed)|eat"
          r"|lokma(?!\w*\s+(bile\s+)?ye?me)|ısır(ıyor|ıp|arak|ık al)|kaşıkl(ıyor|ayıp|ayarak)"
          r"|çiğn(iyor|eyip|eyerek)|yemeye\b(?! (karar|niyet|gid|çık))|yemeğe (başl|devam|koyul)"
          # Run 15: "basit bir şeyler pişirip karnını doyuruyor" fed nobody. Verb forms
@@ -131,9 +136,10 @@ FALLS_ASLEEP_MIN = 60  # dozing off outside bed is the night only this long
 # "yatağına uzanıp" counted as awake and Klaus lay in bed for 1.5 h without resting.
 RESTING_RE = re.compile(
     r"gözler(i|ini) kapa|eyes closed|yatakta\b[^,;]*\buzan|yatağ(a|ına)\b[^,;]*\buzan", re.I)
-# "dinl" is listening (dinliyor), not resting (dinlendiriyor)
+# "dinl" is listening (dinliyor), not resting (dinlendiriyor). "kitabını karıştırıyor"
+# (run 18, Maria 21:40) is a book too.
 AWAKE_IN_BED_RE = re.compile(
-    r"telefon|kitap|oku|mesaj|izl|yaz|konuş|dinl(?!en)|phone|read", re.I)
+    r"telefon|kita[pb]|karıştır|oku|mesaj|izl|yaz|konuş|dinl(?!en)|phone|read", re.I)
 # A new meal starts after this long without eating (one meal spans many steps).
 MEAL_GAP_MIN = 20
 # What is said after the walk ("tuvalete gidip ihtiyacını gideriyor").
@@ -280,6 +286,87 @@ def relief_after_walk(description):
     if _relieving("bladder", whole):
         return "bladder", later
     return None
+
+
+# The place words before a toilet in a caption: "yurttaki doğu tuvaletine", "Hobbs Cafe'nin
+# erkek banyosuna", "kafedeki tuvalette". Run 18 10:58: "yurttaki doğu tuvaletine yürüyor"
+# while the address (Persona._nearest_toilet) was the cafe's.
+_WC_NOUN_RE = re.compile(r"\b(?P<noun>tuvalet|banyo|lavabo)(?P<case>\w*)", re.I)
+# Not "en yakın tuvalete", "onun", "için"
+_WC_PLACE_WORD_RE = re.compile(
+    r"\w+[dt][ae]ki|\w+'(n?[ıiuü]n)|\w*[aeıioöuü]n[ıiuü]n|yurdun|okulun|evin"
+    r"|doğu|batı|kuzey|güney|erkek(ler)?|kadın(lar)?|ortak", re.I)
+_NOT_A_PLACE_WORD = {"onun", "bunun", "şunun"}
+_CAPITAL_RE = re.compile(r"[A-ZÇĞİÖŞÜ]\w*")  # "Hobbs" of "Hobbs Cafe'nin"
+# Whose toilet, by the address's sector
+_WC_OWNER = ((r"cafe|kafe", "kafenin"), (r"dorm|yurt", "yurdun"),
+             (r"library|kütüphane", "kütüphanenin"), (r"college|okul", "okulun"),
+             (r"\bpub\b|\bbar\b", "barın"), (r"market|store|shop|pharmacy", "marketin"),
+             (r"house|apartment|home", "evin"))
+# noun -> (dative, locative, accusative, ablative, nominative): plain, then possessed
+_WC_FORMS = {
+    "tuvalet": (("tuvalete", "tuvalette", "tuvaleti", "tuvaletten", "tuvalet"),
+                ("tuvaletine", "tuvaletinde", "tuvaletini", "tuvaletinden", "tuvaleti")),
+    "banyo": (("banyoya", "banyoda", "banyoyu", "banyodan", "banyo"),
+              ("banyosuna", "banyosunda", "banyosunu", "banyosundan", "banyosu")),
+    "lavabo": (("lavaboya", "lavaboda", "lavaboyu", "lavabodan", "lavabo"),
+               ("lavabosuna", "lavabosunda", "lavabosunu", "lavabosundan", "lavabosu")),
+}
+
+
+def _wc_case(ending):
+    """0 dative, 1 locative, 2 accusative, 3 ablative, 4 nominative from a noun's ending."""
+    e = ending.lower()
+    if re.search(r"(d|t)[ae]n$", e):
+        return 3
+    if re.search(r"(d|t)[ae]$", e):
+        return 1
+    if re.search(r"[ae]$", e):
+        return 0
+    if re.search(r"n[ıiuü]$|y[ıiuü]$", e) or e in ("i", "ı"):
+        return 2
+    return 4
+
+
+def toilet_caption(description, old_address, new_address):
+    """The caption with the toilet's place words for new_address, when it changed.
+
+    Only a caption that names a place before the toilet is rewritten: "tuvalete gidiyor"
+    stays. Unknown sector: the place words are dropped.
+    """
+    text = description or ""
+    if not new_address or new_address == old_address:
+        return text
+    noun = _WC_NOUN_RE.search(text)
+    if not noun:
+        return text
+    words = text[:noun.start()].split(" ")
+    if words and words[-1] == "":
+        words.pop()
+    start = len(words)
+    while start:
+        word = words[start - 1]
+        after = words[start] if start < len(words) else ""
+        named = bool(_CAPITAL_RE.fullmatch(word)) and "'" in after
+        if not named and (not _WC_PLACE_WORD_RE.fullmatch(word)
+                          or word.lower() in _NOT_A_PLACE_WORD):
+            break
+        start -= 1
+    if start == len(words):
+        return text
+    parts = new_address.split(":")
+    sector = parts[1] if len(parts) > 1 else ""
+    whose = next((g for pat, g in _WC_OWNER if re.search(pat, sector, re.I)), None)
+    kind = re.search(r"\b(wo)?man's\b", parts[2] if len(parts) > 2 else "", re.I)
+    kind = ("kadın " if kind.group(1) else "erkek ") if kind else ""
+    plain, owned = _WC_FORMS[noun["noun"].lower()]
+    case = _wc_case(noun["case"])
+    place = f"{whose} {kind}{owned[case]}" if whose else \
+        (f"{kind}{owned[case]}" if kind else plain[case])
+    head = " ".join(words[:start])
+    if not head and text[:1].isupper():
+        place = place[:1].upper() + place[1:]  # "Kafenin tuvaletine gidiyor"
+    return (f"{head} " if head else "") + place + text[noun.end():]
 
 
 def toilet_trip(description, address=""):
@@ -531,8 +618,33 @@ def in_sleep_hours(scratch):
     return (hour >= start or hour < end) if start > end else (start <= hour < end)
 
 
+def _late(scratch):
+    hour = scratch.curr_time.hour if scratch.curr_time else 12
+    return hour >= LATE_EVENING_HOUR or hour < EARLY_MORNING_HOUR
+
+
+def _exhausted_in_bed(scratch, action):
+    """Lying in bed late in the evening, worn out (fatigue >= CRITICAL), is sleep.
+
+    Run 18: Klaus (sleep 23-07) "yatağına uzanıyor ve dinleniyor" 22:02-23:00 at fatigue
+    94->100, never asleep, no dream. Once asleep so it stays so for that action while
+    fatigue falls, that night (scratch.bed_sleep).
+    """
+    if not (_late(scratch) and IN_BED_RE.search(action) and RESTING_RE.search(action)
+            and not AWAKE_IN_BED_RE.search(action)):
+        return False
+    night = ((scratch.curr_time - datetime.timedelta(hours=12)).date(), action)
+    if getattr(scratch, "bed_sleep", None) == night:
+        return True
+    if (getattr(scratch, "needs", None) or {}).get("fatigue", 0.0) < CRITICAL:
+        return False
+    scratch.bed_sleep = night
+    return True
+
+
 def is_asleep(scratch, action=None):
-    """Asleep: a sleep word, or lying in bed eyes closed in one's sleep hours.
+    """Asleep: a sleep word, or lying in bed eyes closed in one's sleep hours (or late
+    and exhausted, _exhausted_in_bed).
 
     "yatakta gözleri kapalı, sabahı bekleyerek uzanıyor" at 05:00 counted
     as awake: no dream, and fatigue rose all night (+56 by the afternoon).
@@ -543,14 +655,15 @@ def is_asleep(scratch, action=None):
     if _relieving("fatigue", action):
         return True
     return (bool(RESTING_RE.search(action)) and not AWAKE_IN_BED_RE.search(action)
-            and in_sleep_hours(scratch))
+            and in_sleep_hours(scratch)) or _exhausted_in_bed(scratch, action)
 
 
 def is_night_sleep(scratch, description, minutes):
     """Going to bed for the night, not a nap: long, or in the usual sleep hours."""
     if not is_asleep(scratch, description or ""):
         return False
-    if (minutes or 0) >= NIGHT_SLEEP_MIN or in_sleep_hours(scratch):
+    if (minutes or 0) >= NIGHT_SLEEP_MIN or in_sleep_hours(scratch) \
+            or _exhausted_in_bed(scratch, (description or "").lower()):
         return True
     hour = scratch.curr_time.hour if scratch.curr_time else 12
     # In bed, or an hour or more: "koltukta uyuyakalıyor" for 20 min at 21:30 is a doze
@@ -606,7 +719,6 @@ def bed_line(scratch):
 
 
 if __name__ == "__main__":
-    import datetime
     from types import SimpleNamespace
 
     t0 = datetime.datetime(2023, 2, 13, 8, 0)
