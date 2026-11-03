@@ -4,11 +4,8 @@ that a compaction forgot, a dinner eaten before it was carried, and the owner wh
 everyone going to bed without dinner. The sentences are the run's own.
 No real Claude calls."""
 
-import contextlib
-import io
 import re
 from types import SimpleNamespace as N
-from unittest import mock
 
 from persona import money, needs
 from persona.prompt_template import claude_structure as cs
@@ -35,13 +32,6 @@ def ordering_klaus(when):
     klaus = seated_klaus(when)
     money.ordered(klaus, HIS_ORDER, ISA)
     return klaus
-
-
-def quiet(fn, *args):
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        fn(*args)
-    return out.getvalue()
 
 
 # --------------------------------------------------------------------------- 1. pasta
@@ -97,17 +87,6 @@ class OneFoodListTest(OwnerRegistry):
                      "Pastayı unutur muyum hiç! Yarın saat beşte kafede parti var, sen de "
                      "gel; ödevlerini de yanında getir, tatlı yersin."):
             self.assertEqual(money._serving(line, None), [], line)
-
-    def test_a_food_not_classed_is_logged_not_the_order(self):
-        isa = isabella("tezgâhın arkasında bekliyor", at(17, 4))
-        klaus = ordering_klaus(at(16, 35))
-        snacks = tuple(w for w in needs.SNACK_WORDS if not w.startswith("pasta"))
-        with mock.patch.object(money, "SNACK_WORDS", snacks):
-            log = quiet(money.served, isa, "Buyur Klaus, pastan hazır.", KLAUS)
-        self.assertEqual(klaus.money, 500)  # not his order's coffee
-        self.assertIsNone(guest_entry()["served"])
-        self.assertIn("🧾", log)
-        self.assertIn("pasta", log)
 
     def test_ready_and_taken_by_the_guest_is_served(self):
         # "pastan hazır" from behind the counter, and Klaus takes it himself

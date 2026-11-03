@@ -32,10 +32,12 @@ BUY_WORDS = ("buy", "purchas", "satın al", "alışveriş", "ödüyor", r"ödeme
              r"öde(yip|yerek)")
 # In a shop, taking the goods is buying them: "Harvey Oak Supply Store'da ... balon ve kalp
 # süsleri alıyor", "süslerini tezgâhtan alıyor" (run 19). Not a breath, a note, a choice
-# still thought about, nor a queue.
+# still thought about, nor a queue. Nor advice, help, a basket, one's own phone or card,
+# nor picking it up to look at ("eline alıp inceliyor"), inceleme-b24 #3.
 SHOP_TAKE_RE = re.compile(r"\bal(ıyor|ıp|arak)\b", re.I)
 NOT_BOUGHT_RE = re.compile(r"\b(nefes|not|karar|ilham|fikir|bilgi|soluk|mola|fiyat|duş|hava"
-                           r"|sipariş)\w*\s+al"
+                           r"|sipariş|tavsiye|yardım|izin|cevap|haber|onay|teklif|öneri"
+                           r"|eline|telefonun|kartın|sepet)\w*\s+(geri\s+)?al"
                            r"|düşün|\bbekl|\bwait", re.I)
 SHOP_RE = re.compile(r"market|store|shop|pharmacy|supply|bakery|mağaza|dükkan", re.I)
 # Food is paid for only where it is sold: an owned place, a shop, a cafe or a pub.
@@ -69,7 +71,7 @@ HANDOVER_RE = re.compile(r"\b(bu|işte|al)\b[^.!?]*\bsenin\b|\bişte\b|\bal\b|\b
 # Right after a serving in the same line, "Pasta da yanında" is handed over with it (run 19
 # 16:40). Alone it is not: "Gel, kafede bir köşeye otur, kahve de yanında" invites,
 # "ödevlerini de yanında getir, tatlı yersin" asks.
-WITH_IT_RE = re.compile(r"\bd[ae] yanında\b", re.I)
+WITH_IT_RE = re.compile(r"\bd[ae] yanın(a|da)\b", re.I)  # "Kurabiyeyi de yanına bıraktım"
 # Every food or drink the body knows (needs' lists: what is billed and eaten is what is
 # served), and the vessels. Run 19: "pasta" was served here and unknown to _things.
 # Not the verb "atıştır" (a caption waits for a thing, not "atıştırını").
@@ -497,15 +499,10 @@ def served(scratch, text, to=None, owners=None):
                 # the guest came for ("Buyur Klaus, afiyet olsun" to "öğle yemeğini
                 # bekliyor", inceleme-b22 #3). Nothing named is nothing billed: "a meal"
                 # by default billed a thanks (run 18 12:28)
-                whats = _things(clause)
-                food = _foods_named(clause)
-                if not whats and food:
-                    # A food the till cannot class is not the order: run 19, "pastan
-                    # hazır" fell back to his paid coffee, no bill, the pasta never came
-                    print(f"  🧾 {scratch.name} -> {guest}: serving names "
-                          f"{', '.join(food)}, not a known food, not billed", flush=True)
-                    continue
-                whats = whats or _things(entry.get("order")) \
+                # Every food FOOD_THING_RE serves is one _things classes (one vocabulary,
+                # test_every_food_word_is_a_thing_and_classed): a named pasta never falls
+                # back to the paid coffee (run 19)
+                whats = _things(clause) or _things(entry.get("order")) \
                     or _things(entry.get("came_for"))
                 if not whats:
                     print(f"  🧾 {scratch.name} -> {guest}: serving names nothing, "
@@ -736,8 +733,13 @@ def _counter_take(action, kind, entry=None):
     if COUNTER_TAKE_RE.search(action) or (kind and AT_COUNTER_RE.search(action)):
         return True
     ready = (entry or {}).get("ready")
-    return bool(ready and kind and SHOP_TAKE_RE.search(action)
-                and kind in {_kind_of(w) for w in ready})
+    if not ready or not SHOP_TAKE_RE.search(action):
+        return False
+    # Taken now, had later: "kahvesini alıp masasına oturuyor" eats nothing yet; what it
+    # names is the kind (inceleme-b24 #2)
+    what = _named(action)
+    kind = kind or (_kind_of(what) if what else None)
+    return bool(kind and kind in {_kind_of(w) for w in ready})
 
 
 # Food the guest brought is their own: eaten, never billed, never "waiting" for it
@@ -863,7 +865,7 @@ def _taken_on_the_way(scratch, guest, action):
     """ "tezgâhtan bir filtre kahve alıp masasına dönüyor": taken at the counter on the
     way to the table is served (billed when had). Run 18 held it as "kahvesini bekliyor"."""
     what = _named(action)
-    if not what or not _counter_take(action, None):
+    if not what or not _counter_take(action, None, guest):
         return
     kind, served = _kind_of(what), guest["served"]
     if served is None or served["what"] == "nothing" \
