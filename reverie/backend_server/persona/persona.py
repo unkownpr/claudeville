@@ -1191,10 +1191,24 @@ class Persona:
         self._approaching = None
         self.scratch.planned_path = []
         self.scratch.act_path_set = False
+        caption = getattr(self, "_approach_caption", None)
+        self._approach_caption = None
+        if caption and self.scratch.act_description == caption[0]:
+            # The walk's caption ends with the walk (_walk_over_for_line)
+            self.scratch.act_description, self.scratch.act_pronunciatio = caption[1:]
         self._arrival_context = (
             f"You have walked up to {target}; they can hear you now." if hears else
             f"You got to where {target} was, but they are not within earshot."
         )
+        question = getattr(self, "_seek_question", None)
+        self._seek_question = None
+        if hears and question and question[0] == target:
+            # 19:02 Maria knocked and asked "Oyun hâlâ geçerli mi?" about a game
+            # night Klaus had never been told of (_named_nearby)
+            first = target.split()[0]
+            self._arrival_context += (
+                f' {_genitive(first)} yanına planındaki "{question[1][:60]}" için sormaya '
+                f"geldin; {first} bundan habersiz, henüz bir şey kabul etmedi: önce sor.")
         return True
 
     def _leaves_room(self, act_address, maze) -> bool:
@@ -1253,6 +1267,34 @@ class Persona:
             return None
         tries[target] = (count + 1, since)
         return target
+
+    def _walk_over_for_line(self, target, maze, personas):
+        """A line (while continuing) to someone out of earshot: one walk over to them,
+        captioned as the walk; None once already walked over for it.
+
+        13:01 Isabella crossed town as "müşteri koltuğuna oturup mola veriyor";
+        19:02-19:04 every new line of Klaus to Maria stepping out walked him over
+        again (three walks, four caption flips). One walk per target and action
+        within APPROACH_RETRY_AFTER; the action's caption comes back on arrival.
+        """
+        s = self.scratch
+        if getattr(self, "_approaching", None) == target and s.planned_path:
+            step, s.planned_path = s.planned_path[0], s.planned_path[1:]
+            return step
+        walks = getattr(self, "_line_walks", None) or {}
+        self._line_walks = walks
+        last = walks.get(target)
+        if last and last[0] == s.act_start_time and s.curr_time - last[1] < APPROACH_RETRY_AFTER:
+            self._notes = (getattr(self, "_notes", None) or []) + [
+                f"{target} is not within earshot; you already walked over to them for this."]
+            return None
+        walks[target] = (s.act_start_time, s.curr_time)
+        step = self._approach(target, maze, personas)
+        caption = f"{_genitive(target.split()[0])} yanına gidiyor"
+        if s.planned_path and s.act_description != caption:
+            self._approach_caption = (caption, s.act_description, s.act_pronunciatio)
+            s.act_description, s.act_pronunciatio = caption, "🚶"
+        return step
 
     def _approach(self, target, maze, personas):
         """Walk to a free tile next to someone; returns the first step."""
@@ -2386,6 +2428,7 @@ class Persona:
 
     def _named_nearby(self, description, nearby_personas, personas):
         """Someone in sight the action goes to by name, out of talking distance, or None."""
+        self._seek_question = None
         if not description:
             return None
         for name, *_ in nearby_personas or []:
@@ -2398,7 +2441,11 @@ class Persona:
         for plan in unasked_plans(self.scratch, here):
             name = plan["with"]
             if _seeks(name, description) and self._far_from(name, personas):
-                return self._may_approach(name)
+                if self._may_approach(name):
+                    # The walk is to ask: the arrival says so (_approach_is_over)
+                    self._seek_question = (name, str(plan["task"]))
+                    return name
+                return None
         return None
 
     def _is_occupiable_object(self, object_name):
@@ -2742,7 +2789,7 @@ class Persona:
             if not nearby_targets:
                 far = next((t for t in targets if t in personas), None)
                 if far and maze is not None:
-                    return self._approach(far, maze, personas)
+                    return self._walk_over_for_line(far, maze, personas)
                 cli.print_info(
                     f"  {self.name} wanted to talk to {targets} "
                     f"but none are nearby (ignoring)"
