@@ -874,8 +874,10 @@ class Persona:
         s = self.scratch
         # An open talk does not keep the bladder full: Klaus sat 36 min at 85-91
         # five tiles from the toilet while the talk held him.
-        if s.planned_path or not is_travel(s.act_description or ""):
+        if s.planned_path:
             return False
+        if not is_travel(s.act_description or ""):
+            return self._hold_in_toilet(maze)
         found = needs.relief_after_walk(s.act_description)
         if not found and (s.act_address or "").endswith(":toilet"):
             # "Yurttaki erkek banyosuna gidiyor" names no later clause; the place does
@@ -899,6 +901,31 @@ class Persona:
         s.act_duration = minutes
         s.relief_hold = (need, s.curr_time + datetime.timedelta(minutes=minutes), clause,
                          s.act_address)
+        return True
+
+    def _hold_in_toilet(self, maze) -> bool:
+        """In the toilet's room with a toilet action: hold until the bladder is empty.
+
+        "Hobbs Cafe'nin tuvaletine girip ihtiyacını gideriyor" is no walk, so it had
+        no hold: the next call cut it after 2 minutes and one trip took three toilet
+        actions (run 13). A hold already running is kept, not restarted.
+        """
+        s = self.scratch
+        address = s.act_address or ""
+        level = (getattr(s, "needs", None) or {}).get("bladder", 0.0)
+        if maze is None or not s.curr_tile or not address.endswith(":toilet") \
+                or needs._held(s) or level < 1:
+            return False
+        act = (s.act_description or "").lower()
+        if needs.NOT_TOILET_RE.search(act) and not needs.TOILET_RE.search(act):
+            return False  # "tuvaletten çıkıp masasına dönüyor"
+        if list(self._room(maze, s.curr_tile)) != address.split(":")[:3]:
+            return False
+        minutes = max(1, -int(-level // needs.RELIEF["bladder"]))  # ceil
+        s.act_start_time = s.curr_time
+        s.act_duration = minutes
+        s.relief_hold = ("bladder", s.curr_time + datetime.timedelta(minutes=minutes),
+                         s.act_description, address)
         return True
 
     def _waited_long(self) -> bool:

@@ -22,10 +22,16 @@ from persona.needs import matches as _matches
 
 MEAL_PRICE = 60  # TL for a meal eaten out
 DRINK_PRICE = 25  # TL for a coffee or another drink on its own
+SNACK_PRICE = 20  # TL for a cookie or a slice of cake (a cookie was billed as a 60 TL meal)
 PURCHASE_PRICE = 150  # TL for a shopping trip (party things, groceries)
+PRICES = {"meal": MEAL_PRICE, "snack": SNACK_PRICE, "drink": DRINK_PRICE,
+          "purchase": PURCHASE_PRICE}
 COFFEE_WORDS = ("coffee", "kahve(?!rengi)")  # not "kahverengi" (brown)
 BUY_WORDS = ("buy", "purchas", "satın al", "alışveriş", "ödüyor", "ödeme yap", r"öde(yip|yerek)")
 SHOP_RE = re.compile(r"market|store|shop|pharmacy|supply|bakery|mağaza|dükkan", re.I)
+# Food is paid for only where it is sold: an owned place, a shop, a cafe or a pub.
+# Klaus paid 60 TL in the library (run 13); his own food in the dorm or the library is free.
+FOOD_SOLD_RE = re.compile(SHOP_RE.pattern + r"|cafe|kafe|\bpub\b|restaurant|lokanta", re.I)
 # "Isabella'nın ikram ettiği tost": a treat costs the guest nothing
 GIFT_RE = re.compile(r"ikram|hediye|bedava|on the house|for free", re.I)
 # A meal is paid when it is eaten (needs.EATING_NOW_RE), not when a seat is found
@@ -35,11 +41,13 @@ COFFEE_DRINKS = COFFEE_WORDS + ("americano", "latte", "espresso")
 DRINKS = ("coffee", "a drink")  # what a served drink is called
 # The owner hands it over ("Maria'ya sandviçini getiriyor", "Buyur Maria, kahven
 # hazır"). An offer, an order being taken or a promise is not serving yet.
-SERVE_RE = re.compile(r"getir|uzat|servis|ikram|afiyet|\bserv(e|es|ing)\b"
+SERVE_RE = re.compile(r"getir|uzat|servis|ikram|afiyet|götür|\bserv(e|es|ing)\b"
                       r"|\bbring|\bhand(s|ing)?\b|here you go", re.I)
 # "Buyur" alone offers anything: "Klaus, tuvalet boş artık, buyur" and "Hoş geldin,
-# buyur otur" charged 60 TL. Serving only with something to eat or drink in it.
+# buyur otur" charged 60 TL. Serving only with something to eat or drink in it; so
+# are the handovers "Bu kahve senin", "İşte kahven", "Al, kurabiyen" and "... tat".
 BUYUR_RE = re.compile(r"\bbuyr?u", re.I)
+HANDOVER_RE = re.compile(r"\w+ senin\b|\bişte\b|\bal\b|\btat\b|\btad(ın|ına bak)\b", re.I)
 FOOD_THING_RE = re.compile(
     r"kahve|coffee|çay|\bsu\b|suyu|süt|americano|latte|espresso|kakao|meyve|tost|sandviç"
     r"|yoğurt|çorba|simit|börek|omlet|salata|makarna|kurabiye|kek|pasta|tatlı|yemeğ|yemek"
@@ -50,6 +58,8 @@ READY_RE = re.compile(r"\b(geldi|hazır)\b", re.I)
 NOT_SERVED_YET_RE = re.compile(
     r"\?|[ae]y[iı]m\b|[ae]c[ae](ğ|k)|[ıiuü]yorum\b|(mek|mak) için|sipariş|soru|menü|menu"
     r"|\botur(un|sana)?\b|\bgeç(in)?\b|tuvalet|banyo|olunca|olduğunda|birazdan"
+    # "Maria, kek hazır, şimdi gelir." and "kahveni galiba hiç getirememişim" (run 13)
+    r"|\bşimdi\b|\bhemen\b|\bgel(ir|iyor)\b|getirem|getirmem|getirmedi"
     r"|\bwill\b|\bshall\b|\border", re.I)
 # A line is read sentence by sentence: "Az sütlü kahven hazır. Sırtına bir yastık da
 # getireyim mi?" was no service because of the question after it. In a question
@@ -64,7 +74,9 @@ DECLINE_RE = re.compile(
 # Getting ready for work, checking things or walking there is not paid work
 # (Maria's Twitch wage ran while she set up, walked and went to the toilet).
 # Word starts only: "bilgisayarın başına oturup yayına başlıyor" is work, not "ayar".
-NOT_WORK_RE = re.compile(r"\b(hazırl|ayar|kontrol|yürü|gidiyor)", re.I)
+# "yatakta uzanıp ... yayın öncesi enerjisini topluyor" was paid 40 TL (run 13).
+NOT_WORK_RE = re.compile(r"\b(hazırl|ayar|kontrol|yürü|gidiyor|öncesi|kurulum|dinlen|uzan)",
+                         re.I)
 LEDGER_MAX = 30  # payments kept for the day's ledger (compaction)
 
 OWNERS: dict[str, str] = {}  # place name -> owner, filled by ReverieServer
@@ -77,9 +89,17 @@ SERVE_WALK_UP = 5  # minutes unserved before the owner walks over by themselves
 
 
 def _working(scratch, job, action):
-    """Doing the paid job right now: its words, on site, not on the way or setting up."""
-    return bool(job.get("words") and _matches(job["words"], action) and _on_site(scratch)
-                and not is_travel(action) and not NOT_WORK_RE.search(action))
+    """Doing the paid job right now: its words, on site, not on the way or setting up.
+
+    A stream is work only while live: "yayın" alone ("yayın hakkında düşünüyor") is not.
+    """
+    words = job.get("words") or []
+    other = [w for w in words if w not in STREAM_WORDS]
+    if not (words and _matches(words, action) and _on_site(scratch)
+            and not is_travel(action) and not NOT_WORK_RE.search(action)):
+        return False
+    return bool(_matches(other, action) or STREAMING_RE.search(action)
+                or not _matches(STREAM_WORDS, action))
 
 
 def _ledger(scratch, text):
@@ -135,29 +155,33 @@ def _income_note(scratch, payer, amount, place):
     return f"{payer} paid you {amount} TL at {place}"
 
 
-def _named(text):
-    """What a line or an action names: "a meal", "coffee", "a drink" or None (words only)."""
-    low = (text or "").lower()
-    if _matches(MEAL_WORDS + FOOD_WORDS + SNACK_WORDS, low):
-        return "a meal"
+def _drink(low):
     if _matches(COFFEE_DRINKS, low):
         return "coffee"
     return "a drink" if _matches(DRINK_WORDS, low) else None
 
 
-def _price_of(what):
-    return DRINK_PRICE if what in DRINKS else MEAL_PRICE
+def _things(text):
+    """What a line or an action names, as served: ["a meal"] (a meal comes with its
+    drink), else "a snack" and/or "coffee"/"a drink"; [] if nothing (words only)."""
+    low = (text or "").lower()
+    if _matches(MEAL_WORDS + FOOD_WORDS, low):
+        return ["a meal"]
+    return [w for w in ("a snack" if _matches(SNACK_WORDS, low) else None, _drink(low)) if w]
 
 
-def _price(action, address):
-    """What this action costs where it happens, or 0."""
-    kind = hunger_kind(action) or ("drink" if _matches(COFFEE_WORDS, action) else None)
-    if kind:
-        return 0 if GIFT_RE.search(action) else (DRINK_PRICE if kind == "drink" else MEAL_PRICE)
-    sector = address.split(":")[1] if address.count(":") >= 1 else ""
-    if _matches(BUY_WORDS, action) and SHOP_RE.search(sector):
-        return PURCHASE_PRICE
-    return 0
+def _named(text):
+    """The main thing a line or an action names ("a meal", "a snack", "coffee"...) or None."""
+    things = _things(text)
+    return things[0] if things else None
+
+
+def _kind_of(what):
+    """'meal', 'snack' or 'drink' for what was served or eaten."""
+    return "drink" if what in DRINKS else "snack" if what == "a snack" else "meal"
+
+
+_RANK = {"drink": 0, "snack": 1, "meal": 2}
 
 
 def _visit(scratch, action, address):
@@ -210,41 +234,69 @@ def _came_for(action):
 
 
 def _serving(text):
-    """The clause of a line or an action that hands something over, or ''."""
+    """The clauses of a line or an action that hand something over ([] if none)."""
+    out = []
     for clause in _SENTENCE_RE.split(text or ""):
         if clause.rstrip().endswith("?"):
             clause = clause.rsplit(",", 1)[0] if "," in clause else ""
         if not clause.strip() or NOT_SERVED_YET_RE.search(clause):
             continue
         if SERVE_RE.search(clause) or (BUYUR_RE.search(clause) and SERVED_THING_RE.search(clause)) \
-                or (READY_RE.search(clause) and FOOD_THING_RE.search(clause)):
-            return clause
-    return ""
+                or ((READY_RE.search(clause) or HANDOVER_RE.search(clause))
+                    and FOOD_THING_RE.search(clause)):
+            out.append(clause)
+    return out
+
+
+def _named_in(guest, clauses):
+    """The first clause naming the guest by first name, or None."""
+    first = re.escape(guest.split()[0])
+    return next((c for c in clauses if re.search(rf"\b{first}", c, re.I)), None)
 
 
 def served(scratch, text, to=None, owners=None):
-    """The owner's action or line hands something to a guest: they are served.
+    """The owner's action or line hands something to a guest: they are served and billed.
 
-    to: whom a line was said to ("Buyurun, afiyet olsun" names nobody).
+    The guest is the one named in the serving clause; "Maria, kek hazır, şimdi gelir.
+    Klaus, ... çorban geliyor." served Klaus for Maria's cake (run 13). Only when no
+    guest is named there is it whom the line was said to (to: "Buyurun, afiyet olsun").
     """
     owners = OWNERS if owners is None else owners
-    clause = _serving(text)
-    if not clause:
+    clauses = _serving(text)
+    if not clauses:
         return
     address = getattr(scratch, "act_address", None) or ""
+    gift = bool(GIFT_RE.search(text or ""))
     for place, owner in owners.items():
         if owner != scratch.name or place not in address:
             continue
-        for guest, entry in (_guests.get(place) or {}).items():
-            first = re.escape(guest.split()[0])
-            if not (re.search(rf"\b{first}", text, re.I) or guest in str(to or "")):
-                continue
-            # What was served: named here, else what the guest ordered (a meal by default)
-            what = _named(clause) or _named(entry.get("order")) or "a meal"
-            before = entry["served"]
-            if before is None or (before["what"] in DRINKS and what == "a meal"):
-                entry["served"] = {"what": what, "gift": bool(GIFT_RE.search(text))}
-                _note_serving(scratch, guest, entry, text)
+        guests = _guests.get(place) or {}
+        named = {guest: _named_in(guest, clauses) for guest in guests}
+        anyone = any(named.values())
+        for guest, entry in list(guests.items()):
+            clause = named[guest] or (None if anyone or guest not in str(to or "")
+                                      else " ".join(clauses))
+            if clause:
+                # What was served: named here, else what the guest ordered (a meal by default)
+                whats = _things(clause) or _things(entry.get("order")) or ["a meal"]
+                _serve(scratch, guest, entry, whats, gift, text, place)
+
+
+def _serve(owner, guest, entry, whats, gift, text, place):
+    """One serving: the entry's state, both ledgers, and the bill for what is new."""
+    who = entry.get("who")
+    new = [w for w in whats if who is None or _kind_of(w) not in _paid(who)]
+    before = entry["served"]
+    if before is not None and before["what"] != "nothing" and not new:
+        return  # served again (after a compaction): nothing new, no second bill
+    main = max(whats, key=lambda w: _RANK[_kind_of(w)])
+    if before is None or before["what"] == "nothing" \
+            or _RANK[_kind_of(main)] > _RANK[_kind_of(before["what"])]:
+        entry["served"] = {"what": main, "gift": gift}
+    _note_serving(owner, guest, entry, text, gift)
+    if who is not None:
+        for what in new:
+            _bill(who, _kind_of(what), what, gift, place, owner.name)
 
 
 def ordered(scratch, text, to=None, owners=None):
@@ -273,7 +325,7 @@ def only_drinks(scratch, owners=None):
     return out
 
 
-def _note_serving(owner, guest, entry, text):
+def _note_serving(owner, guest, entry, text, gift):
     """A serving for both sides' day ledger: owner.servings [(at, guest, text, gift)],
     guest.served_by [(at, owner, text)]. A compaction made Isabella serve twice."""
     now = getattr(owner, "curr_time", None)
@@ -282,7 +334,7 @@ def _note_serving(owner, guest, entry, text):
     text = " ".join(str(text).split())
     entry["served"]["at"] = now
     owner.servings = ((getattr(owner, "servings", None) or [])
-                      + [(now, guest, text, entry["served"]["gift"])])[-LEDGER_MAX:]
+                      + [(now, guest, text, gift)])[-LEDGER_MAX:]
     who = entry.get("who")
     if who is not None:
         who.served_by = ((getattr(who, "served_by", None) or [])
@@ -323,11 +375,55 @@ def unserved(scratch, owners=None):
     return sorted(out, key=lambda x: x[1])
 
 
-def _pay(scratch, action, owners):
-    """Pay for a meal or a purchase, once per visit, standing inside the place.
+def _visit_key(scratch):
+    visit = getattr(scratch, "money_visit", None)
+    if visit:
+        return f"{visit[0]}@{visit[1]}"
+    return f"{scratch.act_description or ''}@{getattr(scratch, 'act_start_time', None)}"
 
-    A meal is paid when the owner serves it or the guest starts eating, not
-    when a seat is found for it.
+
+def _paid(scratch):
+    """Kinds paid for (or treated to) this visit: {"meal", "snack", "drink", "purchase"}.
+
+    money_last_paid is "<visit>#meal+drink"; the old "<visit>" (a drink) and
+    "<visit>+meal" (everything) are still read.
+    """
+    key, last = _visit_key(scratch), getattr(scratch, "money_last_paid", None) or ""
+    if last == key:
+        return {"drink"}
+    if last == f"{key}+meal":
+        return set(PRICES)
+    return set(last[len(key) + 1:].split("+")) if last.startswith(f"{key}#") else set()
+
+
+def _bill(scratch, kind, what, gift, place, owner):
+    """Charge one kind once per visit (a treat marks it paid); credit the place's owner.
+
+    A coffee and then dinner are two bills, and so is a coffee served after the
+    meal; the same sandwich at the counter and at the table is one.
+    """
+    paid = _paid(scratch)
+    if kind in paid:
+        return
+    # A treated meal leaves nothing to pay with it; a treated coffee is no free dinner
+    paid |= set(PRICES) - {"purchase"} if gift and kind == "meal" else {kind}
+    scratch.money_last_paid = f"{_visit_key(scratch)}#" + "+".join(sorted(paid))
+    if gift:
+        return
+    price = PRICES[kind]
+    scratch.money -= price
+    # "you now have 440 TL" right after paying read as good news ("relief")
+    scratch.money_spent = f"you just paid {price} TL for {what} at {place or 'the place'}"
+    _ledger(scratch, scratch.money_spent.replace("you just paid", "you paid"))
+    if owner and owner != scratch.name:
+        _pending_income.setdefault(owner, []).append((scratch.name, price, place))
+
+
+def _pay(scratch, action, owners):
+    """Pay for what is eaten where food is sold, or a purchase, once per visit, on site.
+
+    A serving is billed by served() when it is handed over; this bills what the
+    guest eats that nobody was seen serving, not a seat found for it.
     """
     address = scratch.act_address or ""
     visit = _visit(scratch, action, address)
@@ -340,55 +436,39 @@ def _pay(scratch, action, owners):
     home = ":".join((scratch.living_area or "").split(":")[:2])
     if home and address.startswith(home):
         return
-    price = _price(action, address)
-    service = guest and guest["served"] if price != PURCHASE_PRICE else None
-    if price in (MEAL_PRICE, DRINK_PRICE) and not EATING_NOW_RE.search(action):
-        price = 0
-    eaten = "a meal" if price == MEAL_PRICE else None
-    if price == DRINK_PRICE:
-        eaten = _named(action) if _named(action) in DRINKS else "coffee"
-    if service and price > _price_of(service["what"]):
-        guest["served"] = service = {"what": "a meal", "gift": False}  # ate more than served
-    if service and service["gift"]:
-        price = 0
-    elif service:
-        price = _price_of(service["what"])
-    elif guest and eaten:
-        guest["served"] = service = {"what": eaten, "gift": False}  # helped themselves
-    key = f"{visit[0]}@{visit[1]}" if visit else f"{action}@{scratch.act_start_time}"
-    # One drink and one meal per visit at most: a coffee, then dinner, is two bills;
-    # the sandwich at the counter and again at the table is one.
-    full = f"{key}+meal"
-    if service and service["gift"]:
-        # A treat: nothing more of it to pay this visit (a treated coffee is no free dinner)
-        scratch.money_last_paid = key if service["what"] in DRINKS else full
-    if not price:
-        return
-    if any(place in address and owner == scratch.name for place, owner in owners.items()):
+    owner = next((o for place, o in owners.items() if place in address), None)
+    if owner == scratch.name:
         return  # your own cafe is free
-    if scratch.money_last_paid == full or (price == DRINK_PRICE and scratch.money_last_paid == key):
-        return
-    scratch.money_last_paid = key if price == DRINK_PRICE else full
-    scratch.money -= price
-    what = "your shopping" if price == PURCHASE_PRICE else (
-        service["what"] if service else eaten or "a meal")
-    # "you now have 440 TL" right after paying read as good news ("relief")
-    scratch.money_spent = f"you just paid {price} TL for {what} at {visit[0] if visit else 'the place'}"
-    _ledger(scratch, scratch.money_spent.replace("you just paid", "you paid"))
-    if price == PURCHASE_PRICE:
+    place = visit[0] if visit else ""
+    sector = address.split(":")[1] if address.count(":") >= 1 else ""
+    kind = hunger_kind(action) or (
+        "drink" if _matches(COFFEE_WORDS, action) and EATING_NOW_RE.search(action) else None)
+    if kind:
+        if not (owner or FOOD_SOLD_RE.search(sector)):
+            return  # own food in the library or the dorm kitchen
+        if kind != "meal" and "meal" in _paid(scratch):
+            return  # the coffee with the meal is part of it
+        what = {"meal": "a meal", "snack": "a snack"}.get(kind) or _drink(action) or "coffee"
+        if guest is not None:
+            served = guest["served"]
+            if served is None or served["what"] == "nothing" \
+                    or _RANK[kind] > _RANK[_kind_of(served["what"])]:
+                guest["served"] = {"what": what, "gift": False}  # helped themselves / ate more
+        _bill(scratch, kind, what, bool(GIFT_RE.search(action)), place, owner)
+    elif _matches(BUY_WORDS, action) and SHOP_RE.search(sector) and "purchase" not in _paid(scratch):
+        _bill(scratch, "purchase", "your shopping", False, place, owner)
         # What was bought, for "you already shopped here today" (the same
         # balloons were bought at 09:47 and again at 14:12)
         kept = getattr(scratch, "purchases", None) or []
-        scratch.purchases = (kept + [(scratch.curr_time, visit[0] if visit else "",
-                                      scratch.act_description or "")])[-10:]
-    for place, owner in owners.items():
-        if place in address and owner != scratch.name:
-            _pending_income.setdefault(owner, []).append((scratch.name, price, place))
+        scratch.purchases = (kept + [(scratch.curr_time, place, scratch.act_description or "")])[-10:]
 
 
 # A stream is not seven silent hours: every STREAM_EVENT_MIN of streaming one
 # small thing happens (seeded per stretch, so a replay sees the same events).
 STREAM_WORDS = ("stream", "yayın")
+# Live now: "Twitch yayını yapıyor", "yayınını açıp", "yayınına devam ediyor", "yayında"
+STREAMING_RE = re.compile(r"\byayın\w* (yap|aç|başl|devam|sürdür)|\byayında\b|canlı yayın"
+                          r"|\bstream(s|ing)\b|\blive\b", re.I)
 STREAM_FIRST_EVENT_MIN = 30  # a 213-min stream had no event at all with 90 for the first
 STREAM_EVENT_MIN = 90
 STREAM_GAP_MIN = 30  # off stream longer than this and the next stream is a new stretch
@@ -453,14 +533,30 @@ def stream_event(scratch):
     if slot <= (getattr(scratch, "stream_told", 0) or 0):
         return ""
     scratch.stream_told = slot
+    scratch.stream_told_at = scratch.curr_time
     rng = random.Random(f"{scratch.name}|{scratch.stream_since:%Y%m%d%H%M}|{slot}")
     kind = rng.choice(STREAM_EVENTS)
     if kind == "donation":
         amount = rng.choice(STREAM_DONATIONS)
-        scratch.money += amount
-        _ledger(scratch, f"a viewer donated {amount} TL on your stream")
-        return f"bir izleyici {amount} TL bağış yaptı ve sohbete teşekkür bekleyen bir not yazdı"
-    return rng.choice(STREAM_QUESTIONS if kind == "question" else STREAM_REGULARS)
+        if getattr(scratch, "stream_paid", None) != (scratch.stream_since, slot):
+            scratch.stream_paid = (scratch.stream_since, slot)  # told again: paid once
+            scratch.money += amount
+            _ledger(scratch, f"a viewer donated {amount} TL on your stream")
+        line = f"bir izleyici {amount} TL bağış yaptı ve sohbete teşekkür bekleyen bir not yazdı"
+    else:
+        line = rng.choice(STREAM_QUESTIONS if kind == "question" else STREAM_REGULARS)
+    # Run 13: no stream event was ever visible in the log
+    print(f"  📺 {scratch.name} Yayında: {line}", flush=True)
+    return line
+
+
+def stream_untold(scratch):
+    """The stream event told in this step went into a compaction: tell it again next step."""
+    now = getattr(scratch, "curr_time", None)
+    if now and getattr(scratch, "stream_told_at", None) == now \
+            and (getattr(scratch, "stream_told", 0) or 0) > 0:
+        scratch.stream_told -= 1
+        scratch.stream_told_at = None
 
 
 def describe(scratch):

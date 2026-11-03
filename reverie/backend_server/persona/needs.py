@@ -36,31 +36,48 @@ NOT_TOILET_RE = re.compile(
     r"\b(banyo|tuvalet|lavabo)\w*?(dan|den|tan|ten)\b|\bout of the (bathroom|toilet)"
     r"|\bduş|\bshower|banyo yap|\bbath(e|es|ing)?\b|\byık(a|ıy|an)|fırçal|t[ıi]raş"
     r"|\bbrush|\bhazırlan|\bmakyaj|\btar(ıyor|ayıp|ayarak)\b|\btemizl|\bsüpür|\bbekl"
-    r"|\bclean|\bwait", re.I)
+    r"|\bclean|\bwait"
+    # "tuvalet ihtiyacını erteliyor" on a library sofa emptied the bladder (run 13)
+    r"|\bertel|sonraya bırak|\btut(uyor|arak|up)\b", re.I)
 TOILET_ACTION = "tuvaleti kullanıyor"  # what a walk to a toilet becomes on arrival
-# Hunger goes only while something is being eaten or drunk now. A meal word
-# alone fed people: "kahvaltı saatini bekliyor" 41->0, "yemeğinden sonra
-# dinleniyor" 62->27, "akşam yemeğini sipariş ediyor" 90->51.
-EATING_NOW_RE = re.compile(
-    r"\b(yi(yor|yip|yerek)|yerken|iç(iyor|ip|erek)|yudumlu|atıştır|tadın|kahvaltı\w* (yap|ed)"
-    r"|bitir|eat|drink|sip(s|ping)?\b|having)", re.I)
-_CHEWING_RE = re.compile(r"\b(yi(yor|yip|yerek)|yerken|atıştır|kahvaltı\w* (yap|ed)|eat)", re.I)
-_SIPPING_RE = re.compile(r"\b(iç(iyor|ip|erek)|yudumlu|drink|sip(s|ping)?\b)", re.I)
 MEAL_WORDS = ("breakfast", "lunch", "dinner", "meal", "yemek", "yemeğ", "kahvalt")
 # A dish on its own counts too ("yoğurt ve meyve").
 FOOD_WORDS = ("tost", "yoğurt", "sandviç", "çorba", "simit", "börek", "omlet", "salata",
               "makarna", "meyve")
-SNACK_WORDS = ("snack", "atıştır", "kurabiye", r"kek\b", "bisküvi", "çikolata", "cips",
-               "kraker", "tatlı")
+# "kekten bir lokma" is cake; "kekik" (thyme) and "kekeliyor" (stutters) are not
+SNACK_WORDS = ("snack", "atıştır", "kurabiye", "kek(?!ik|el|em)", "bisküvi", "çikolata",
+               "cips", "kraker", "tatlı")
 DRINK_WORDS = ("coffee", "kahve(?!rengi)", "çay", "süt", "tea", "milk", r"su\b", "suyu",
                "americano", "latte", "espresso", "kakao", "ayran", "juice", "limonata")
+# Finishing a dish is eating it ("akşam yemeğini bitiriyor"); "çalışmayı bitirip" and
+# "çorbasını bitirdikten sonra ... yola çıkıyor" (done eating; run 13 billed 60 TL for
+# it in the library) are not.
+_FINISHING = (r"\b(" + "|".join(MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WORDS)
+              + r")\w*\s+bitir(iyor|meye|erken|mek)")
+# Chewing and sipping verbs. Run 13 missed "kaşıkla yemeye başlıyor", "kekten bir lokma
+# alıyor" and "tostunu ısırıyor": Klaus paid five meals and was fed two and a half.
+_CHEW = (r"\b(yi(yor|yip|yerek)|yerken|atıştır|kahvaltı\w* (yap|ed)|eat|lokma|ısır|kaşıkl"
+         r"|çiğn|yemeye\b(?! (karar|niyet|gid|çık))|yemeğe (başl|devam|koyul))")
+_SIP = r"\b(iç(iyor|ip|erek)|yudum|drink|sip(s|ping)?\b)"
+_CHEWING_RE = re.compile(_CHEW, re.I)
+_SIPPING_RE = re.compile(_SIP, re.I)
+# Hunger goes only while something is being eaten or drunk now. A meal word
+# alone fed people: "kahvaltı saatini bekliyor" 41->0, "yemeğinden sonra
+# dinleniyor" 62->27, "akşam yemeğini sipariş ediyor" 90->51.
+EATING_NOW_RE = re.compile(rf"{_CHEW}|{_SIP}|\btadın|{_FINISHING}|\bhaving\b", re.I)
 # Made, served, bought, ordered, waited for or thought about is not eaten
-# ("Maria için tost hazırlıyor"); "hazırlayıp yiyor" and "getirdiği tostu yiyor" are.
+# ("Maria için tost hazırlıyor"), unless a chewing or sipping verb says it is:
+# "tost hazırlıyor, ayakta yiyor" and "sandviçini yiyor ve Isabella'yı bekliyor" are.
 NOT_EATING_RE = re.compile(
     r"hazırlıyor|pişiriyor|servis|getiriyor|veriyor|satıyor|alıyor|sipariş (ed|ver)iyor"
     r"|\bbekl|düşün|\bizl", re.I)
 # A drink alone or a snack takes the edge off; a meal takes it all (points per sitting)
 HUNGER_CAP = {"drink": 10, "snack": 25}
+# A recognised meal sitting takes at least this much at once: the LLM's meals last
+# 5-10 minutes, and at RELIEF alone Klaus ate twice and stayed at hunger 100.
+MEAL_FIRST = 50
+STARVING = 95  # hunger this high for STARVING_MIN is said and felt (once a stretch)
+STARVING_MIN = 60
 FEELINGS = {
     # Tier 1 is background: worded so it does not read as a task
     "hunger": ("a little peckish, nothing that can't wait", "hungry", "starving"),
@@ -89,7 +106,10 @@ TRAVEL_RE = re.compile(
 )
 # Only the first clause says what is happening now: "kahvaltı yapıyor, sonra
 # işe gidiyor" is breakfast.
-_LATER_RE = re.compile(r",|;|\b(sonra|ardından|then)\b", re.I)
+_LATER_RE = re.compile(r",|;|\b(?:sonra|ardından|then)\b", re.I)
+# A clause with its own verb ("kahvaltı yapıyor"); "çorbasını bitirdikten" has none and
+# belongs to what follows ("... sonra kütüphaneye dönmek için yola çıkıyor").
+_FINITE_RE = re.compile(r"\w(yor|yorlar)\b|\w\wing\b", re.I)
 NIGHT_SLEEP_MIN = 180  # minutes; shorter lying down in the day is a nap
 # Eyes closed in bed (in the sleep hours) is sleep; with a phone or a book it is not.
 # "yatağına uzanıp" counted as awake and Klaus lay in bed for 1.5 h without resting.
@@ -110,16 +130,30 @@ def matches(words, text):
     return any(re.search(rf"\b{w}", text) for w in words)
 
 
+def _now_part(description):
+    """The clauses up to the first with its own verb: what is happening now."""
+    parts = _LATER_RE.split(description or "")
+    for i, part in enumerate(parts):
+        if _FINITE_RE.search(part):
+            return " ".join(parts[:i + 1])
+    return description or ""
+
+
 def is_travel(description):
-    """Is the action, as it stands now, a walk somewhere?"""
-    now = _LATER_RE.split(description or "", maxsplit=1)[0]
-    return bool(TRAVEL_RE.search(now))
+    """Is the action, as it stands now, a walk somewhere?
+
+    "çorbasını bitirdikten sonra kütüphaneye dönmek için yola çıkıyor" is a walk:
+    its first clause has no verb of its own.
+    """
+    return bool(TRAVEL_RE.search(_now_part(description)))
 
 
 def hunger_kind(action):
     """"meal", "snack" or "drink" being eaten or drunk now, else None."""
     text = (action or "").lower()
-    if not EATING_NOW_RE.search(text) or NOT_EATING_RE.search(text):
+    if not EATING_NOW_RE.search(text):
+        return None
+    if NOT_EATING_RE.search(text) and not (_CHEWING_RE.search(text) or _SIPPING_RE.search(text)):
         return None
     if matches(MEAL_WORDS, text) or matches(FOOD_WORDS, text):
         return "meal"
@@ -245,6 +279,10 @@ def update(scratch):
                 # The body slows down during sleep, so nobody wakes up starving.
                 level += RISE[need] * minutes / (3 if asleep else 1)
             scratch.needs[need] = min(100.0, max(0.0, level))
+    if (scratch.needs or {}).get("hunger", 0.0) < STARVING:
+        scratch.hunger_high_since = None
+    elif not getattr(scratch, "hunger_high_since", None):
+        scratch.hunger_high_since = scratch.curr_time
     scratch.needs_time = scratch.curr_time
 
 
@@ -259,6 +297,8 @@ def _fed(scratch, kind, amount):
     cap = HUNGER_CAP.get(kind)
     if cap is not None:
         amount = max(0.0, min(amount, cap - so_far))
+    elif so_far < MEAL_FIRST:
+        amount = max(amount, MEAL_FIRST - so_far)  # a meal sitting: half at once
     scratch.hunger_relief = (now, so_far + amount)  # still sipping keeps the sitting open
     return amount
 
@@ -302,6 +342,43 @@ def last_meal_line(scratch):
     if (now - when).total_seconds() < 120:
         return ""  # still eating
     return f"you last ate at {when:%H:%M}"
+
+
+def _starving_for(scratch):
+    """The start of a stretch at hunger >= STARVING lasting STARVING_MIN, or None."""
+    since = getattr(scratch, "hunger_high_since", None)
+    now = scratch.curr_time
+    if not since or not now or (now - since).total_seconds() < STARVING_MIN * 60:
+        return None
+    return since
+
+
+def starving(scratch):
+    """(line, first): "Çok açsın; ..." while starving for STARVING_MIN, else ("", False).
+
+    first is True once a stretch: the step prompt then offers a feeling about it.
+    Run 13: Klaus at hunger 100 for 5.5 hours was "huzurlu" and felt nothing.
+    """
+    since = _starving_for(scratch)
+    if not since:
+        return "", False
+    now, meal = scratch.curr_time, getattr(scratch, "last_meal", None)
+    when = (f"en son saat {meal:%H:%M} civarı yedin" if meal and meal.date() == now.date()
+            else "bugün doğru dürüst bir şey yemedin")
+    first = getattr(scratch, "starving_told", None) != since
+    scratch.starving_told = since
+    return f"Çok açsın; {when}.", first
+
+
+def _starving_due(scratch):
+    """True once a stretch, when starving STARVING_MIN and not eating (stamps starving_woke)."""
+    since = _starving_for(scratch)
+    action = getattr(scratch, "act_description", None) or ""
+    if not since or getattr(scratch, "starving_woke", None) == since or hunger_kind(action) \
+            or is_asleep(scratch, action):
+        return False
+    scratch.starving_woke = since
+    return True
 
 
 def in_sleep_hours(scratch):
@@ -351,7 +428,8 @@ def urgent(scratch):
                 is_asleep(scratch, action) if need == "fatigue" else _relieving(need, action)):
             scratch.needs_alerted.add(need)
             hit = True
-    return _exhausted(scratch, action) or hit
+    starving_now = _starving_due(scratch)
+    return _exhausted(scratch, action) or starving_now or hit
 
 
 EXHAUSTED = 90

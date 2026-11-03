@@ -691,6 +691,12 @@ def build_step_prompt(
     meal = needs.last_meal_line(scratch)
     if meal:
         body_str += f"; {meal}"
+    starving, first = needs.starving(scratch)
+    if starving:
+        body_str += f". {starving}"
+        if first:  # the body is no feeling, what an hour of it does to you may be
+            emotions.note_moment(persona, "bir saattir çok açsın; açlığın kendisi duygu değil "
+                                          "ama seni sinirli, sabırsız ya da dalgın yapabilir")
     money.update(scratch)
     stream = money.stream_event(scratch)
     if stream:
