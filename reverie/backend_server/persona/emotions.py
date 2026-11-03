@@ -723,8 +723,8 @@ def moment_line(persona):
     if now - when > MOMENT_WINDOW or (felt and felt[0] and felt[0] >= when):
         return ""
     persona._moment_told = when
-    return (f"Az önce bir şey oldu ({what}) ve nasıl hissettirdiğini söylemedin. Bir şey "
-            "kıpırdadıysa \"feelings\"e bir satır yaz; kıpırdamadıysa boş bırak.")
+    return (f"Az önce bir şey oldu ({what}) ve nasıl hissettirdiğini söylemedin. "
+            "Küçük de olsa sende ne bıraktıysa \"feelings\"e kısa bir satır yaz.")
 
 
 def acted_on(persona, target):
