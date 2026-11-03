@@ -107,5 +107,52 @@ class ReplayBackendTest(unittest.TestCase):
         self.assertEqual(c.post("/player_say", json={"target": "Z", "text": "hi"}).status_code, 400)
 
 
+HOME_JS = Path(__file__).resolve().parents[3] / "environment/frontend_server/templates/home/main_script.html"
+
+
+def js_function(src, name):
+    """Body of `function name(...) { ... }` in src (brace matched)."""
+    start = src.index(f"function {name}(")
+    i = src.index("{", start)
+    depth = 0
+    for j in range(i, len(src)):
+        depth += {"{": 1, "}": -1}.get(src[j], 0)
+        if depth == 0:
+            return src[i + 1:j]
+    raise ValueError(name)
+
+
+class SeatedPoseTest(unittest.TestCase):
+    """No JS engine in the image: these pin the seated pose rules in the source."""
+
+    def setUp(self):
+        self.src = HOME_JS.read_text()
+
+    def test_seated_idle_never_glances_or_turns(self):
+        body = js_function(self.src, "setIdle")
+        # The seated branch returns before the partner turn and the glance
+        seated = body.index("if (seat) return applySeated(name, seat)")
+        self.assertLess(seated, body.index("glanceDir("))
+        self.assertLess(seated, body.index("chatting_with"))
+        seat_body = js_function(self.src, "applySeated")
+        self.assertNotIn("glanceDir", seat_body)
+        # a stale timer would glance the moment the sitter stands up
+        self.assertIn("delete glances[name]", seat_body)
+
+    def test_sitter_faces_furniture_from_the_seat_tile(self):
+        seat_for = js_function(self.src, "seatFor")
+        self.assertIn("return { x: x + dx, y: y + dy, dir: seatFacing(", seat_for)
+        facing = js_function(self.src, "seatFacing")
+        # the table/desk/counter is a collision tile beside the chair
+        self.assertIn("blockedAt(x + ox, y + oy)", facing)
+        apply = js_function(self.src, "applySeated")
+        self.assertIn("showIdleFrame(s, seat.dir)", apply)
+        self.assertIn("tileFeet([seat.x, seat.y])", apply)
+        self.assertIn("s.setCrop(0, 0, s.width, s.height - SEAT_CROP)", apply)
+
+    def test_standing_up_resets_the_seat(self):
+        self.assertIn("s.seatOn = null", js_function(self.src, "resetPose"))
+
+
 if __name__ == "__main__":
     unittest.main()

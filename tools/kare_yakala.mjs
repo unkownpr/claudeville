@@ -138,6 +138,7 @@ const INSTALL = `(() => {
         feetX: b.centerX, feetY: b.bottom, tile, depth: s.depth,
         lying: s.poseKind ? s.poseKind === "lying" : (!!s.isCropped || s.rotation !== 0),
         pose: s.poseKind || null,
+        seat: s.seatOn ? [s.seatOn.x, s.seatOn.y, s.seatOn.dir] : null,
         pron: d ? d.pronunciatio : null, action: desc.split("@")[0],
         obj: (desc.split("@")[1] || "").split(":").pop().trim(),
         chatWith: (d && d.chatting_with) || null, chatLen: d && d.chat ? d.chat.length : 0,
@@ -159,13 +160,15 @@ const isAsleep = (p) => p.obj === "bed" && (/😴|💤|🛌/u.test(p.pron || "")
 const SEAT_OBJECTS = new Set(["desk", "computer desk", "library table", "cafe customer seating",
   "bar customer seating", "classroom student seating", "common room table",
   "common room sofa", "library sofa", "garden chair", "piano"]);
-const isSeatedAction = (p) => !isAsleep(p) && !/ayakta|kalk|düzelt|temizl|sil(iyor|ip)|topl/i.test(p.action || "") &&
+const isSeatedAction = (p) => !isAsleep(p) && !/ayakta|kalk|düzelt|temizl|sil(iyor|ip)|topl|bırak/i.test(p.action || "") &&
   (SEAT_OBJECTS.has(p.obj) || /otur(?!ma alan)|kanepe|piyano\S* çal/i.test(p.action || ""));
 const DIRS = ["d", "l", "r", "u"]; // spritesheet rows: frames 0-2, 3-5, 6-8, 9-11
 
 // Sleep pose, conversation (distance, facing, bubbles) and idle stillness.
 export function lifeMetrics(grid, interval) {
   let asleep = 0, upright = 0, talk = 0, facingOk = 0, still = {}, seatedAct = 0, seatedShown = 0, shared = 0;
+  let seatedPose = 0, seatedFacing = 0, seatedTurns = 0;
+  const seats = {}, lastSeated = {};
   const dists = [], events = [];
   const lastLen = {};
   for (let i = 0; i < grid.length; i++) {
@@ -174,6 +177,15 @@ export function lifeMetrics(grid, interval) {
       if (p.pron === undefined) continue;
       if (isAsleep(p) && !isWalking(p)) { asleep++; if (!p.lying) upright++; }
       if (isSeatedAction(p) && !isWalking(p)) { seatedAct++; if (p.pose === "seated") seatedShown++; }
+      // Seated: frame row is the seat's facing, and it never turns (no glances)
+      if (p.pose === "seated" && p.seat) {
+        seatedPose++;
+        if (DIRS[Math.floor(p.frame / 3)] === p.seat[2]) seatedFacing++;
+        const k = p.seat.join(",");
+        if (lastSeated[n] && lastSeated[n].k === k && lastSeated[n].frame !== p.frame) seatedTurns++;
+        lastSeated[n] = { k, frame: p.frame };
+        (seats[n] || (seats[n] = new Set())).add(k);
+      } else delete lastSeated[n];
       for (const [m, o] of Object.entries(P)) {
         if (m > n && p.tile && o.tile && p.tile[0] === o.tile[0] && p.tile[1] === o.tile[1] &&
             Math.hypot(p.x - o.x, p.y - o.y) < 4) shared++;
@@ -218,6 +230,9 @@ export function lifeMetrics(grid, interval) {
     asleep_upright_pct: asleep ? +((100 * upright) / asleep).toFixed(1) : null,
     seated_action_samples: seatedAct,
     seated_shown_pct: seatedAct ? +((100 * seatedShown) / seatedAct).toFixed(1) : null,
+    seated_facing_seat_pct: seatedPose ? +((100 * seatedFacing) / seatedPose).toFixed(1) : null,
+    seated_turns: seatedTurns,
+    seats: Object.fromEntries(Object.entries(seats).map(([n, v]) => [n, [...v]])),
     same_tile_overdrawn_pairs: shared,
     talk_samples: talk,
     talker_distance_tiles: dists.length

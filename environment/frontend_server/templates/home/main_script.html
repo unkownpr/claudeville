@@ -401,17 +401,27 @@
 	let shownLines = new Set();
 	let glances = {};         // name -> idle look-around timer
 	let lyingWanted = {};     // name -> bed pose while the step says asleep there
-	let seatWanted = {};      // name -> { dir } while the step says seated at furniture
+	let seatWanted = {};      // name -> { x, y, dir } seat tile while the step says seated
 	let shareOffset = {};     // name -> px to the side when two stand on one tile
 	let objectAt = () => "";  // (x, y) -> object name from the map's object blocks
-	const SEAT_DROP = 6;      // seated sprite sits this much lower, legs cropped
-	// Furniture people sit at (desk, table) or on (sofa, piano bench)
+	let blockedAt = () => false;  // (x, y) -> collision tile (walls, tables, counters)
+	// Seated: legs (bottom SEAT_CROP px of the 32 px frame) hidden, hips on the
+	// seat, body leaning SEAT_LEAN px toward the furniture it faces.
+	const SEAT_CROP = 9;
+	const SEAT_DROP = 4;
+	const SEAT_LEAN = 4;
+	// Furniture people sit at (desk, table) or on (sofa, piano bench). Each
+	// object's tile on the map is the walkable chair/bench itself.
 	const SEAT_OBJECTS = new Set(["desk", "computer desk", "library table", "cafe customer seating",
 		"bar customer seating", "classroom student seating", "common room table",
 		"common room sofa", "library sofa", "garden chair", "piano"]);
+	// Sat on with the back to the wall; the rest face the table beside the chair
+	const SEAT_BACK_TO_WALL = /sofa|garden chair/;
+	const SEAT_DIRS = [["u", 0, -1], ["l", -1, 0], ["r", 1, 0], ["d", 0, 1]];
+	const OPPOSITE = { u: "d", d: "u", l: "r", r: "l" };
 	// "oturup/oturuyor" sits; "oturma alanı" is only the seating area's name
 	const SIT_VERB = /otur(?!ma alan)|kanepe|piyano\S* çal/i;
-	const STAND_VERB = /ayakta|kalk|düzelt|temizl|sil(iyor|ip)|topl/i;
+	const STAND_VERB = /ayakta|kalk|düzelt|temizl|sil(iyor|ip)|topl|bırak/i;
 	const SLEEP_EMOJI = /😴|💤|🛌/u;
 
 	// Bed tiles come from the map's "Object Interaction Blocks" layer (ids per
@@ -431,6 +441,7 @@
 		objectAt = (x, y) => (inside(obj, x, y) && names.get(obj.data[y][x].index)) || "";
 		const isBed = (x, y) => objectAt(x, y) === "bed";
 		const blocked = (x, y) => !inside(coll, x, y) || coll.data[y][x].index !== -1;
+		blockedAt = blocked;
 		const T = tile_width;
 		const seen = new Set();
 		for (let y = 0; y < obj.height; y++) {
@@ -476,9 +487,9 @@
 		return sleepy ? bedPoses[data.movement[0] + "," + data.movement[1]] || null : null;
 	}
 
-	// Seated at furniture next to (or on) the tile: the step's object, or for
-	// a sitting verb any seat object, within one tile. Faces that furniture.
-	// Nothing within a tile: stays standing (sprites are never moved there).
+	// Seated on the seat object on (or next to) the tile: the step's object,
+	// or for a sitting verb any seat object, within one tile. Returns the seat
+	// tile and the way the sitter faces. Nothing within a tile: stays standing.
 	function seatFor(data) {
 		const desc = String(data.description || "");
 		const action = desc.split("@")[0];
@@ -488,21 +499,58 @@
 		if (!wanted && !SIT_VERB.test(action)) return null;
 		const match = n => (wanted ? n === wanted : SEAT_OBJECTS.has(n));
 		const [x, y] = data.movement;
-		for (const [dir, dx, dy] of [["u", 0, -1], ["l", -1, 0], ["r", 1, 0], ["d", 0, 1]]) {
-			if (match(objectAt(x + dx, y + dy))) return { dir };
+		for (const [dx, dy] of [[0, 0], ...SEAT_DIRS.map(d => d.slice(1))]) {
+			const n = objectAt(x + dx, y + dy);
+			if (match(n)) return { x: x + dx, y: y + dy, dir: seatFacing(x + dx, y + dy, n, dx, dy) };
 		}
-		const own = objectAt(x, y);
-		if (match(own)) return { dir: /sofa|chair/.test(own) ? "d" : "u" };
 		return null;
 	}
 
-	function applySeated(name) {
+	// Way a sitter on seat tile (x, y) faces, from the collision tiles around
+	// it. Sofas: away from their back (wall). Chairs: toward the table, i.e. a
+	// blocked neighbour that is not a wall (a wall runs on across both sides);
+	// else any blocked neighbour (a counter), else the side of a table on the
+	// diagonal, else onward from the tile the persona stands on (dx, dy).
+	function seatFacing(x, y, name, dx, dy) {
+		const blocked = SEAT_DIRS.filter(([, ox, oy]) => blockedAt(x + ox, y + oy));
+		if (SEAT_BACK_TO_WALL.test(name)) return blocked.length ? OPPOSITE[blocked[0][0]] : "d";
+		const wall = ([, ox, oy]) => (oy
+			? blockedAt(x - 1, y + oy) && blockedAt(x + 1, y + oy)
+			: blockedAt(x + ox, y - 1) && blockedAt(x + ox, y + 1));
+		const table = blocked.find(d => !wall(d)) || blocked[0];
+		if (table) return table[0];
+		for (const [ox, oy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+			if (blockedAt(x + ox, y + oy)) return ox < 0 ? "l" : "r";
+		}
+		if (dx || dy) return dx ? (dx > 0 ? "r" : "l") : (dy > 0 ? "d" : "u");
+		return "u";
+	}
+
+	// Idle frame looking <dir>
+	function showIdleFrame(s, dir) {
+		if (s.spriteKey) {
+			if (s.frame.name !== IDLE_FRAME[dir]) s.setFrame(IDLE_FRAME[dir]);
+		} else if (s.frame.name !== MISA_IDLE[dir]) {
+			s.setTexture("atlas", MISA_IDLE[dir]);
+		}
+	}
+
+	// On the seat tile facing the furniture, legs hidden; no glances while seated.
+	function applySeated(name, seat) {
 		const s = personas[name];
+		if (s.anims.isPlaying) s.anims.stop();
+		delete glances[name];
+		if (s.poseKind === "lying") resetPose(name);  // woke up and sat down
+		showIdleFrame(s, seat.dir);
+		if (s.seatOn === seat) return;
 		s.poseKind = "seated";
-		s.setCrop(0, 0, s.width, s.height - 8);
-		const [fx, fy] = standPoint(name);
-		setSpritePosition(name, fx, fy + SEAT_DROP);
-		nameLabels[name].setPosition(fx, fy + 1);
+		s.seatOn = seat;
+		s.setCrop(0, 0, s.width, s.height - SEAT_CROP);
+		const [fx, fy] = tileFeet([seat.x, seat.y]);
+		const lean = seat.dir === "l" ? -SEAT_LEAN : seat.dir === "r" ? SEAT_LEAN : 0;
+		const x = fx + lean + (shareOffset[name] || 0);
+		setSpritePosition(name, x, fy + SEAT_DROP);
+		nameLabels[name].setPosition(x, fy + 1);
 	}
 
 	// Feet point of a persona's tile, nudged aside if someone else stands there
@@ -534,6 +582,7 @@
 		if (!s.poseKind) return false;
 		s.poseKind = null;
 		s.lyingOn = null;
+		s.seatOn = null;
 		s.setOrigin(0.5, 1).setRotation(0).setCrop().clearTint();
 		return true;
 	}
@@ -647,12 +696,14 @@
 		const s = personas[name];
 		if (lyingWanted[name]) return applyLying(name, lyingWanted[name]);
 		const seat = seatWanted[name];
-		if (s.poseKind && !(seat && s.poseKind === "seated") && personaTile[name]) {
+		// Seated people keep facing their furniture, even while talking
+		if (seat) return applySeated(name, seat);
+		if (s.poseKind && personaTile[name]) {
 			resetPose(name);
 			setSpritePosition(name, ...standPoint(name));  // got up
 		}
 		if (s.anims.isPlaying) s.anims.stop();
-		let dir = seat ? seat.dir : (facing[name] || "d");
+		let dir = facing[name] || "d";
 		// Chatting personas face their partner
 		const partnerName = lastPersonaData[name] && lastPersonaData[name].chatting_with;
 		const partner = partnerName && personas[partnerName];
@@ -664,12 +715,7 @@
 		} else if (allowGlance) {
 			dir = glanceDir(name, dir);
 		}
-		if (s.spriteKey) {
-			if (s.frame.name !== IDLE_FRAME[dir]) s.setFrame(IDLE_FRAME[dir]);
-		} else if (s.frame.name !== MISA_IDLE[dir]) {
-			s.setTexture("atlas", MISA_IDLE[dir]);
-		}
-		if (seat && s.poseKind !== "seated") applySeated(name);
+		showIdleFrame(s, dir);
 	}
 
 	function idleAll(allowGlance = true) {
