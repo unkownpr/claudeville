@@ -230,8 +230,10 @@ class ErrandForPartnerTest(FreshMinds):
     """#6: making the partner's toast is not silence."""
 
     def pair(self, isa_doing, minutes):
-        # 6 tiles apart: side by side (<= 5, tur7 #7) a silent talk stays 10 min
+        # Maria on her way: side by side (one room, nobody walking, tur9a #5) a
+        # silent talk stays 10 min
         isa, maria = make_persona(ISA, (1, 1)), make_persona(MARIA, (7, 1))
+        maria.scratch.planned_path = [(8, 1)]
         chat = [[MARIA, "Bir tost alabilir miyim?"], [ISA, "Hemen yapıyorum."]]
         talking(isa, MARIA, chat)
         talking(maria, ISA, chat)
@@ -276,7 +278,8 @@ class PayOncePerVisitTest(FreshMinds):
         self.addCleanup(lambda: (money._pending_income.clear(),
                                  money._pending_income.update(saved)))
         self.owners = {"Hobbs Cafe": ISA}
-        self.maria = wallet(MARIA, "Klaus'un yanındaki masaya oturup öğle yemeğini bekliyor",
+        # Eating, not waiting: a meal is paid when served or eaten (tur9a #2)
+        self.maria = wallet(MARIA, "Klaus'un yanındaki masaya oturup öğle yemeğini yiyor",
                             money_time=T0)
 
     def then(self, minutes, act, address=None, **kw):

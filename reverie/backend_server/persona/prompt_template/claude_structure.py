@@ -74,6 +74,18 @@ def _to_int(value: Any, default: int) -> int:
         return default
 
 
+def _context_tokens(usage: dict) -> int:
+    """How full the context is: the new input plus the cached prefix, counted once.
+
+    A turn's usage (ResultMessage.usage) can carry both a cache read and a cache
+    write of the same prefix when the cache is rebuilt; summing them counted
+    237K for a 116K prompt and compacted mid-scene.
+    """
+    read = _to_int(usage.get("cache_read_input_tokens"), 0)
+    created = _to_int(usage.get("cache_creation_input_tokens"), 0)
+    return _to_int(usage.get("input_tokens"), 0) + max(read, created)
+
+
 # ============================================================================
 # #####################[SECTION 1: CONFIGURATION] ############################
 # ============================================================================
@@ -98,10 +110,11 @@ LEDGER_LINE_CHARS = 120
 TODAY_LINES = 5
 TODAY_LINE_CHARS = 100
 PROMISE_REMIND = datetime.timedelta(minutes=30)  # an open promise is recalled once
-# A persona in a talk is not compacted mid-sentence, for at most this long (sim time)
+# A talk member is not compacted while the talk is alive, within this long of
+# its last line (compactions at 10:42 and 12:37 fell inside 20-minute scenes),
 # and only this far over the limit: a talk adds ~3K tokens a call, so 40K of slack
 # ran into the CLI's own compaction (which drops the ledger and the last talks).
-COMPACTION_DEFER = datetime.timedelta(minutes=10)
+COMPACTION_QUIET = datetime.timedelta(minutes=5)
 COMPACTION_DEFER_TOKENS = 12_000
 # The "already shopped here" note waits this long after the purchase (still at the till)
 SHOPPED_QUIET = datetime.timedelta(minutes=10)
@@ -638,6 +651,13 @@ yourself - you do not know this person unless they tell you who they are.
     CONVERSATION_INIT_RANGE = 4
     close_personas = []  # Within talking range
     distant_personas = []  # In sight but too far to talk
+    # Someone in the same room hears a line however far (the counter is 7-8
+    # tiles from the cafe tables)
+    in_room = set(getattr(persona, "_in_room", None) or [])
+    # An owner sees who sits unserved, not "IN SIGHT (~8 tiles)": Maria waited
+    # 27 minutes while Isabella "waited for Maria to come"
+    waiting = [(guest, since) for guest, since in money.unserved(scratch)
+               if guest in in_room and scratch.curr_time]
 
     for item in nearby_personas:
         # Handle both old format (name, activity) and new format (name, activity, distance)
@@ -647,17 +667,23 @@ yourself - you do not know this person unless they tell you who they are.
             name, activity = item
             distance = 0  # Assume close if no distance provided
 
-        if distance <= CONVERSATION_INIT_RANGE:
+        if any(name == guest for guest, _ in waiting):
+            continue
+        if distance <= CONVERSATION_INIT_RANGE or name in in_room:
             close_personas.append((name, activity))
         else:
             distant_personas.append((name, activity, distance))
 
-    if close_personas:
-        nearby_str = "\n".join(
-            f"- {name}: {activity}" for name, activity in close_personas
-        )
-    else:
-        nearby_str = "(no one within talking range)"
+    nearby_lines = [f"- {name}: {activity}" for name, activity in close_personas]
+    for guest, since in waiting:
+        minutes = max(1, int((scratch.curr_time - since).total_seconds() // 60))
+        nearby_lines.append(
+            f"- {guest} {minutes} dakikadır masada oturuyor, ona henüz servis etmedin.")
+    if waiting:
+        nearby_lines.append(
+            "  (They are already here in your place: waiting for them to come makes no "
+            "sense. Go over, ask what they would like and serve it.)")
+    nearby_str = "\n".join(nearby_lines) if nearby_lines else "(no one within talking range)"
 
     # Add "in sight" section if there are distant personas
     in_sight_str = ""
@@ -1351,11 +1377,7 @@ class UnifiedPersonaClient:
 
         # Update token tracking
         if usage:
-            context_tokens = (
-                usage.get("cache_read_input_tokens", 0)
-                + usage.get("cache_creation_input_tokens", 0)
-                + usage.get("input_tokens", 0)
-            )
+            context_tokens = _context_tokens(usage)
             _persona_usage.setdefault(self.persona_name, {})["context_tokens"] = context_tokens
 
             # Check for compaction (not for the summary call itself, and not once
@@ -1370,7 +1392,7 @@ class UnifiedPersonaClient:
         return result_text, usage
 
     def _compaction_due(self, context_tokens: int) -> bool:
-        """Over the limit, and not in the middle of a talk (for up to COMPACTION_DEFER).
+        """Over the limit, and not in a live talk (a line within COMPACTION_QUIET).
 
         Isabella was compacted at 12:29 and 12:47 inside the day's one real
         scene. Past COMPACTION_DEFER_TOKENS over the limit nothing waits.
@@ -1380,14 +1402,16 @@ class UnifiedPersonaClient:
             return False
         s = getattr(self.persona, "scratch", None)
         now = getattr(s, "curr_time", None)
-        if (getattr(s, "chatting_with", None) and now
+        in_talk = getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None)
+        if (in_talk and now
                 and context_tokens < COMPACTION_TOKEN_LIMIT + COMPACTION_DEFER_TOKENS):
             since = getattr(self, "_deferred_since", None) or now
             if since == now and DEBUG_VERBOSITY >= 1:
                 print(cli.c(f"  ⏸ {self.persona_name} compaction waits for the talk "
                             f"({context_tokens:,} tokens)", cli.Colors.DIM))
             self._deferred_since = since
-            if now - since < COMPACTION_DEFER:
+            last = getattr(self.persona, "_last_line_at", None) or since
+            if now - last < COMPACTION_QUIET:
                 return False
         self._deferred_since = None
         return True

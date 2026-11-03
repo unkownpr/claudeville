@@ -87,8 +87,9 @@ class ConversationLifecycleTest(FreshMinds):
     def test_a_pause_of_a_minute_does_not_end_the_talk(self):
         server, isa, maria, group = self.pair()
         # Not side by side (that keeps a silent talk 10 min, see test_yasam_tur5 #14;
-        # since tur7 #7 side by side is <= 5 tiles in one building)
+        # since tur9a #5 side by side is one room in sight, nobody walking)
         maria.scratch.curr_tile = server.personas_tile[MARIA] = (7, 1)
+        maria.scratch.planned_path = [(8, 1)]
         for _ in range(6):  # 60 sim-seconds of nobody speaking
             self.tick(server)
         self.assertIn(group.id, server.active_conversations)
@@ -141,7 +142,8 @@ class ConversationLifecycleTest(FreshMinds):
     def test_talking_to_someone_far_walks_to_them(self):
         maria, klaus = make_persona(MARIA, (1, 1)), make_persona(KLAUS, (9, 9))
         personas = {MARIA: maria, KLAUS: klaus}
-        maze = Grid({(8, 1)})
+        # Klaus in another room: a line reaches anyone in the same room (tur9a #5)
+        maze = Grid({(8, 1), (9, 9), (7, 7), (8, 8)})
         resp = StepResponse(action=action("Klaus'un yanına gidiyor"),
                             social=SocialDecision(True, KLAUS, "Klaus! Bir saniye gel."))
         with mock.patch("persona.persona.cli"):

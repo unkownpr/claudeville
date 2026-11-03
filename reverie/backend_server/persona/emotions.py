@@ -323,7 +323,9 @@ GOALS_REVIEW_HOURS = (10, 15)  # mid-morning and afternoon the day's goals come 
 URGE_SHOWN_MIN = 15
 FAREWELL_RE = re.compile(
     r"görüşürüz|görüşmek üzere|hoşça kal|hoşçakal|güle güle|sonra konuşuruz|kendine iyi bak"
-    r"|iyi (günler|akşamlar|geceler|çalışmalar)|\bbye\b|see you", re.I)
+    r"|iyi (günler|akşamlar|geceler|çalışmalar)|\bbye\b|see you"
+    # Leaving idioms: "Ben gidiyorum Isabella" twice and Maria still sat 41 min
+    r"|\b(gidiyorum|kalkıyorum|çıkıyorum)\b|\bben kaç(tım|ayım)\b|\bbana müsaade", re.I)
 # A focus that is about other people: telling, inviting or asking them.
 SPREAD_RE = re.compile(
     r"\b(tell(s|ing)?|ask(s|ing)?) (everyone|everybody|people|others)\b|\binvit"

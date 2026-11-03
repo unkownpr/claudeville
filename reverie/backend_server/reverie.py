@@ -49,12 +49,17 @@ ERRAND_RE = re.compile(
     r"|prepar|bring|serv|cook|pour|mak(e|es|ing)\b", re.I)
 # A lone line (a question) waits this long for an answer before the talk ends.
 UNANSWERED_OPEN = datetime.timedelta(minutes=5)
-# People together (same building, <= SIDE_BY_SIDE tiles, nobody walking)
-# keep their talk this long in silence, and are nudged once after
+# People together (one room, in sight of each other, nobody walking) keep
+# their talk this long in silence, and are nudged once after
 # CONVERSATION_SILENCE: talks were 10-second bursts, then dead in 3 minutes.
-# Same room and 2 tiles let 9 of 11 talks die within 100 s.
+# Same room and 2 tiles let 9 of 11 talks die within 100 s; a 5-tile cap
+# split the cafe counter from its tables (7-8 tiles).
 TOGETHER_OPEN = datetime.timedelta(minutes=10)
-SIDE_BY_SIDE = 5
+# A line takes its time in the group: nobody answers before it is said (one
+# line per 10-second step made 7 lines in 60 s). Three steps a line.
+LINE_TIME = datetime.timedelta(seconds=30)
+# After this many lines between the same two, a third participant may speak
+FLOOR_PASSES_AFTER = 4
 # Someone who steps out to the toilet next door stays in the talk this long;
 # what is said meanwhile reaches them when they are back. Five minutes of relief
 # plus the walk outlasted 5 minutes: the talk closed before they were back.
@@ -1030,21 +1035,14 @@ class ReverieServer:
         This is critical because personas run in parallel and don't see each
         other's dialogue responses within a single simulation step.
         """
-        # Perception range for initiating conversations (must see target) = vision_r = 4
-        # Delivery range is slightly larger to account for movement during parallel execution.
-        # A persona decides to talk based on their position when LLM was called, but
-        # validation happens after moves complete - both parties may have moved 1 tile.
-        CONVERSATION_DELIVERY_RANGE = 6
-
         def same_room(tile1, tile2) -> bool:
             return Persona._room(self.maze, tile1) == Persona._room(self.maze, tile2)
 
         def can_converse(tile1, tile2) -> bool:
-            """In delivery range, in the same room and in sight (Klaus at his desk
-            talked to Maria in the bathroom through a wall)."""
+            """In the same room and in sight, however far (Klaus at his desk talked
+            to Maria in the bathroom through a wall; at 7 tiles from the counter
+            six cafe lines were dropped)."""
             if not tile1 or not tile2:
-                return False
-            if _tile_distance(tile1, tile2) > CONVERSATION_DELIVERY_RANGE:
                 return False
             return same_room(tile1, tile2) and self.maze.has_line_of_sight(tile1, tile2)
 
@@ -1558,6 +1556,8 @@ class ReverieServer:
         everyone else in the talk is hushed for this step (Persona._hushed).
         One who was asked about the last line and stayed silent passes the floor
         on: the third person was hushed every step and the talk died.
+        A line said a step ago is still being said (LINE_TIME): everyone waits.
+        Two exchanges between the same two let the quietest one in.
         """
         for persona in self.personas.values():
             persona._hushed = False
@@ -1565,11 +1565,21 @@ class ReverieServer:
             names = [n for n in group.participants if n in self.personas]
             if len(names) < 2 or not group.chat:
                 continue
+            said_at = group.line_times[-1] if group.line_times else None
+            if said_at and self.curr_time and \
+                    datetime.timedelta(0) < self.curr_time - said_at < LINE_TIME:
+                for n in names:
+                    self.personas[n]._hushed = True
+                continue
             last = group.chat[-1]
             to = str(last[2]) if len(last) > 2 and last[2] else ""
             others = [n for n in names if n != last[0]
                       and getattr(self.personas[n], "_prompted_for", None) != tuple(last[:2])]
             spoken_to = [n for n in others if n in to]
+            recent = [e[0] for e in group.chat[-FLOOR_PASSES_AFTER:]]
+            if len(names) > 2 and len(recent) == FLOOR_PASSES_AFTER and len(set(recent)) == 2 \
+                    and all(a != b for a, b in zip(recent, recent[1:])):
+                spoken_to = []  # the floor goes to whoever has been quiet longest
 
             def quiet_for(n):
                 said = [k for k, e in enumerate(group.chat) if e[0] == n]
@@ -1597,7 +1607,7 @@ class ReverieServer:
         return quiet < TOGETHER_OPEN and self._side_by_side(group)
 
     def _side_by_side(self, group) -> bool:
-        """All participants in one room, within SIDE_BY_SIDE tiles, nobody walking."""
+        """All participants in one room and in sight of each other, nobody walking."""
         names = [n for n in group.participants if n in self.personas]
         if len(names) < 2:
             return False
@@ -1608,9 +1618,9 @@ class ReverieServer:
             s = self.personas[n].scratch
             if s.planned_path or needs.is_travel(s.act_description or ""):
                 return False
-        buildings = {Persona._room(self.maze, t)[:2] for t in tiles}
-        return len(buildings) == 1 and all(
-            _tile_distance(a, b) <= SIDE_BY_SIDE for a in tiles for b in tiles)
+        rooms = {Persona._room(self.maze, t) for t in tiles}
+        return len(rooms) == 1 and all(
+            self.maze.has_line_of_sight(a, b) for a in tiles for b in tiles if a != b)
 
     def _nudge_sitters(self, group):
         """Once per talk: you are still sitting together; say something or get up."""

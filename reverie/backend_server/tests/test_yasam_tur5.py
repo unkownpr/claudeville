@@ -200,7 +200,8 @@ class TalkTempoTest(FreshMinds):
     # (the group cap was removed in tur6 #11: LINE_GAP alone paces a talk)
 
     def test_lone_question_stays_open_five_minutes(self):
-        isa, maria = make_persona(ISA, (1, 1)), make_persona(MARIA, (7, 1))  # not side by side
+        isa, maria = make_persona(ISA, (1, 1)), make_persona(MARIA, (7, 1))
+        maria.scratch.planned_path = [(8, 1)]  # on her way: not side by side (tur9a #5)
         line = [ISA, "Kurabiyeni ısıtayım mı?", MARIA]
         talking(isa, MARIA, [line], end_in_min=1)
         talking(maria, ISA, [line], end_in_min=1)
@@ -649,8 +650,7 @@ class TillIsNotAFeelingTest(FreshMinds):
             money.update(owner, {})
             notes.append(owner.money_note)
         self.assertIn(MARIA, notes[0])
-        self.assertNotIn(MARIA, notes[1])
-        self.assertIn("60 TL", notes[1])
+        self.assertIsNone(notes[1])  # credited silently since tur9a #1 ("the till is up")
         self.assertIn(KLAUS, notes[2])
         owner.curr_time += datetime.timedelta(days=1)
         money._pending_income[ISA] = [(MARIA, 60, "Hobbs Cafe")]
@@ -707,8 +707,9 @@ class SittingTogetherTest(FreshMinds):
 
     def side_by_side(self, far=False):
         server, group, klaus, maria = pinned_pair()
-        if far:  # side by side is <= 5 tiles since tur7 #7
+        if far:  # side by side is one room, in sight, nobody walking since tur9a #5
             maria.scratch.curr_tile = server.personas_tile[MARIA] = (7, 1)
+            maria.scratch.planned_path = [(8, 1)]
         for p in (klaus, maria):
             p.scratch.chatting_end_time = T0 + MIN
         return server, group, klaus, maria

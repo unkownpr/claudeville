@@ -424,7 +424,9 @@ class TalkLifeTest(FreshMinds):
         self.assertTrue(server._side_by_side(group))
         move_to(server, isa, (0, 0))
         move_to(server, klaus, (6, 0))
-        self.assertFalse(server._side_by_side(group), "6 tiles apart")
+        self.assertTrue(server._side_by_side(group), "6 tiles, same room (tur9a #5)")
+        move_to(server, klaus, (8, 0))
+        self.assertFalse(server._side_by_side(group), "the cafe bathroom is another room")
 
     def test_toilet_trip_keeps_the_talk_and_lines_wait(self):
         server, group, isa, klaus = self.pair()
@@ -492,7 +494,8 @@ class TalkLifeTest(FreshMinds):
 class CompactionTest(FreshMinds):
     """#8: prompt size is logged, compaction waits for a talk, replay is ledger + 3 talks."""
 
-    def test_compaction_waits_up_to_ten_minutes_in_a_talk(self):
+    def test_compaction_waits_while_a_talk_is_quiet_less_than_five_minutes(self):
+        # tur9a #7: 5 min since the last line (unknown here: since it began to wait)
         p = make_persona(ISA)
         client = cs.UnifiedPersonaClient(p)
         over = cs.COMPACTION_TOKEN_LIMIT + 1000
@@ -500,9 +503,9 @@ class CompactionTest(FreshMinds):
         self.assertTrue(client._compaction_due(over))
         p.scratch.chatting_with = MARIA
         self.assertFalse(client._compaction_due(over))
-        p.scratch.curr_time = T0 + 9 * MIN
+        p.scratch.curr_time = T0 + 4 * MIN
         self.assertFalse(client._compaction_due(over))
-        p.scratch.curr_time = T0 + 11 * MIN
+        p.scratch.curr_time = T0 + 6 * MIN
         self.assertTrue(client._compaction_due(over))
 
     def test_prompt_size_is_logged(self):

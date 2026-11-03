@@ -21,8 +21,8 @@ import cli_interface as cli
 # Conversation range constants
 # Must be within this range to START a conversation
 CONVERSATION_INIT_RANGE = 4
-# Messages can be delivered within this range (handles parallel movement)
-CONVERSATION_DELIVERY_RANGE = 6
+# A line reaches whoever is in the same room and in sight, however far: the
+# cafe counter is 7-8 tiles from the tables and 6 lines were dropped there.
 # Walks towards someone who stays out of earshot before the persona gives up
 # (an unreachable target cost one LLM call per step), and how long that lasts.
 APPROACH_TRIES = 2
@@ -143,6 +143,26 @@ def _answer(text):
     if ACCEPT_RE.search(text or ""):
         return "kabul etti"
     return None
+
+
+_VOWELS = "aıoueiöü"
+
+
+def _last_vowel(word):
+    return next((ch for ch in reversed(word.lower()) if ch in _VOWELS), "e")
+
+
+def _dative(name):
+    """ "Hobbs Cafe'ye", "Oak Hill College'a": a name with the Turkish -(y)a/-(y)e."""
+    ending = "a" if _last_vowel(name) in "aıou" else "e"
+    return f"{name}'{'y' if name[-1:].lower() in _VOWELS else ''}{ending}"
+
+
+def _genitive(name):
+    """ "Maria'nın", "Klaus'un": a name with the Turkish -(n)ın/in/un/ün."""
+    vowel = {"a": "ı", "ı": "ı", "e": "i", "i": "i", "o": "u", "u": "u", "ö": "ü",
+             "ü": "ü"}[_last_vowel(name)]
+    return f"{name}'{'n' if name[-1:].lower() in _VOWELS else ''}{vowel}n"
 
 
 def _goes_to(name, description):
@@ -297,6 +317,7 @@ class Persona:
             new_day, perceptions, nearby_personas, maze, personas
         )
         if skip_result:
+            skip_result = self._walking_label(skip_result, curr_tile, maze)
             # Log skipped personas for visibility
             from persona.prompt_template.claude_structure import DEBUG_VERBOSITY
             import cli_interface as cli
@@ -402,7 +423,38 @@ class Persona:
             await self.unified_client.compact_for_sleep()
 
         # Return with had_llm_call=True
-        return (*result, True)
+        return (*self._walking_label(result, curr_tile, maze), True)
+
+    def _walking_label(self, result, curr_tile, maze):
+        """(next_tile, emoji, description) with the walk itself as the description.
+
+        On the way, the activity at the destination was published: Klaus
+        walked the street labelled "kütüphanedeki masada okuyor" for 31 steps.
+        """
+        if len(result) != 3:
+            return result
+        next_tile, emoji, description = result
+        moving = bool(self.scratch.planned_path) or (
+            next_tile is not None and tuple(next_tile) != tuple(curr_tile))
+        if not moving or " @ " not in (description or ""):
+            return result
+        act, address = description.split(" @ ", 1)
+        if is_travel(act):
+            return result
+        up = getattr(self, "_walking_up", None)
+        target = getattr(self, "_approaching", None) or (
+            up if up and up == self.scratch.chatting_with else None)
+        if target:
+            label = f"{_genitive(target.split()[0])} yanına yürüyor"
+        else:
+            parts = address.split(":")
+            here = self._room(maze, curr_tile)[1] if hasattr(maze, "access_tile") else ""
+            place = parts[1] if len(parts) > 1 and parts[1] != here else (
+                parts[2] if len(parts) > 2 and parts[2] else "")
+            if not place:
+                return result
+            label = f"{_dative(place)} yürüyor"
+        return (next_tile, emoji, f"{label} @ {address}")
 
     # =========================================================================
     # SKIP LOGIC
@@ -456,6 +508,10 @@ class Persona:
         curr_emoji = self.scratch.act_pronunciatio or "💭"
         curr_address = self.scratch.act_address or ""
 
+        step = self._walk_to_unserved_guest(maze, personas)
+        if step is not None:
+            return (step, curr_emoji, f"{curr_action} @ {curr_address}")
+
         # === WALKING ===
         # If we have a planned path, continue walking unless:
         # 1. Someone new enters our field of view (potential social interaction)
@@ -499,6 +555,10 @@ class Persona:
             return self._continue_current_action(
                 self.scratch.act_pronunciatio or curr_emoji, self.scratch.act_description,
                 curr_address)
+        # In the toilet nobody new is a reason to decide again; only being spoken to is
+        if needs._held(self.scratch) == "bladder" and not self.scratch.planned_path \
+                and not self._has_unheard_dialogue(nearby_personas, personas):
+            return self._continue_current_action(curr_emoji, curr_action, curr_address)
 
         # === ACTION IN PROGRESS (including sleep) ===
         # If current action duration hasn't elapsed, continue it
@@ -578,6 +638,32 @@ class Persona:
         self._notes = notes
         return True
 
+    def _walk_to_unserved_guest(self, maze, personas):
+        """An owner walks over to a guest left unserved SERVE_WALK_UP minutes; first step.
+
+        Maria sat 27 minutes at a table before her order was taken. Once per
+        guest and visit; arriving next to them asks the LLM (_approach_is_over).
+        """
+        s = self.scratch
+        if s.chatting_with or s.planned_path or getattr(self, "_approaching", None) \
+                or not s.curr_time or not (getattr(s, "job", None) or {}).get("owns"):
+            return None
+        walked = getattr(self, "_guest_walks", set())
+        self._guest_walks = walked
+        in_room = set(getattr(self, "_in_room", None) or [])
+        for guest, since in money.unserved(s):
+            if guest not in in_room or guest not in (personas or {}) or (guest, since) in walked \
+                    or s.curr_time - since < datetime.timedelta(minutes=money.SERVE_WALK_UP):
+                continue
+            walked.add((guest, since))
+            if not self._far_from(guest, personas):
+                continue
+            step = self._approach(guest, maze, personas)
+            if s.planned_path:
+                return step
+            self._approaching = None
+        return None
+
     def _action_still_in_progress(self) -> bool:
         """Check if current action duration hasn't elapsed."""
         if not self.scratch.act_start_time or not self.scratch.act_duration:
@@ -645,12 +731,14 @@ class Persona:
             s.act_description = clause
             return True
         level = (getattr(s, "needs", None) or {}).get(need, 0.0)
+        # As long as the need takes to go, not the walk's act_duration: Maria's
+        # toilet was cut to 2 minutes by the next action
         minutes = max(1, -int(-level // needs.RELIEF[need]))  # ceil
-        minutes = min(minutes, s.act_duration or minutes)
         s.act_description = clause
         s.act_start_time = s.curr_time
         s.act_duration = minutes
-        s.relief_hold = (need, s.curr_time + datetime.timedelta(minutes=minutes), clause)
+        s.relief_hold = (need, s.curr_time + datetime.timedelta(minutes=minutes), clause,
+                         s.act_address)
         return True
 
     def _waited_long(self) -> bool:
@@ -727,6 +815,14 @@ class Persona:
         )
         return True
 
+    def _leaves_room(self, act_address, maze) -> bool:
+        """The action's place (sector, arena) is not the room we stand in."""
+        if maze is None or not self.scratch.curr_tile:
+            return False
+        dest = [x for x in (act_address or "").split(":")[1:3] if x]
+        here = list(self._room(maze, self.scratch.curr_tile)[1:3])
+        return bool(dest) and dest != here[:len(dest)]
+
     def _same_room(self, maze, personas, name) -> bool:
         other = personas.get(name) if personas else None
         if maze is None or other is None or not other.scratch.curr_tile:
@@ -802,14 +898,10 @@ class Persona:
         return self.scratch.curr_tile
 
     def _in_earshot(self, nearby_personas, maze=None, personas=None):
-        """Names close enough for a line to reach them: in sight, within range
-        and in the same room (vision alone is not enough)."""
-        names = set()
-        for name, *rest in nearby_personas or []:
-            distance = rest[1] if len(rest) > 1 else 0
-            if distance <= CONVERSATION_DELIVERY_RANGE and self._same_room(maze, personas, name):
-                names.add(name)
-        return names
+        """Names a line reaches: in sight and in the same room (vision alone is
+        not enough: a wall may be between)."""
+        return {name for name, *_ in nearby_personas or []
+                if self._same_room(maze, personas, name)}
 
     def _keep_talking(self):
         """A spoken line keeps the conversation going a little longer."""
@@ -853,6 +945,7 @@ class Persona:
                 entries.append(entry)
         self._heard_lines = heard
         if new:
+            self._last_line_at = self.scratch.curr_time  # a talk still going (compaction waits)
             self._hear_social(entries)
             emotions.hear(self, new)
 
@@ -1429,6 +1522,12 @@ class Persona:
             and not self._at_destination(act_address, maze)
         if stepping_away:
             self._leaving_talk = self._stepping_away = True
+        if chatting_with and not toilet and is_travel(action.description) \
+                and self._leaves_room(act_address, maze) \
+                and not any(_goes_to(t, action.description) for t in nearby_targets):
+            # "Teşekkürler Isabella!" with "kafeden çıkıp yurda dönüyor" is a
+            # goodbye too: Maria sat pinned to her table for 41 minutes
+            self._leaving_talk = True
         if chatting_with and self._leaving_talk:
             # A goodbye: the line is delivered this step, then the speaker
             # walks off (Klaus said goodbye and sat pinned for 15 minutes)
@@ -1466,10 +1565,11 @@ class Persona:
         to, not by whoever the speaker first talked with. A goodbye marks
         the speaker as leaving (ReverieServer ends their part of the talk).
         """
-        self._last_spoke_at = self.scratch.curr_time
+        self._last_spoke_at = self._last_line_at = self.scratch.curr_time
         if isinstance(to, (list, tuple, set)):
             to = ", ".join(t for t in to if t)
         self._note_own_line(text or "", to or self.scratch.chatting_with)
+        money.served(self.scratch, text or "", to or self.scratch.chatting_with)
         # "İyi akşamlar" opening a talk is a greeting, not a goodbye: only those
         # who have spoken in this talk can be said goodbye to ("İyi günler
         # Klaus, hoş geldin!" in Isabella's talk with Maria ended that talk)

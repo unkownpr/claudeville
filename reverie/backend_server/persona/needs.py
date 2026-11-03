@@ -139,11 +139,18 @@ def toilet_trip(description, address=""):
 
 
 def _held(scratch):
-    """The need a relief hold (set on arrival, see Persona) is draining now, or None."""
+    """The need a relief hold (set on arrival, see Persona) is draining now, or None.
+
+    hold: (need, until, clause[, address]). A new action in the same place does
+    not end it (a line over lunch is still lunch); walking off does.
+    """
     hold = getattr(scratch, "relief_hold", None)
     if not hold or not scratch.curr_time or scratch.curr_time > hold[1]:
         return None
-    return hold[0] if (scratch.act_description or "") == hold[2] else None
+    if (scratch.act_description or "") == hold[2]:
+        return hold[0]
+    same_place = len(hold) > 3 and hold[3] and getattr(scratch, "act_address", None) == hold[3]
+    return hold[0] if same_place and not getattr(scratch, "planned_path", None) else None
 
 
 def _on_site(scratch):

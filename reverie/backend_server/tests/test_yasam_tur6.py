@@ -171,11 +171,12 @@ class SleepKeepsItsLengthTest(FreshMinds):
         self.skip(p)
         self.assertEqual(p.scratch.act_duration, 540)
 
-    def test_meal_hold_is_not_longer_than_the_action(self):
+    def test_meal_hold_lasts_as_long_as_the_hunger(self):
+        # Not cut to the action's 15 min since tur9a #6 (a relief cut short)
         p = at_coffee_machine("kafeye gidip öğle yemeği yiyor")
         p.scratch.needs["hunger"] = 90.0  # 27 min to eat it away
         self.skip(p)
-        self.assertEqual(p.scratch.act_duration, 15)
+        self.assertEqual(p.scratch.act_duration, 27)
 
 
 # --------------------------------------------------------------------------- 7. feelings
@@ -328,7 +329,8 @@ class OpenTalksAreStoredTest(FreshMinds):
             for p in (klaus, maria):
                 p.scratch.chat = [list(x) for x in group.chat]
                 p.scratch.chatting_end_time = T0 + MIN
-            maria.scratch.curr_tile = server.personas_tile[MARIA] = (7, 1)  # not side by side
+            maria.scratch.curr_tile = server.personas_tile[MARIA] = (7, 1)
+            maria.scratch.planned_path = [(8, 1)]  # on her way: not side by side (tur9a #5)
             sync(server, T0 + 10 * MIN)  # silence ends it
         recs = self.records()
         self.assertNotIn(group.id, server.active_conversations)

@@ -18,6 +18,18 @@ BUY_WORDS = ("buy", "purchas", "satın al", "alışveriş", "ödüyor", "ödeme 
 SHOP_RE = re.compile(r"market|store|shop|pharmacy|supply|bakery|mağaza|dükkan", re.I)
 # "Isabella'nın ikram ettiği tost": a treat costs the guest nothing
 GIFT_RE = re.compile(r"ikram|hediye|bedava|on the house|for free", re.I)
+# A meal is paid when it is eaten, not when a seat is found for it or it is
+# waited for ("akşam yemeği için yer buluyor" paid for a dinner never served).
+EATING_NOW_RE = re.compile(
+    r"\b(yi(yor|yip|yerek)|iç(iyor|ip|erek)|yudumlu|atıştır|tadın|kahvaltı\w* (yap|ed)|bitir"
+    r"|eat|drink|sip(s|ping)?\b|having)", re.I)
+# The owner hands it over ("Maria'ya sandviçini getiriyor", "Buyur Maria, kahven
+# hazır"). An offer, an order being taken or a promise is not serving yet.
+SERVE_RE = re.compile(r"getir|uzat|buyur|buyrun|servis|ikram|afiyet|\bserv(e|es|ing)\b"
+                      r"|\bbring|\bhand(s|ing)?\b|here you go", re.I)
+NOT_SERVED_YET_RE = re.compile(
+    r"\?|[ae]y[iı]m\b|[ae]c[ae](ğ|k)|[ıiuü]yorum\b|(mek|mak) için|sipariş|soru|menü|menu"
+    r"|\bwill\b|\bshall\b|\border", re.I)
 
 # Getting ready for work, checking things or walking there is not paid work
 # (Maria's Twitch wage ran while she set up, walked and went to the toilet).
@@ -27,6 +39,11 @@ LEDGER_MAX = 30  # payments kept for the day's ledger (compaction)
 
 OWNERS: dict[str, str] = {}  # place name -> owner, filled by ReverieServer
 _pending_income: dict[str, list] = {}  # owner name -> [(payer, TL, place)] not yet credited
+# Guests in an owned place now: place -> {guest: {"since": arrival, "served": None |
+# {"what", "gift"}, "who": their scratch}}. The owner is told who waits unserved;
+# serving charges the guest.
+_guests: dict[str, dict[str, dict]] = {}
+SERVE_WALK_UP = 5  # minutes unserved before the owner walks over by themselves
 
 
 def _working(scratch, job, action):
@@ -55,27 +72,35 @@ def update(scratch, owners=None):
         days = (scratch.curr_time.date() - scratch.money_time.date()).days
         scratch.money += days * (job.get("daily_income", 0) - job.get("rent_per_day", 0))
         _pay(scratch, action, owners)
+        served(scratch, action, None, owners)
     _note_stream(scratch)
     if scratch.curr_time:
         scratch.money_time = scratch.curr_time
     income = _pending_income.pop(scratch.name, [])
     if income:
-        scratch.money += sum(amount for _, amount, _ in income)
+        total = sum(amount for _, amount, _ in income)
+        scratch.money += total
         notes = []
         for payer, amount, place in income:
             _ledger(scratch, f"{payer} paid you {amount} TL at {place}")
             notes.append(_income_note(scratch, payer, amount, place))
+        notes = [n for n in notes if n]
         # "60 TL more in the till, no idea from where" became a worry; naming
-        # every payer every time became four "X paid" feelings a day
-        scratch.money_note = "; ".join(notes)
+        # every payer every time became four "X paid" feelings a day, and "the
+        # till is up 60 TL" was read as a second payment (17 till recounts).
+        # A payer already named today is credited without a word.
+        scratch.money_note = "; ".join(notes) or None
+        shown = getattr(scratch, "money_shown", None)
+        if not notes and shown is not None:
+            scratch.money_shown = shown + round(total)
 
 
 def _income_note(scratch, payer, amount, place):
-    """Who paid, the first time each payer pays that day; later just the till."""
+    """Who paid, the first time each payer pays that day; later nothing."""
     day = scratch.curr_time.date() if scratch.curr_time else None
     named = getattr(scratch, "money_payers_named", None) or set()
     if (day, payer) in named:
-        return f"the till is up {amount} TL"
+        return None
     scratch.money_payers_named = {k for k in named if k[0] == day} | {(day, payer)}
     return f"{payer} paid you {amount} TL at {place}"
 
@@ -94,12 +119,13 @@ def _visit(scratch, action, address):
     """(venue, arrival) of the stay at a place: what is paid there is paid once.
 
     Keyed by the action, "öğle yemeğini bekliyor" and then "siparişi veriyor"
-    were two lunches. A visit ends with a walk or an action somewhere else,
-    not with a few steps inside (to the counter).
+    were two lunches. A visit ends when the action is in another building, not
+    with a walk inside it: "oturma alanına geçiyor" was a new visit and a
+    second charge for the same sandwich.
     """
     venue = address.split(":")[1] if address.count(":") >= 1 else ""
     visit = getattr(scratch, "money_visit", None)
-    if is_travel(action) or (visit and visit[0] != venue):
+    if visit and visit[0] != venue:
         visit = None
     if visit is None and venue and _on_site(scratch) and not is_travel(action):
         visit = (venue, getattr(scratch, "curr_time", None))
@@ -107,10 +133,65 @@ def _visit(scratch, action, address):
     return visit
 
 
+def _note_guest(scratch, visit, address, owners):
+    """Keep _guests up to date with this persona's stay (guest of someone else's place)."""
+    here = None
+    if visit and _on_site(scratch):
+        here = next((place for place, owner in owners.items()
+                     if place in address and owner != scratch.name), None)
+    for place, guests in list(_guests.items()):
+        entry = guests.get(scratch.name)
+        if entry and (place != here or entry["since"] != visit[1] or entry["who"] is not scratch):
+            del guests[scratch.name]
+    if here and scratch.name not in _guests.get(here, {}):
+        _guests.setdefault(here, {})[scratch.name] = {"since": visit[1], "served": None,
+                                                     "who": scratch}
+    return _guests.get(here, {}).get(scratch.name) if here else None
+
+
+def served(scratch, text, to=None, owners=None):
+    """The owner's action or line hands something to a guest: they are served.
+
+    to: whom a line was said to ("Buyurun, afiyet olsun" names nobody).
+    """
+    owners = OWNERS if owners is None else owners
+    if not text or not SERVE_RE.search(text) or NOT_SERVED_YET_RE.search(text):
+        return
+    address = getattr(scratch, "act_address", None) or ""
+    for place, owner in owners.items():
+        if owner != scratch.name or place not in address:
+            continue
+        for guest, entry in (_guests.get(place) or {}).items():
+            first = re.escape(guest.split()[0])
+            if entry["served"] is None and (
+                    re.search(rf"\b{first}", text, re.I) or guest in str(to or "")):
+                coffee = _matches(COFFEE_WORDS, text.lower()) and not _relieving(
+                    "hunger", text.lower())
+                entry["served"] = {"what": "coffee" if coffee else "a meal",
+                                   "gift": bool(GIFT_RE.search(text))}
+
+
+def unserved(scratch, owners=None):
+    """[(guest, since)] waiting unserved in a place this owner is standing in."""
+    owners = OWNERS if owners is None else owners
+    address = getattr(scratch, "act_address", None) or ""
+    out = []
+    for place, owner in owners.items():
+        if owner == scratch.name and place in address:
+            out += [(guest, entry["since"]) for guest, entry in (_guests.get(place) or {}).items()
+                    if entry["served"] is None and entry["since"]]
+    return sorted(out, key=lambda x: x[1])
+
+
 def _pay(scratch, action, owners):
-    """Pay for a meal or a purchase, once per visit, standing inside the place."""
+    """Pay for a meal or a purchase, once per visit, standing inside the place.
+
+    A meal is paid when the owner serves it or the guest starts eating, not
+    when a seat is found for it.
+    """
     address = scratch.act_address or ""
     visit = _visit(scratch, action, address)
+    guest = _note_guest(scratch, visit, address, owners)
     if not _on_site(scratch) or is_travel(action):
         # Still on the way: "Kahvesini alıp Hobbs Cafe'ye yürüyor" is a coffee
         # carried from home, not a meal bought at the cafe
@@ -120,16 +201,26 @@ def _pay(scratch, action, owners):
     if home and address.startswith(home):
         return
     price = _price(action, address)
+    service = guest and guest["served"] if price != PURCHASE_PRICE else None
+    if price == MEAL_PRICE and not EATING_NOW_RE.search(action):
+        price = 0
+    if service:
+        price = 0 if service["gift"] else MEAL_PRICE
+    elif guest and price == MEAL_PRICE:
+        guest["served"] = {"what": "a meal", "gift": False}  # helped themselves
+    key = f"{visit[0]}@{visit[1]}" if visit else f"{action}@{scratch.act_start_time}"
+    if service and service["gift"]:
+        scratch.money_last_paid = key  # a treat: nothing more to pay this visit
     if not price:
         return
     if any(place in address and owner == scratch.name for place, owner in owners.items()):
         return  # your own cafe is free
-    key = f"{visit[0]}@{visit[1]}" if visit else f"{action}@{scratch.act_start_time}"
     if scratch.money_last_paid == key:
         return
     scratch.money_last_paid = key
     scratch.money -= price
     what = "your shopping" if price == PURCHASE_PRICE else (
+        service["what"] if service else
         "coffee" if _matches(COFFEE_WORDS, action) and not _relieving("hunger", action)
         else "a meal")
     # "you now have 440 TL" right after paying read as good news ("relief")
