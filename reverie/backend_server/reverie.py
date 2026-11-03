@@ -1552,6 +1552,7 @@ class ReverieServer:
         if talk:
             persona._away_talk = None
             self._remember_talk(persona, *talk, reason=None)
+            emotions.scene_ended(persona, talk[1])
 
     def _steps_away(self, group, name) -> bool:
         """`name` leaves the talk for the toilet in the same building: note it as away.
