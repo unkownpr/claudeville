@@ -1595,7 +1595,12 @@ class ReverieServer:
         return [e for e in lines if e not in mine]
 
     def _say_queued(self):
-        """A line held back last step (_talked_over) is said now, if its talk goes on."""
+        """A line held back last step (_talked_over) is said now, if its talk goes on.
+
+        A fresh line this step from the same speaker to the same person replaces it:
+        run 20, 19:00:20, Klaus's held "Pub mı? ... kusura bakma" and his answer to
+        Maria's question "Hangi oyun? ... sorunu duyayım" were both said.
+        """
         for persona in self.personas.values():
             queued = getattr(persona, "_queued_lines", None)
             if not queued:
@@ -1605,6 +1610,13 @@ class ReverieServer:
             s = persona.scratch
             if group_id != s.conversation_group_id or group_id not in self.active_conversations \
                     or not s.chatting_with:
+                continue
+            said = {tuple(e[:2]) for e in self.active_conversations[group_id].chat}
+            to = {e[2] if len(e) > 2 else None for e in s.chat or []
+                  if len(e) >= 2 and e[0] == persona.scratch.name and tuple(e[:2]) not in said}
+            lines = [e for e in lines if (e[2] if len(e) > 2 else None) not in to]
+            if not lines:
+                cli.print_info(f"  {persona.scratch.name} answered afresh; the held line is dropped")
                 continue
             s.chat = (s.chat or []) + [e for e in lines if e not in (s.chat or [])]
             persona._said_queued = True
@@ -1819,7 +1831,7 @@ class ReverieServer:
         self._remember_talk(persona, partner, chat_lines, reason)
         # A scene that ends is felt by each side once, with its lines (run 15: Klaus
         # felt nothing for an hour of games and a toast); the step reply's feelings
-        emotions.scene_ended(persona, chat_lines)
+        emotions.scene_ended(persona, chat_lines, started=group.started_at if group else None)
 
     def _remember_talk(self, persona, partner, chat_lines, reason=None):
         """Associative memory, the moment and the talk's end for one persona."""

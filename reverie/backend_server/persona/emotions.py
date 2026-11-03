@@ -84,9 +84,12 @@ def feel(persona, feelings, present=(), visitors=()):
     here = set(present) | set(visitors)
     for item in feelings or []:
         if not isinstance(item, dict):
+            _log_dropped(persona, {}, "not an object")
             continue
         item = _english_event(item)
-        if _felt_lately(persona, item):
+        why = _felt_lately(persona, item)
+        if why:
+            _log_dropped(persona, item, why)
             continue
         target = item.get("target")
         target = str(target).strip() if isinstance(target, str) else ""
@@ -98,6 +101,7 @@ def feel(persona, feelings, present=(), visitors=()):
         try:
             m.feel(_felt_strength(item), now=now, speaker=None if absent else target)
         except (TypeError, ValueError):
+            _log_dropped(persona, item, "malformed")
             continue
         _log_feeling(persona, item)
         _note_day_feeling(persona, item)
@@ -254,8 +258,9 @@ def _low_repeat(persona, item, when):
 
 
 def _felt_lately(persona, item):
-    """The same feeling within the hour is not a new event: same words, or the
-    same event about the same target. success/praise about someone: once a day.
+    """Why this is not a new event, or "": the same feeling within the hour (same
+    words, or the same event about the same target); success/praise about someone
+    once a day; a low or good feeling like a recent one (_low_repeat, _positive_repeat).
 
     After a compaction Klaus filed "Maria kahvemi getirdi..." again eleven
     minutes later, and limbic counted the kindness twice. The dedupe lives
@@ -263,7 +268,7 @@ def _felt_lately(persona, item):
     """
     when = persona.scratch.curr_time
     if not when:
-        return False
+        return ""
     target = str(item.get("target") or "")
     summary = " ".join(str(item.get("summary") or "").lower().split())
     event = str(item.get("event") or "").lower().strip()
@@ -279,13 +284,17 @@ def _felt_lately(persona, item):
     recent = {k: t for k, t in getattr(persona, "_felt_recent", {}).items()
               if (k[3] == when.date() if k[0] == "day" else when - t < REPEAT_WINDOW)}
     persona._felt_recent = recent
-    if any(k in recent for k in keys):
-        return True
-    if _low_repeat(persona, item, when) or _positive_repeat(persona, item, when, target):
-        return True
+    hit = next((k for k in keys if k in recent), None)
+    if hit:
+        return {"said": "same words within the hour", "event": "same event and target "
+                "within the hour", "day": "once a day about them"}[hit[0]]
+    if _low_repeat(persona, item, when):
+        return "like a recent low feeling"
+    if _positive_repeat(persona, item, when, target):
+        return "like a recent good feeling about them"
     for k in keys:
         recent[k] = when
-    return False
+    return ""
 
 
 def _positive_repeat(persona, item, when, target):
@@ -318,6 +327,17 @@ def _note_day_feeling(persona, item):
     kept = [(t, x) for t, x in getattr(persona, "_day_feelings", None) or []
             if t.date() == when.date()]
     persona._day_feelings = (kept + [(when, summary)])[-DAY_FEELINGS:]
+
+
+def _log_dropped(persona, item, why):
+    """One run-log line per appraisal feel() throws away: who, label, target, why.
+
+    Klaus filed one feeling in 16 hours (run 20) and nothing showed whether he wrote
+    any. The summary is the model's own text and stays out of the log.
+    """
+    event = str(item.get("event") or "?")
+    target = str(item.get("target") or "-")
+    cli.print_info(f"  {persona.scratch.name}: feeling '{event}' about {target} dropped ({why})")
 
 
 def _log_feeling(persona, item):
@@ -611,14 +631,48 @@ SCENE_QUOTES = 3
 SCENE_QUOTE_CHARS = 90
 
 
-def scene_ended(persona, lines):
+# A talk that ends with nothing felt still leaves one neutral, low-intensity mark in
+# limbic (source "moment", not the persona's own "manual" feelings); talks with the
+# same people within MOMENT_WINDOW are one scene, one mark. Run 20: Klaus talked
+# three times (the party, Isabella's table, Maria at his bed) and filed nothing.
+MOMENT_INTENSITY = 0.1
+
+
+def _mark_unfelt(persona, said, started):
+    """One low moment for a talk that ended with no feeling named since `started`."""
+    me, now = persona.scratch.name, persona.scratch.curr_time
+    felt = getattr(persona, "_last_felt", None)
+    if felt and felt[0] and felt[0] >= (started or now - MOMENT_WINDOW):
+        return
+    others = []
+    for who, _ in said:
+        if who != me and who.split()[0] not in others:
+            others.append(who.split()[0])
+    last = getattr(persona, "_unfelt_mark", None)
+    if last and last[1] == others and now - last[0] <= MOMENT_WINDOW:
+        return
+    try:
+        mind(persona).feel({"event": "chat", "summary": f"Az önce {' ve '.join(others)} ile "
+                            "konuştun", "valence": 0.0, "intensity": MOMENT_INTENSITY,
+                            "relevance": 0.3, "agency": "circumstance", "interaction": False},
+                           now=_now(persona), source="moment")
+    except (TypeError, ValueError):
+        return
+    persona._unfelt_mark = (now, others)
+    cli.print_info(f"  {me}: talk with {', '.join(others)} ended, no feeling named "
+                   "(low moment noted)")
+
+
+def scene_ended(persona, lines, started=None):
     """A talk ended: once its lines add up to a scene, the moment quotes them and the
-    persona is woken once to say how it felt (moment_line, wake_for_scene)."""
+    persona is woken once to say how it felt (moment_line, wake_for_scene). Nothing
+    felt since `started` (the talk's start): one low moment in limbic (_mark_unfelt)."""
     me, now = persona.scratch.name, persona.scratch.curr_time
     said = [(str(e[0]), " ".join(str(e[1]).split())) for e in lines or []
             if e and len(e) > 1 and e[0] and e[1]]
     if not now or not any(who != me for who, _ in said):
         return
+    _mark_unfelt(persona, said, started)
     kept = getattr(persona, "_scene_lines", None)
     if kept and now - kept[0] > MOMENT_WINDOW:
         kept = None
