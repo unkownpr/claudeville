@@ -38,6 +38,9 @@
         "shower",
         "bathroom sink",
         "toilet"
+      ],
+      "east bathroom": [
+        "toilet"
       ]
     },
     "The Willows Market and Pharmacy": {
@@ -81,6 +84,9 @@
         "kitchen sink",
         "behind the cafe counter",
         "piano"
+      ],
+      "cafe bathroom": [
+        "toilet"
       ]
     }
   }
