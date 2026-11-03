@@ -80,12 +80,19 @@ class SceneEndedUnfeltTest(FreshMinds):
         with mock.patch.object(reverie, "cli"), mock.patch.object(emotions, "cli"):
             server._end_and_store_conversation(klaus, "it has gone quiet")
 
+    def settle(self, klaus):
+        """The asking window passes with nothing felt: the held moment is written (B27b)."""
+        klaus.scratch.curr_time += emotions.MOMENT_WINDOW + SEC
+        with mock.patch.object(emotions, "cli"):
+            emotions.new_urges(klaus)
+
     def moments(self, klaus):
         return [e for e in emotions.mind(klaus).store.events(KLAUS) if e.get("source") == "moment"]
 
     def test_unfelt_talk_leaves_one_low_moment(self):
         klaus = make_persona(KLAUS)
         self.end(klaus)
+        self.settle(klaus)
         marks = self.moments(klaus)
         self.assertEqual(len(marks), 1, marks)
         ap = marks[0]["appraisal"]
@@ -104,9 +111,11 @@ class SceneEndedUnfeltTest(FreshMinds):
         self.end(klaus)
         klaus.scratch.curr_time = T0 + 6 * SEC * 30
         self.end(klaus)
+        self.settle(klaus)
         self.assertEqual(len(self.moments(klaus)), 1)
         klaus.scratch.curr_time = T0 + datetime.timedelta(hours=2)
         self.end(klaus)
+        self.settle(klaus)
         self.assertEqual(len(self.moments(klaus)), 2)
 
     def test_a_felt_talk_leaves_no_moment_record(self):
@@ -116,6 +125,7 @@ class SceneEndedUnfeltTest(FreshMinds):
                                        target=MARIA)], present={MARIA})
         klaus.scratch.curr_time = T0 + 5 * SEC
         self.end(klaus)
+        self.settle(klaus)
         self.assertEqual(self.moments(klaus), [])
 
     def test_own_lines_only_leave_nothing(self):
@@ -123,6 +133,7 @@ class SceneEndedUnfeltTest(FreshMinds):
         talking(klaus, MARIA, [[KLAUS, "Ben kampüse yürüyorum.", MARIA]])
         with mock.patch.object(emotions, "cli"):
             emotions.scene_ended(klaus, klaus.scratch.chat)
+        self.settle(klaus)
         self.assertEqual(self.moments(klaus), [])
 
 
