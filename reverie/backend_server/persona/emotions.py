@@ -184,8 +184,19 @@ _warned_events: set = set()
 # the label let four through). A different worry (money) still counts.
 LOW_WINDOW = datetime.timedelta(hours=3)
 LOW_OVERLAP = 0.2
+# "yok", "var", "gün", "hiç" are in every other low; with _shared's prefix rule "param yok,
+# kira günü yaklaşıyor" was the empty cafe ("kimse yok, gün boşa geçiyor"), inceleme-b28 #1
 _STOP = {"ve", "bu", "da", "de", "ama", "için", "diye", "beni", "bana", "çok", "biraz", "bir",
-         "gibi", "daha", "ile", "hâlâ", "the", "and", "is", "my", "me", "of"}
+         "gibi", "daha", "ile", "hâlâ", "yok", "var", "gün", "hiç", "the", "and", "is", "my",
+         "me", "of"}
+# The body's lows (hunger, tiredness, the toilet) come back as the body does: a third
+# hunger at dinner is no repeat of the morning's (inceleme-b28 #4)
+BODY_LOW_RE = re.compile(r"\baç\b|açlı|acık|yorgun|uykusuz|uykum|bitkin|tuvalet|sidik|mide")
+# A no-show filed about someone who was in our room within CAME_WITHIN is no no-show
+# (run 22, 20:41: "Isabella gelmedi" ten minutes after she handed over the cookies)
+CAME_WITHIN = datetime.timedelta(hours=1)
+# "Isabella (hâlâ) gelmedi", not "Klaus partiye kesin gelmedi" (he did not commit)
+_NO_SHOW = r"(?:(?:hâlâ|yine|henüz|bugün|bir türlü|de|da|\d\S*)\s+)?(?:gelmedi|uğramadı|gelmeyince)"
 # limbic weighs a feeling by valence and intensity both, so a mild worry (-0.3,
 # 0.4) left sadness at 0.03-0.06 and nobody below "sakin" after 11 bad things.
 # 1.5 still left Isabella "sakin" (p -0.084 against glum's -0.10) after an empty
@@ -259,17 +270,40 @@ def _low_repeat(persona, item, when):
         negative = False
     if item.get("target") or not negative:
         return ""
-    words = _words(" ".join(str(item.get("summary") or "").lower().split()))
-    today = [(t, w, felt) for t, w, felt in getattr(persona, "_low_recent", [])
-             if t.date() == when.date() and t <= when]
+    summary = " ".join(str(item.get("summary") or "").lower().split())
+    words = _words(summary)
+    # The window is hours (a low at 23:50 is still there at 00:30); the twice rule is today
+    recent = [(t, w, felt) for t, w, felt in getattr(persona, "_low_recent", [])
+              if t <= when and (when - t < LOW_WINDOW or t.date() == when.date())]
+    today = [x for x in recent if x[0].date() == when.date()]
     why = ""
-    if any(when - t < LOW_WINDOW and _like(words, w) for t, w, _ in today):
+    if any(when - t < LOW_WINDOW and _like(words, w) for t, w, _ in recent):
         why = "like a recent low feeling"
-    elif sum(1 for _, w, felt in today if felt and _like(words, w)) >= 2:
+    elif not BODY_LOW_RE.search(summary) \
+            and sum(1 for _, w, felt in today if felt and _like(words, w)) >= 2:
         why = "felt twice today already"
     # A dropped one still counts as felt within the window: the worry is still there
-    persona._low_recent = today + [(when, words, not why)]
+    persona._low_recent = recent + [(when, words, not why)]
     return why
+
+
+def _came_after_all(persona, item, when):
+    """Why a negative "X gelmedi" is false, or "": X was in our room within CAME_WITHIN
+    (Persona._seen_here). Run 22: Maria's wait caption outlived Isabella's visit and the
+    model filed the no-show at 20:41 (hakem-kosu22 #1)."""
+    try:
+        negative = float(item.get("valence") or 0) < 0
+    except (TypeError, ValueError):
+        negative = False
+    summary = " ".join(str(item.get("summary") or "").lower().split())
+    if not negative or not summary:
+        return ""
+    for name, seen in (getattr(persona, "_seen_here", None) or {}).items():
+        first = re.escape(str(name).split()[0].lower())
+        if when - seen <= CAME_WITHIN and re.search(
+                rf"\b{first}\S*\s+{_NO_SHOW}", summary):
+            return f"{name.split()[0]} came, in the room at {seen:%H:%M}"
+    return ""
 
 
 def _felt_lately(persona, item):
@@ -299,6 +333,9 @@ def _felt_lately(persona, item):
     recent = {k: t for k, t in getattr(persona, "_felt_recent", {}).items()
               if (k[3] == when.date() if k[0] == "day" else when - t < REPEAT_WINDOW)}
     persona._felt_recent = recent
+    came = _came_after_all(persona, item, when)
+    if came:
+        return came
     hit = next((k for k in keys if k in recent), None)
     if hit:
         return {"said": "same words within the hour", "event": "same event and target "

@@ -243,6 +243,38 @@ _PROMISE_STOP = {"ikra", "geti", "söz", "veri", "edey", "edec", "yapa", "heme",
                  "bira", "için", "sana", "bana", "seni", "beni", "kesi", "tama", "ayır", "bugü",
                  "yarı", "unut", "mera", "etme", "bir", "çok", "ben", "sen", "biz", "siz", "var",
                  "yok", "ama", "şey", "bunu", "şunu", "onu"}
+# A trip whose purpose is people (run 22, 15:00: "partiyi duyurmak amacıyla yurda, ortak
+# odaya gidiyor" waited 17 minutes at an empty table, Maria three doors away). Unnamed,
+# only telling or inviting: "kütüphaneye uğrayıp" is a place. Named, a visit too.
+PEOPLE_PURPOSE_RE = re.compile(r"duyur|davet|haber ver|haberdar|çağır", re.I)
+VISIT_PURPOSE_RE = re.compile(r"duyur|davet|haber ver|haberdar|çağır|uğra|ziyaret|görmeye",
+                              re.I)
+# What the clause after a name waits for: them coming (accusative, or their coming),
+# not what they bring ("Isabella'nın tabağını bekliyor" is money.py's food wait); a wait
+# going on, not "beklemeyi bırakıp" (stopped) or "bekleyip" (then something else)
+_WAIT_FOR = r"['’](?:y?[ıiuü]|n?[ıiuü]n\s+(?:gelmesini|gelişini|uğramasını))\s+"
+_WAITING = r"bekl(?:iyor|erken|emeye\s+devam\s+ediyor)\b"
+_FINITE_RE = re.compile(r"yor$")
+
+
+def _without_wait(caption, first):
+    """The caption with its wait for `first` taken out, or None if it waits for nobody.
+
+    "bilgisayarında oyun oynuyor, Isabella'nın gelmesini bekliyor" -> the game; "Klaus'u
+    beklerken kitap okuyor" -> the book; a caption that is only the wait -> "X ile vakit
+    geçiriyor" (they are here now). Run 22, 20:13-20:33 (hakem-kosu22 #1)."""
+    name = re.escape(first)
+    m = re.search(rf"\b{name}{_WAIT_FOR}{_WAITING}", caption or "", re.I)
+    if not m:
+        return None
+    if m.group(0).endswith("rken"):
+        out = caption[:m.start()] + caption[m.end():]
+    else:
+        rest = [c for c in re.split(r"\s*[,;]\s*", caption)
+                if c and not re.search(rf"\b{name}{_WAIT_FOR}{_WAITING}", c, re.I)]
+        out = ", ".join(rest) if rest and _FINITE_RE.search(rest[-1]) else \
+            f"{caption[:m.start()]}{first} ile vakit geçiriyor{caption[m.end():]}"
+    return " ".join(out.split()).strip(" ,;")
 
 
 def _low(text):
@@ -662,6 +694,10 @@ class Persona:
         self._in_room = self._people_in_room(maze, personas, personas_tile)
         self._in_building = self._people_in_room(maze, personas, personas_tile, building=True)
         self._in_sight = sorted({name for name, *_ in nearby_personas or []})
+        # Who was here when (emotions._came_after_all), and a wait for them is over
+        self._seen_here = {**(getattr(self, "_seen_here", None) or {}),
+                           **{name: curr_time for name in self._in_room}}
+        self._end_waits_for_present()
         # Since when each one here is here (an arrival: UnifiedPersonaClient._social_beat)
         together = getattr(self, "_together_since", None) or {}
         self._together_since = {name: together.get(name, curr_time)
@@ -800,6 +836,21 @@ class Persona:
 
         # Return with had_llm_call=True
         return (*self._walking_label(result, curr_tile, maze), True)
+
+    def _end_waits_for_present(self):
+        """A caption waiting for someone ends once they are here (in our room, or our
+        talk partner): it goes back to what we were doing (_without_wait).
+
+        Run 22: Maria's "bilgisayarında oyun oynuyor, Isabella'nın gelmesini bekliyor"
+        stayed through Isabella's knock, cookies and "İyi geceler" (20:28-20:31); at 20:41
+        she filed "Isabella gelmedi" (hakem-kosu22 #1)."""
+        s = self.scratch
+        here = set(getattr(self, "_in_room", None) or []) | ({s.chatting_with} - {None})
+        for name in sorted(here):
+            out = _without_wait(s.act_description or "", _first_name(name))
+            if out and out != s.act_description:
+                cli.print_info(f"  {self.name} stops waiting for {name}: they are here")
+                s.act_description = out
 
     def _say_goodbye(self, step_response, maze, personas, nearby_personas):
         """Only the line of this answer is new: the walk out stays and goes on now.
@@ -992,6 +1043,9 @@ class Persona:
                     self.scratch.planned_path = []
                     self.scratch.act_path_set = False
                 return None
+            if self._hearing_out():
+                # A line to us is still being said: stand and hear it out, the walk waits
+                return (self.scratch.curr_tile, curr_emoji, f"{curr_action} @ {curr_address}")
 
             # Check if there's a NEW person nearby we haven't acknowledged
             # This allows the LLM to decide whether to greet them or keep walking.
@@ -1060,6 +1114,10 @@ class Persona:
                 )
                 if self.scratch.planned_path:
                     return result
+
+            step = self._visit_on_arrival(maze, personas)
+            if step is not None:
+                return (step, curr_emoji, f"{curr_action} @ {curr_address}")
 
             if self._walk_is_over(maze) or self._waited_long():
                 return None
@@ -1132,6 +1190,70 @@ class Persona:
                 return step
             self._approaching = None
         return None
+
+    def _hearing_out(self) -> bool:
+        """Hushed while a line said to us is still being said (ReverieServer._give_the_floor,
+        LINE_TIME) and not yet asked about: a walker stops for it.
+
+        Run 22, 19:23:40: Klaus walked on to the kitchen under Maria's line, was out of
+        earshot the next step, the talk was dropped and he answered from his desk 33
+        minutes later (hakem-kosu22 #2). Walking up to the speaker goes on."""
+        s = self.scratch
+        if not getattr(self, "_hushed", False) or not s.chatting_with or not s.chat:
+            return False
+        last = s.chat[-1]
+        if not isinstance(last, (list, tuple)) or len(last) < 3 or last[0] == self.name \
+                or self.name not in str(last[2] or ""):
+            return False
+        if tuple(last[:2]) == getattr(self, "_prompted_for", None):
+            return False
+        return last[0] not in (getattr(self, "_walking_up", None),
+                               getattr(self, "_approaching", None))
+
+    def _visit_on_arrival(self, maze, personas):
+        """At the end of a trip whose purpose is people, the walk goes on to the nearest
+        awake one in the building (the ones it names first); the first step, or None.
+        Once per action; not on one's own toilet or bed trip, not to someone in the toilet.
+
+        Run 22, 15:00-15:17: Isabella went to the dorm "partiyi duyurmak amacıyla", sat at
+        the common room table "kimse gelir mi diye" with Maria streaming three doors away
+        (hakem-kosu22 #5). The trip's address becomes their room: arrived there, the walk
+        back to the common room table is no destination left to resume."""
+        s = self.scratch
+        desc = s.act_description or ""
+        if s.planned_path or s.chatting_with or getattr(self, "_approaching", None) \
+                or maze is None or not hasattr(maze, "address_tiles") or not s.curr_tile \
+                or not is_travel(desc) or getattr(self, "_visit_for", None) == s.act_start_time \
+                or needs.toilet_trip(desc, s.act_address or "") or needs.is_asleep(s, desc) \
+                or not self._at_destination(s.act_address or "", maze):
+            return None
+        here = [n for n in getattr(self, "_in_building", None) or [] if n in (personas or {})]
+        named = [n for n in here if re.search(rf"\b{re.escape(_first_name(n))}['’]", desc)
+                 and (_looks_for(n, desc) or VISIT_PURPOSE_RE.search(desc))]
+        targets = [n for n in named or (here if PEOPLE_PURPOSE_RE.search(desc) else [])
+                   if self._far_from(n, personas)
+                   and not self._toilet_note(n, personas, note=False)]
+        if not targets:
+            return None
+        self._visit_for = s.act_start_time
+        me = s.curr_tile
+
+        def gap(name):
+            t = personas[name].scratch.curr_tile
+            return max(abs(me[0] - t[0]), abs(me[1] - t[1]))
+
+        target = self._may_approach(min(targets, key=gap), personas)
+        if not target:
+            return None
+        step = self._approach(target, maze, personas)
+        if not s.planned_path:
+            self._approaching = None
+            return None
+        room = self._room(maze, personas[target].scratch.curr_tile)
+        if room[2]:
+            s.act_address = ":".join(room)
+        self._walk_over_for = s.act_start_time  # the arrival is next to them
+        return step
 
     def _action_still_in_progress(self) -> bool:
         """Check if current action duration hasn't elapsed."""
@@ -1430,6 +1552,11 @@ class Persona:
         hears = target in self._in_earshot(nearby_personas, maze, personas)
         near = hears and any(name == target and (rest[1] if len(rest) > 1 else 0) <= WALK_UP_RANGE
                              for name, *rest in nearby_personas or [])
+        if near and self.scratch.planned_path and not self._same_room(maze, personas, target):
+            # Across the corridor's edge is in earshot only where the walk ends: run 22,
+            # 19:23 Maria stopped in her doorway 2 tiles from Klaus walking on, his next
+            # step took him out of earshot and the talk was dropped (hakem-kosu22 #2)
+            near = False
         if not near and self.scratch.planned_path:
             return False
         repathed = getattr(self, "_repathed_to", None)
