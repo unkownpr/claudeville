@@ -55,6 +55,9 @@ UNANSWERED_OPEN = datetime.timedelta(minutes=5)
 # Same room and 2 tiles let 9 of 11 talks die within 100 s; a 5-tile cap
 # split the cafe counter from its tables (7-8 tiles).
 TOGETHER_OPEN = datetime.timedelta(minutes=10)
+# A silent pair is nudged at most this often: every walk or line reset the stretch
+# and the nudge came again ten minutes later, two LLM steps each (inceleme-b14 #5)
+SILENT_PAIR_COOLDOWN = datetime.timedelta(hours=1)
 # A line takes its time in the group: nobody answers before it is said (one
 # line per 10-second step made 7 lines in 60 s). Three steps a line.
 LINE_TIME = datetime.timedelta(seconds=30)
@@ -1702,18 +1705,25 @@ class ReverieServer:
         other for TOGETHER_OPEN without a word: the sitters' nudge, once per stretch.
 
         Run 14: Klaus sat 27 silent minutes at the cafe with Isabella and left without
-        a word; 12:17-12:27 the same.
+        a word; 12:17-12:27 the same. A pair is nudged at most once per
+        SILENT_PAIR_COOLDOWN; not one at work in their own place (the owner behind
+        her counter and a guest at a table), asleep or on the toilet.
         """
         now = self.curr_time
         maze = getattr(self, "maze", None)
         if not now or maze is None or not hasattr(maze, "access_tile"):
             return
         stretches = getattr(self, "_silent_pairs", None) or {}
+        nudged_at = {pair: at for pair, at in (getattr(self, "_pair_nudged_at", None)
+                                               or {}).items()
+                     if now - at < SILENT_PAIR_COOLDOWN}
         free = []
         for name in sorted(self.personas):
             s = self.personas[name].scratch
+            action = s.act_description or ""
             if s.chatting_with or s.conversation_group_id or needs.is_asleep(s) \
-                    or s.planned_path or needs.is_travel(s.act_description or ""):
+                    or s.planned_path or needs.is_travel(action) \
+                    or needs.toilet_trip(action, s.act_address or "") or self._at_work(s):
                 continue
             tile = self.personas_tile.get(name)
             if tile and Persona._room(maze, tile)[2]:
@@ -1724,11 +1734,21 @@ class ReverieServer:
                 if not (self._together([a, b]) and self._acquainted(a, b)):
                     continue
                 since, nudged = stretches.get((a, b), (now, False))
-                if not nudged and now - since >= TOGETHER_OPEN:
+                if not nudged and (a, b) not in nudged_at and now - since >= TOGETHER_OPEN:
                     self._nudge([a, b])
-                    nudged = True
+                    nudged, nudged_at[(a, b)] = True, now
                 live[(a, b)] = (since, nudged)
         self._silent_pairs = live
+        self._pair_nudged_at = nudged_at
+
+    @staticmethod
+    def _at_work(s) -> bool:
+        """Doing their job, or standing in a place they own (Isabella has no job words)."""
+        job = s.job or {}
+        if money._working(s, job, (s.act_description or "").lower()):
+            return True
+        address = s.act_address or ""
+        return any(owner == s.name and place in address for place, owner in money.OWNERS.items())
 
     def _acquainted(self, a, b) -> bool:
         """Has either talked with the other, or does one's own story name the other?"""

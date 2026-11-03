@@ -62,6 +62,8 @@ NOT_SERVED_YET_RE = re.compile(
     r"|\botur(un|sana)?\b|\bgeç(in)?\b|tuvalet|banyo|olunca|olduğunda|birazdan"
     # "Maria, kek hazır, şimdi gelir." and "kahveni galiba hiç getirememişim" (run 13)
     r"|\bşimdi\b|\bhemen\b|\bgel(ir|iyor)\b|getirem|getirmem|getirmedi"
+    # The aorist is a promise too: "Maria, kekten bir dilim getiririm." billed 20 TL
+    r"|getirir(im|iz)\b"
     # Setting it aside for later: "Kekten bir dilim ayırabilirim, yarısı senin sonuçta"
     # (run 14 billed 20 TL), "yarına saklarım", "bir tane bırakabilirim"
     r"|\b(ayır|bırak|sakla)\w*?([ae]bil|[ae]c[ae][kğ]|[ae]y[iı]m\b|r[ıi]m\b|r[ıi]z\b)"
@@ -80,6 +82,9 @@ NOT_TAKEN_RE = re.compile(r"\bbekl|sipariş|düşün|\bizl|\bwait|\border", re.I
 # getireyim mi?" was no service because of the question after it. In a question
 # only its last clause asks ("Kahven hazır, başka bir şey ister misin?").
 _SENTENCE_RE = re.compile(r"(?<=[.!?…])\s+")
+# Within a sentence a promise naming its own thing is dropped alone: "Buyur Klaus,
+# kahven, kek de birazdan gelir." serves the coffee (inceleme-b14 #6).
+_PART_RE = re.compile(r"\s*[,;]\s*")
 # A guest telling the owner they want nothing: "Teşekkürler, bir şey istemiyorum"
 # was nudged at for the whole visit. Not "rahatsız etmek istemiyorum".
 DECLINE_RE = re.compile(
@@ -218,9 +223,14 @@ def _visit(scratch, action, address):
 
 
 def _note_guest(scratch, visit, address, owners):
-    """Keep _guests up to date with this persona's stay (guest of someone else's place)."""
+    """Keep _guests up to date with this persona's stay (guest of someone else's place).
+
+    The entry lasts as long as the visit: a walk to the toilet or the counter inside
+    the place kept nothing of the serving, and the served coffee could not be drunk
+    (inceleme-b14 #1).
+    """
     here = None
-    if visit and _on_site(scratch):
+    if visit:
         here = next((place for place, owner in owners.items()
                      if place in address and owner != scratch.name), None)
     for place, guests in list(_guests.items()):
@@ -248,13 +258,29 @@ def _came_for(action):
     return "yemek"
 
 
+def _unpromised(clause):
+    """The clause without its promise parts, or '' when a promise in it names no thing
+    of its own (it is about the rest: "Maria, kek hazır, şimdi gelir")."""
+    if not NOT_SERVED_YET_RE.search(clause):
+        return clause
+    kept = []
+    for part in _PART_RE.split(clause):
+        if NOT_SERVED_YET_RE.search(part):
+            if not FOOD_THING_RE.search(part):
+                return ""
+            continue
+        kept.append(part)
+    return ", ".join(p for p in kept if p.strip())
+
+
 def _serving(text):
     """The clauses of a line or an action that hand something over ([] if none)."""
     out = []
     for clause in _SENTENCE_RE.split(text or ""):
         if clause.rstrip().endswith("?"):
             clause = clause.rsplit(",", 1)[0] if "," in clause else ""
-        if not clause.strip() or NOT_SERVED_YET_RE.search(clause):
+        clause = _unpromised(clause)
+        if not clause.strip():
             continue
         if SERVE_RE.search(clause) or (BUYUR_RE.search(clause) and SERVED_THING_RE.search(clause)) \
                 or ((READY_RE.search(clause) or HANDOVER_RE.search(clause))
@@ -465,8 +491,8 @@ def may_eat(scratch, kind, action=None, owners=None):
     if not place or not kind:
         return True
     action = getattr(scratch, "act_description", None) if action is None else action
-    if _counter_take((action or "").lower(), kind):
-        return True
+    if _counter_take((action or "").lower(), kind) or kind in _paid(scratch):
+        return True  # paid this visit: served, whatever the entry says now
     entry = (_guests.get(place) or {}).get(scratch.name)
     served = entry and entry.get("served")
     return bool(served and served["what"] != "nothing"

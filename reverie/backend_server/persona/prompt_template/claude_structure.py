@@ -852,9 +852,15 @@ yourself - you do not know this person unless they tell you who they are.
     # Isabella still asked "bir şey ister misin?")
     host = money.nothing_brought(scratch)
     if host:
+        # Not "serves here" while the owner is out (run 14: Isabella away 08:20-09:15)
+        place, owner = money._host(scratch)
+        away = getattr(_town.get(owner), "scratch", None)
+        if away is not None and place not in (getattr(away, "act_address", None) or ""):
+            where = f"{host} şu an burada değil; tezgâhtan kendin alabilirsin"
+        else:
+            where = f"{host} burada servis ediyor"
         nearby_lines.append(
-            f"- Önünde yiyecek ya da içecek yok, sana henüz bir şey getirilmedi "
-            f"({host} burada servis ediyor).")
+            f"- Önünde yiyecek ya da içecek yok, sana henüz bir şey getirilmedi ({where}).")
     nearby_str = "\n".join(nearby_lines) if nearby_lines else "(no one within talking range)"
 
     # Add "in sight" section if there are distant personas
@@ -2775,11 +2781,18 @@ def _errand_text(persona: Persona) -> str:
 
 
 def planned_with(scratch, name, now) -> list[dict]:
-    """Today's plan slots still ahead or under way naming `name` by first name:
-    [{with, task, start, end}]."""
+    """Today's plan slots still ahead or under way done together with `name`:
+    [{with, task, start, end}].
+
+    Together: "Klaus'la", "Klaus ile", "Klaus ve ...", or the name and "birlikte"/
+    "beraber". "Isabella'nın partisi için hediye almak" only mentions her and was
+    "Isabella'ya henüz sormadın" every step (inceleme-b14 #3).
+    """
     if not now or not name:
         return []
     first = re.escape(_first(name))
+    together = re.compile(rf"\b{first}(['’]?y?l[ae]\b|\s+ile\b|\s+ve\b)"
+                          r"|\b(birlikte|beraber)\b", re.I)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     now_min, end, out = now.hour * 60 + now.minute, 0, []
     for item in getattr(scratch, "f_daily_schedule", None) or []:
@@ -2787,7 +2800,7 @@ def planned_with(scratch, name, now) -> list[dict]:
             continue
         task, start = str(item[0]), end
         end += _to_int(item[1], 0)
-        if end > now_min and re.search(rf"\b{first}", task, re.I):
+        if end > now_min and re.search(rf"\b{first}", task, re.I) and together.search(task):
             out.append({"with": name, "task": task,
                         "start": midnight + datetime.timedelta(minutes=start),
                         "end": midnight + datetime.timedelta(minutes=end)})
@@ -3270,8 +3283,11 @@ def _already_done(scratch, task) -> str:
         if not (thing.search(task) and verb.search(task)):
             continue
         want = _objects(task, thing, verb)
+        # The action under way is not done yet: its slot read "(bugün 13:35'te yaptın)"
+        # from its first minute (inceleme-b14 #2)
+        current = getattr(scratch, "act_start_time", None)
         for when, what in getattr(scratch, "done_today", None) or []:
-            if not when or when.date() != now.date() or when > now \
+            if not when or when == current or when.date() != now.date() or when > now \
                     or not (thing.search(what) and verb.search(what)) or _NOT_DONE_RE.search(what):
                 continue
             got = _objects(what, thing, verb)

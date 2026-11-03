@@ -2179,15 +2179,21 @@ class Persona:
         about, or None: "Klaus, bu akşam oyun gecesine gelir misin?" against Maria's
         17:45 "Klaus ve arkadaşlarıyla oyun gecesi" (run 14: no hour, no place, so no
         appointment; she waited alone). Read on both sides: the hearer reads the
-        speaker's plan."""
+        speaker's plan.
+
+        Only an invitation, and only one that fits the slot by its day part or by a
+        word other than a place: "Maria, kafede bir şey daha ister misin?" against
+        "Maria ve Klaus'la kafede sohbet etmek" and a "Tamam" booked the evening
+        (inceleme-b14 #4)."""
         now = self.scratch.curr_time
         mine = speaker == self.name
         invitee = other if mine else self.name
         inviter = self if mine else _town.get(speaker)
         s = getattr(inviter, "scratch", None)
-        if s is None or not (_invites(text, invitee) or (MEET_RE.search(text) and "?" in text)):
+        if s is None or not _invites(text, invitee):
             return None
         skip = {_low(n.split()[0])[:4] for n in (speaker, other, self.name) if n}
+        skip |= {_low(w)[:4] for place in (*PLACE_KINDS, *sectors) for w in place.split()}
         part = _day_part(text)
         for plan in planned_with(s, invitee, now):
             hour = plan["start"].hour
@@ -2259,9 +2265,15 @@ class Persona:
         self._farewell_for = talk
         self._farewell_due = True
         names = " ve ".join(n.split()[0] for n in others)
+        spoke = {e[0] for e in s.chat or [] if e and e[0] != self.name} | recent
+        if was_with or set(others) & spoke:
+            note = f"Yola çıkmadan önce: {names} ile hâlâ konuşuyordun. Tek satırla vedalaş "
+        else:
+            # Only the owner, never spoken to: no "still talking" (inceleme-b14 #9)
+            note = (f"Yola çıkmadan önce: {_genitive(names)} yerinden çıkıyorsun; istersen "
+                    "ona tek satırla bir şey söyle ")
         self._notes = (getattr(self, "_notes", None) or []) + [
-            f"Yola çıkmadan önce: {names} ile hâlâ konuşuyordun. Tek satırla vedalaş "
-            "(social.conversation_line, continuing: true), sonra yürü."]
+            note + "(social.conversation_line, continuing: true), sonra yürü."]
         return True
 
     def _recent_talkers(self):
