@@ -645,8 +645,12 @@ def wake_for_scene(persona):
     s = persona.scratch
     if not when or not s.curr_time:
         return False
-    if s.curr_time - when > MOMENT_WINDOW or getattr(persona, "_moment_told", None) == when:
-        persona._scene_wake = None  # too late, or already asked in a step since
+    felt = getattr(persona, "_last_felt", None)
+    if s.curr_time - when > MOMENT_WINDOW or getattr(persona, "_moment_told", None) == when \
+            or (felt and felt[0] and felt[0] >= when):
+        # too late, already asked in a step since, or the scene's last step felt it
+        # (moment_line would say nothing: a wasted step, inceleme-b16 #3)
+        persona._scene_wake = None
         return False
     if getattr(s, "planned_path", None) or needs.is_asleep(s):
         return False  # walking off after it: asked on arrival

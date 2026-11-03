@@ -54,7 +54,9 @@ FOOD_THING_RE = re.compile(
     r"kahve|coffee|çay|\bsu\b|suyu|süt|americano|latte|espresso|kakao|meyve|tost|sandviç"
     r"|yoğurt|çorba|simit|börek|omlet|salata|makarna|kurabiye|kek|pasta|tatlı|yemeğ|yemek"
     r"|kahvalt|tabak|fincan|bardak", re.I)
-SERVED_THING_RE = re.compile(FOOD_THING_RE.pattern + "|hazır", re.I)
+# "Buyurun, Maria şekerli, Klaus sade." (run 13): how a coffee is had names it too
+SERVED_THING_RE = re.compile(FOOD_THING_RE.pattern + r"|hazır|sütlü|şekerli|\bsade\b|filtre",
+                             re.I)
 # "Tost ve sıcak sütün geldi": served, with a thing in it
 READY_RE = re.compile(r"\bgeldi\b", re.I)
 # "hazır" alone is ready at the counter, not handed over: "Bir dakika sabret, fincanın
@@ -71,10 +73,23 @@ NOT_SERVED_YET_RE = re.compile(
     r"|getirir(im|iz)\b"
     # Still to wait: "Bir dakika sabret", "biraz bekle" (not "beklettiğim için")
     r"|\bsabr(et|edin)\b|\bbekle(\b|yin\b|sene\b)|\bbir (dakika|saniye)\b"
+    # Ready later: "Kahve dönünce hazır olur", "Sandviç iki dakikaya hazır" (run 15,
+    # served while Isabella carried a coffee over; inceleme-b16 #4)
+    r"|\bdönünce\b|\b(iki|üç|beş|on|birkaç) dakika(ya)?\b|\bdakikaya\b|\bhazır olur\b"
+    # A reminder, not a handover: "fizik notlarını da getirmeyi unutma" (run 13)
+    r"|getirme(y[iı]|k)\b|\bunutma\b"
     # Setting it aside for later: "Kekten bir dilim ayırabilirim, yarısı senin sonuçta"
     # (run 14 billed 20 TL), "yarına saklarım", "bir tane bırakabilirim"
     r"|\b(ayır|bırak|sakla)\w*?([ae]bil|[ae]c[ae][kğ]|[ae]y[iı]m\b|r[ıi]m\b|r[ıi]z\b)"
     r"|\bwill\b|\bshall\b|\border", re.I)
+# A promise about the thing itself (set aside, ready later, still coming, future):
+# "Bu kek senin, yarına saklarım" stays a promise even with a handover word in it.
+# Other promise parts beside a handover are asides ("sakın şimdi kâğıda dönüşme").
+THING_PROMISE_RE = re.compile(
+    r"[ae]y[iı]m\b|[ae]c[ae](ğ|k)|olunca|olduğunda|birazdan|\bgel(ir|iyor)\b|getir"
+    r"|\bsabr(et|edin)\b|\bbekle|dakika|saniye|\bdönünce\b|\bhazır\b"
+    r"|\b(ayır|bırak|sakla)\w*?([ae]bil|[ae]c[ae][kğ]|[ae]y[iı]m\b|r[ıi]m\b|r[ıi]z\b)"
+    r"|\bwill\b|\bshall\b", re.I)
 # A guest taking it themselves at the counter ("tezgâhtan bir kurabiye alıyor",
 # "dolaptan bir sandviç alıp yiyor", "kendine bir kahve alıyor"), or eating there
 # ("tezgâhta sandviçini yiyor")
@@ -270,13 +285,22 @@ def _came_for(action):
 
 def _unpromised(clause):
     """The clause without its promise parts, or '' when a promise in it names no thing
-    of its own (it is about the rest: "Maria, kek hazır, şimdi gelir")."""
+    of its own (it is about the rest: "Maria, kek hazır, şimdi gelir"). Beside a part
+    handing it over, a promise part not about the thing is an aside and only it is
+    dropped ("Buyur Klaus, sandviçin hazır, sakın şimdi kâğıda dönüşme" was thrown
+    away whole, inceleme-b16 #2)."""
     if not NOT_SERVED_YET_RE.search(clause):
         return clause
+    parts = [(part, bool(NOT_SERVED_YET_RE.search(part))) for part in _PART_RE.split(clause)]
+    # A treat word is no handover: "Sandviç ikram, birazdan gelir" is still coming
+    handing = any(not promise and (BUYUR_RE.search(part) or HANDOVER_RE.search(part)
+                                   or (SERVE_RE.search(part) and not GIFT_RE.search(part)))
+                  for part, promise in parts)
     kept = []
-    for part in _PART_RE.split(clause):
-        if NOT_SERVED_YET_RE.search(part):
-            if not FOOD_THING_RE.search(part):
+    for part, promise in parts:
+        if promise:
+            if not FOOD_THING_RE.search(part) \
+                    and (not handing or THING_PROMISE_RE.search(part)):
                 return ""
             continue
         kept.append(part)

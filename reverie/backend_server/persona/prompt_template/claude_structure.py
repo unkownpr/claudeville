@@ -1405,7 +1405,8 @@ def parse_step_response(
         # Parse event triple
         event_data = action_data.get("event", [persona_name, "is", "idle"])
         if len(event_data) >= 3:
-            event = (str(event_data[0]), str(event_data[1]), str(event_data[2]))
+            # The subject is always the persona: the ghost purge keys on its name
+            event = (persona_name, str(event_data[1]), str(event_data[2]))
         else:
             event = (persona_name, "is", "idle")
 
@@ -3348,8 +3349,10 @@ _STOP = {"için", "sonra", "biraz", "daha", "yeni", "tekrar", "bütün", "bugün
 
 # A word of one's own lines in this talk (5+ letters, by its first 5 letters) said in
 # this many lines is named in the talk context (run 15: "kuantum" in 60% of Maria's
-# lines). Everyday words are not counted.
-REPEAT_LINES = 3
+# lines). Everyday words are not counted, nor the menu, "hazır" or a kind of place:
+# at 3 lines the cafe owner was told "sandviç", "kahve", "hazır" and "parti" in 80 of
+# 281 prompt-steps of run 15 and "kuantum" in 8 (inceleme-b16 #1).
+REPEAT_LINES = 4
 _REPEAT_WORD_RE = re.compile(r"\w{5,}")
 _REPEAT_STOP = {w[:5] for w in (
     "şimdi tamam değil sonra belki çünkü güzel harika bence kadar zaten burada orada "
@@ -3364,7 +3367,7 @@ _REPEAT_STOP = {w[:5] for w in (
 
 def _repeated_words(lines, name) -> list[tuple[str, int]]:
     """[(word, lines)] for words `name` keeps using in these talk lines, most first."""
-    from persona.persona import _low  # persona.persona imports this module
+    from persona.persona import PLACE_KIND_RE, _low  # persona.persona imports this module
 
     names = {_low(part)[:5] for entry in lines or [] if entry for part in
              str(entry[0]).split()} | {_low(part)[:5] for n in _town for part in n.split()}
@@ -3375,7 +3378,8 @@ def _repeated_words(lines, name) -> list[tuple[str, int]]:
         stems = set()
         for word in _REPEAT_WORD_RE.findall(_low(str(entry[1]))):
             stem = word[:5]
-            if stem in _REPEAT_STOP or stem in names or word.isdigit():
+            if stem in _REPEAT_STOP or stem in names or word.isdigit() or stem == "hazır" \
+                    or money.FOOD_THING_RE.search(word) or PLACE_KIND_RE.match(word):
                 continue
             stems.add(stem)
             forms.setdefault(stem, {}).setdefault(word, 0)
