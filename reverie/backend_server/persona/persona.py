@@ -120,9 +120,15 @@ DECLINE_RE = re.compile(r"\b(gelemem|gelemeyece(ğim|ğiz)|olmaz|maalesef|hayır
 MAYBE_RE = re.compile(r"\b(belki|bakarız|bakalım|emin değilim|söz veremem|maybe)", re.I)
 # Run 17, 18:57: "Bu gece oyun yok, belki yarın" called the game off; Maria's and
 # Isabella's evening plans stayed on and Isabella felt "Maria gelmedi" at 19:50
+# inceleme-b20 #3: not a confirmation ("Planda değişiklik yok", "Başka planım yok",
+# "Partide sorun yok", "Film iptal değil", "Oyunu iptal etmeyelim")
+_NOT_CANCEL = r"(?!\s+(değil|etme(?!k|li)|ed(ilme|eme)))"
 CANCEL_RE = re.compile(
-    r"\b(oyun|buluşma|plan|parti|film|maç)\w*\s+(\w+\s+)?(yok|iptal)\b"
-    r"|\biptal (et|ed|oldu)\w*|\bgelemeyece(ğim|ğiz)\b|\bertele(yelim|dim|mek zorunda)", re.I)
+    r"(?<!başka\s)(?<!hiçbir\s)\b(oyun|buluşma|plan|parti|film|maç)\w*\s+"
+    rf"(?!(değişiklik|sorun|sıkıntı|problem|dert)\w*\s)(\w+\s+)?(yok|iptal)\b{_NOT_CANCEL}"
+    r"|\biptal (et(?!me(?!k|li))|ed(?!ilme|eme)|oldu)\w*|\bertele(yelim|dim|mek zorunda)", re.I)
+# "Gelemeyeceğim diye korkuyordum ama geldim": only with today or an hour in the sentence
+CANT_COME_RE = re.compile(r"\bgelemeyece(ğim|ğiz)\b", re.I)
 TODAY_RE = re.compile(r"\bbu (gece|akşam)|\bbugün", re.I)
 # "Yarın geleceğim" was "henüz cevap vermedi" (run 11: a false anticipation at 16:49)
 ACCEPT_RE = re.compile(r"\b(tamam|olur|gelirim|uğrarım|tabii|tabi|memnuniyetle|kesinlikle"
@@ -418,6 +424,7 @@ from persona.prompt_template.claude_structure import (
     in_talk_with,
     note_told,
     open_evening,
+    ordered_at,
     planned_with,
     unasked_plans,
 )
@@ -440,6 +447,24 @@ def _seeks(name, description):
                   rf"{SEEKS_TR}", description, re.I))
 
 
+# Someone looked for with no plan behind it: the name itself takes the case, "Klaus'a
+# uğrayıp", "Klaus'un odasına", "Maria'yı arıyor". inceleme-b20 #2: run 15, Maria 19:12
+# "Klaus gelmeyince odasına dönüp ..." walked to Klaus's room, not to hers; nor "Klaus'un
+# bahsettiği makaleyi arıyor" (his article) or "Klaus'la birlikte mutfağa gidip" (with him).
+_TO_VERB = r"(gid|git|uğra|yaklaş|doğru)"
+_SEEK_VERB = rf"({_TO_VERB}|bul|ar(ıyor|ayıp|amaya))"
+
+
+def _looks_for(name, description):
+    """Does the action go to `name` by a case on the name (to them, their room or door)?"""
+    n = rf"\b{re.escape(name.split()[0])}['’]"
+    words = rf"(,?(\s+{_WORD}){{0,2}}?,?\s+)"
+    return any(re.search(p, description or "", re.I) for p in (
+        rf"{n}y?[ae]\b{words}{_TO_VERB}",  # dative: "Klaus'a uğrayıp"
+        rf"{n}n?[ıiuü]n\s+(odasına|kapısın[aı]|yanına|masasına)",  # "Klaus'un odasına"
+        rf"{n}y?[ıiuü]\b{words}{_SEEK_VERB}"))  # accusative: "Maria'yı arıyor"
+
+
 def _seen_activity(nearby_personas):
     """(name, activity_key) pairs; distance is dropped so moving doesn't count as new."""
     return {(name, activity) for name, activity, *_ in nearby_personas}
@@ -451,6 +476,7 @@ class Persona:
         # <name> is the full name of the persona. This is a unique identifier for
         # the persona within Reverie.
         self.name = name
+        needs.RESIDENTS.add(str(name).split()[0])  # who "X yemeğini yerken" may name
 
         # PERSONA MEMORY
         # If there is already memory in folder_mem_saved, we load that. Otherwise,
@@ -1314,9 +1340,13 @@ class Persona:
         )
         if hears and in_talk_with(self.scratch, target) \
                 and target in {guest for guest, _ in money.unserved(self.scratch)}:
-            # Run 17, 09:45: the walk-up to a guest five lines into the talk, "Hoş geldin"
-            self._arrival_context += (f" {_first_name(target)} ile zaten konuşuyorsunuz, "
-                                      "selamlaştınız; siparişini henüz sormadın.")
+            # Run 17, 09:45: the walk-up to a guest five lines into the talk, "Hoş geldin";
+            # an order already taken is no "not asked" (inceleme-b20 #4)
+            asked = ordered_at(self.scratch, target)
+            self._arrival_context += (
+                f" {_first_name(target)} ile zaten konuşuyorsunuz, selamlaştınız; "
+                + (f"{asked}, ona henüz servis etmedin." if asked
+                   else "siparişini henüz sormadın."))
         question = getattr(self, "_seek_question", None)
         self._seek_question = None
         if hears and question and question[0] == target:
@@ -2270,8 +2300,9 @@ class Persona:
                     # What they said, for the day's ledger ("Yarın geleceğim")
                     inv["reply"], inv["replied_at"] = " ".join(text.split()), now
                     answering = True
-            if not to or self.name in to:
+            if self.name in to:  # a line to the group calls off nobody's (inceleme-b20 #10)
                 self._cancel_appointment(text, speaker)
+            if not to or self.name in to:
                 self._note_appointment(text, speaker, speaker)
             if (not to or self.name in to) and THANKS_RE.search(text):
                 self._keep_promises(text, [speaker], THANKS_RE)
@@ -2397,9 +2428,14 @@ class Persona:
         now = s.curr_time
         if not now or not other or not text:
             return None
-        said = [x for x in re.findall(r"[^.!?]+[.!?]*", text)
-                if CANCEL_RE.search(x) and not QUESTION_RE.search(x)
-                and (TODAY_RE.search(x) or not LATER_DAY_RE.search(x[:CANCEL_RE.search(x).start()]))]
+        def cancels(x):
+            hit = CANCEL_RE.search(x) or (
+                (TODAY_RE.search(x) or APPOINTMENT_RE.search(x) or DAY_PART_RE.search(x))
+                and CANT_COME_RE.search(x))
+            return hit and not QUESTION_RE.search(x) and (
+                TODAY_RE.search(x) or not LATER_DAY_RE.search(x[:hit.start()]))
+
+        said = [x for x in re.findall(r"[^.!?]+[.!?]*", text) if cancels(x)]
         if not said:
             return None
         found = None
@@ -2630,7 +2666,7 @@ class Persona:
         # Anyone else the action looks for in the building: to them, not to the room the
         # action names (run 17: Klaus on the sofa, Maria in the kitchen 10 tiles away)
         for name in here:
-            if _seeks(name, description) and self._far_from(name, personas):
+            if _looks_for(name, description) and self._far_from(name, personas):
                 return self._may_approach(name)
         return None
 

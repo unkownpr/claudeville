@@ -368,7 +368,7 @@ def _serving(text, handing=False):
 # A price the owner names: "Sandviç 25 lira" (run 17: said twice, the till took 60 twice,
 # "60 lira mı verdin?"). Kept for this visit's guest and billed instead of PRICES when
 # within PRICE_RANGE of the usual price.
-PRICE_RE = re.compile(r"\b(\d{1,4})\s*(?:lira\b|tl\b|₺)", re.I)
+PRICE_RE = re.compile(r"\b(\d{1,4})\s*(?:lira\w*|tl\b|₺)", re.I)  # "25 liraya", "25 lirayı"
 PRICE_RANGE = (0.3, 2.0)
 
 
@@ -616,6 +616,11 @@ def _counter_take(action, kind):
     return bool(COUNTER_TAKE_RE.search(action) or (kind and AT_COUNTER_RE.search(action)))
 
 
+# Food the guest brought is their own: eaten, never billed, never "waiting" for it
+# (inceleme-b20 #5: "evden getirdiği sandviçi yiyor" became "sandviçini bekliyor")
+BROUGHT_RE = re.compile(r"\bevden\b|termos|(yanında|kendi) getirdiği|çantasından", re.I)
+
+
 def may_eat(scratch, kind, action=None, owners=None):
     """Eating or drinking `kind` here relieves hunger and is billed.
 
@@ -627,8 +632,9 @@ def may_eat(scratch, kind, action=None, owners=None):
     if not place or not kind:
         return True
     action = getattr(scratch, "act_description", None) if action is None else action
-    if _counter_take((action or "").lower(), kind) or kind in _paid(scratch):
-        return True  # paid this visit: served, whatever the entry says now
+    if _counter_take((action or "").lower(), kind) or kind in _paid(scratch) \
+            or BROUGHT_RE.search(action or ""):
+        return True  # paid this visit (served, whatever the entry says now), or brought
     entry = (_guests.get(place) or {}).get(scratch.name)
     served = entry and entry.get("served")
     return bool(served and served["what"] != "nothing"
@@ -700,6 +706,8 @@ def _hold_caption(scratch, guest, owners):
             scratch.act_description = held[1]  # served now: the meal as decided
             guest.pop("held_caption")
         return
+    if held and (is_travel(scratch.act_description or "") or not _on_site(scratch)):
+        return  # a walk in between: the wait comes back on arrival (inceleme-b20 #6)
     guest.pop("held_caption", None)
     kind = _unserved_kind(scratch, owners)
     if kind:
@@ -754,6 +762,8 @@ def _pay(scratch, action, owners):
     # As written: a name before "yerken" is someone else's meal (needs._own_meal)
     kind = hunger_kind(scratch.act_description or action) or (
         "drink" if _matches(COFFEE_WORDS, action) and EATING_NOW_RE.search(action) else None)
+    if kind and BROUGHT_RE.search(action):
+        return  # brought from home: their own, not billed
     if guest is not None and _counter_take(action, kind):
         # "tezgâhtan bir kurabiye alıyor": bought at the counter, then eaten
         what = _named(action)

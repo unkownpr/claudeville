@@ -125,6 +125,8 @@ NIGHT_SLEEP_MIN = 180  # minutes; shorter lying down in the day is a nap
 # Maria (01-09) "yatağına uzanıp uykuya dalıyor" at 22:47 for 120 min had no dream
 FALLS_ASLEEP_RE = re.compile(r"uykuya dal|uyuyakal|yatağ(a|ına)\s+(uzanıp|girip)\s+uyu", re.I)
 LATE_EVENING_HOUR, EARLY_MORNING_HOUR = 21, 5
+IN_BED_RE = re.compile(r"yata[kğ]", re.I)
+FALLS_ASLEEP_MIN = 60  # dozing off outside bed is the night only this long
 # Eyes closed in bed (in the sleep hours) is sleep; with a phone or a book it is not.
 # "yatağına uzanıp" counted as awake and Klaus lay in bed for 1.5 h without resting.
 RESTING_RE = re.compile(
@@ -167,15 +169,24 @@ def is_travel(description):
 # "Maria ile yerken" nor "Isabella'nın getirdiği tostu yerken" (a genitive); without a
 # name it is one's own ("tostunu yerken telefonuna bakıyor" still eats).
 _OTHERS_MEAL_RE = re.compile(
-    r"\b(?P<name>[A-ZÇĞİÖŞÜ]\w*)\s+(?!ile\b|ve\b|için\b)(?:\w+\s+){0,2}?yerken\b")
+    r"\b(?P<name>[A-ZÇĞİÖŞÜ]\w*)(?=\s+(?!ile\b|ve\b|için\b)(?:\w+\s+){0,2}?yerken\b)")
 _NOT_A_NAME = MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WORDS + (
     "akşam", "öğle", "sabah", "gece")
+# The town's first names, filled by Persona.__init__. inceleme-b20 #1: "Mutfakta
+# yemeğini yerken", "Simidini yerken" read the first word as a name (not fed, not
+# billed). Empty (no server, as in most tests): any capitalised word but a meal word.
+RESIDENTS: set[str] = set()
+
+
+def _is_name(word):
+    if RESIDENTS:
+        return word in RESIDENTS
+    return not matches(_NOT_A_NAME, word.lower())
 
 
 def _own_meal(action):
     """The action without a "yerken" that is someone else's meal (a name before it)."""
-    other = _OTHERS_MEAL_RE.search(action)
-    if other and not matches(_NOT_A_NAME, other.group("name").lower()):
+    if any(_is_name(m.group("name")) for m in _OTHERS_MEAL_RE.finditer(action)):
         return re.sub(r"\byerken\b", "", action, flags=re.I)
     return action
 
@@ -542,8 +553,11 @@ def is_night_sleep(scratch, description, minutes):
     if (minutes or 0) >= NIGHT_SLEEP_MIN or in_sleep_hours(scratch):
         return True
     hour = scratch.curr_time.hour if scratch.curr_time else 12
+    # In bed, or an hour or more: "koltukta uyuyakalıyor" for 20 min at 21:30 is a doze
+    # (inceleme-b20 #8: it dreamt and compacted, the bed at 23:00 compacted again)
     return bool(FALLS_ASLEEP_RE.search(description or "")) and (
-        hour >= LATE_EVENING_HOUR or hour < EARLY_MORNING_HOUR)
+        hour >= LATE_EVENING_HOUR or hour < EARLY_MORNING_HOUR) and (
+        bool(IN_BED_RE.search(description or "")) or (minutes or 0) >= FALLS_ASLEEP_MIN)
 
 
 def urgent(scratch):

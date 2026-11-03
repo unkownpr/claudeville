@@ -466,6 +466,13 @@ def _order_thing(entry) -> str:
     return "bir şey"
 
 
+def ordered_at(scratch, guest) -> str:
+    """ "17:14'te sandviç istedi": the guest's order in this owner's place, else ''."""
+    entry = money.guests_here(scratch).get(guest) or {}
+    asked = entry.get("order_at")
+    return f"{_at_clock(asked)} {_order_thing(entry)} istedi" if asked else ""
+
+
 def _eating_now(guest_scratch) -> str:
     """ "şu an yiyor, " / "şu an içiyor, " from the guest's action now, else ''."""
     kind = needs.hunger_kind(getattr(guest_scratch, "act_description", None) or "")
@@ -907,24 +914,28 @@ yourself - you do not know this person unless they tell you who they are.
                 "hâlâ bekliyor; ona henüz servis etmedin.")
             continue
         if guest in talking_to:
-            # Run 17, 09:45: "Hoş geldin Maria!" as the talk's 6th line
+            # Run 17, 09:45: "Hoş geldin Maria!" as the talk's 6th line; 17:15-17:23 an
+            # order taken at 17:14 was "Siparişini henüz sormadın" (inceleme-b20 #4)
+            order = (f"{_at_clock(asked)} {_order_thing(guests[guest])} istedi" if asked
+                     else "Siparişini henüz sormadın")
             nearby_lines.append(
                 f"- {guest} masada oturuyor; onunla zaten konuşuyorsunuz, selamlaştınız. "
-                f"Siparişini henüz sormadın, ona henüz servis etmedin.")
+                f"{order}, ona henüz servis etmedin.")
             continue
         # A rough wait, not a counter: "Dört dakikadır oturuyorsun" (run 16) was the clock
         minutes = (scratch.curr_time - since).total_seconds() / 60
         how_long = "az önce geldi ve" if minutes < money.SERVE_WALK_UP else "bir süredir"
         nearby_lines.append(
             f"- {guest} {how_long} masada oturuyor, ona henüz servis etmedin.")
+    ask = ("serve what they asked for" if all(
+        (guests.get(g) or {}).get("order_at") for g, _ in waiting)
+        else "ask what they would like and serve it")
     if waiting and len(talking_to) == len(waiting):
-        nearby_lines.append(
-            "  (You are already talking with them: ask in this talk what they would like "
-            "and serve it.)")
+        nearby_lines.append(f"  (You are already talking with them: in this talk, {ask}.)")
     elif waiting:
         nearby_lines.append(
             "  (They are already here in your place: waiting for them to come makes no "
-            "sense. Go over, ask what they would like and serve it.)")
+            f"sense. Go over, {ask}.)")
     # Klaus came for dinner and got coffee; the "unserved" note had closed on it.
     # Not within SERVED_NO_OFFERS of a serving: Isabella's 65 lines were mostly
     # offers ("ister misin" x8); once a visit, a nudge to talk about something else.
@@ -1770,12 +1781,17 @@ class UnifiedPersonaClient:
             if not a.get("met") and not a.get("cancelled") and a["at"].date() == now.date() \
                     and a["at"] - SOLO_PLOT_AHEAD <= now <= a["at"] + APPOINTMENT_LATE:
                 return True
+        # The walk's caption holds only where it was going: a walk that got no path
+        # held it for its whole length (inceleme-b20 #7)
         if not getattr(s, "planned_path", None) and (
                 getattr(p, "_walked_at", None) == now
-                or needs.is_travel(getattr(s, "act_description", None) or "")):
+                or (getattr(s, "on_site", True)
+                    and needs.is_travel(getattr(s, "act_description", None) or ""))):
             return True
+        # Up to APPOINTMENT_LATE into the slot, not to its end: Maria's 19:14-23:00 game
+        # held 16:14-23:00 (run 17: 3 of 9 compactions at the 175K ceiling)
         return any(not plan.get("open") and plan["start"].hour >= EVENING_FROM_HOUR
-                   and now >= plan["start"] - UNASKED_AHEAD
+                   and plan["start"] - UNASKED_AHEAD <= now <= plan["start"] + APPOINTMENT_LATE
                    for plan in unasked_plans(s, [n for n in _town if n != p.name]))
 
     def _social_beat(self, now, answer="") -> bool:
