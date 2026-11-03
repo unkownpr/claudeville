@@ -142,6 +142,12 @@ TR_EVENTS = {
     # English labels limbic has no word for (run 9: "no limbic mapping")
     "doubt": "worry", "şüphe": "worry", "kuşku": "worry", "encounter": "attention",
     "karşılaşma": "attention", "pleasure": "joy", "zevk": "joy", "keyif": "joy",
+    # run 11: six more labels limbic had no word for
+    "teasing": "joy", "takılma": "joy", "forgetting": "guilt", "unutkanlık": "guilt",
+    "dismissal": "rejection", "geri çevrilme": "rejection", "setback": "disappointment",
+    "aksilik": "disappointment", "romance": "attraction", "romantizm": "attraction",
+    "self-doubt": "worry", "self_doubt": "worry", "self doubt": "worry",
+    "kendinden şüphe": "worry",
 }
 KNOWN_EVENTS = set(TR_EVENTS.values()) | {
     "praise", "insult", "success", "failure", "loss", "worry", "joke", "rejection", "rebuff",
@@ -157,8 +163,15 @@ EVENT_HINTS = {
 }
 # Hints of the label as written, before it became limbic's word: a doubt is a
 # worry about oneself (Klaus doubting his own paper)
-LABEL_HINTS = {"doubt": {"agency": "self"}, "şüphe": {"agency": "self"},
-               "kuşku": {"agency": "self"}}
+_SELF, _TEASE = {"agency": "self"}, {"agency": "other", "humor": 0.4}
+_ROMANCE, _DISMISS = {"agency": "other", "romance": 0.6}, {"agency": "other", "rebuff": True}
+LABEL_HINTS = {"doubt": _SELF, "şüphe": _SELF, "kuşku": _SELF,
+               # run 11: teasing and romance come from someone else, forgetting and
+               # self-doubt from oneself, a dismissal is someone pulling back
+               "teasing": _TEASE, "takılma": _TEASE, "romance": _ROMANCE,
+               "romantizm": _ROMANCE, "dismissal": _DISMISS, "geri çevrilme": _DISMISS,
+               "forgetting": _SELF, "unutkanlık": _SELF, "self-doubt": _SELF,
+               "self_doubt": _SELF, "self doubt": _SELF, "kendinden şüphe": _SELF}
 _warned_events: set = set()
 
 # Target-less low moods are one family: "the cafe is empty" came back seven

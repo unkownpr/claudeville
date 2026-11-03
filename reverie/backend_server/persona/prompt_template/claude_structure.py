@@ -118,12 +118,20 @@ LEDGER_LINE_CHARS = 120
 TODAY_LINES = 5
 TODAY_LINE_CHARS = 100
 PROMISE_REMIND = datetime.timedelta(minutes=30)  # an open promise is recalled once
+# An agreed meeting is on the mind from this long before until this long after it
+APPOINTMENT_AHEAD = datetime.timedelta(minutes=30)
+APPOINTMENT_LATE = datetime.timedelta(minutes=45)
+# The ledger's own lines (servings, kept promises, invitation answers) stay this short
+LEDGER_NEW_CHARS = 100
 # A talk member is not compacted while the talk is alive, within this long of
 # its last line (compactions at 10:42 and 12:37 fell inside 20-minute scenes),
 # and only this far over the limit: a talk adds ~3K tokens a call, so 40K of slack
 # ran into the CLI's own compaction (which drops the ledger and the last talks).
 COMPACTION_QUIET = datetime.timedelta(minutes=5)
 COMPACTION_DEFER_TOKENS = 12_000
+# ... and while someone of a talk this recent is still in the room (or a guest sits
+# in the owner's place), up to the same ceiling
+COMPANY_TALK_WITHIN = datetime.timedelta(hours=1)
 # The "already shopped here" note waits this long after the purchase (still at the till)
 SHOPPED_QUIET = datetime.timedelta(minutes=10)
 # What a compaction replays: the summary (capped), the day's ledger, the last 3 talks
@@ -151,6 +159,9 @@ ERRAND_THINGS = {"balon": "balon", "balloon": "balon", "süs": "süs", "dekor": 
                  "decoration": "süs", "kurdele": "kurdele", "malzeme": "malzeme",
                  "material": "malzeme", "supplies": "malzeme"}
 ERRAND_RE = re.compile("(" + "|".join(ERRAND_THINGS) + ")", re.I)
+# A plan slot or goal that buys them ("balon ve kalp süslerini sipariş ediyor")
+BUY_TASK_RE = re.compile(r"sipariş|satın al|alışveriş|\bal(ıyor|mak|acak|ıp)\b|\bbuy|\border"
+                         r"|purchas", re.I)
 # _day_visitors: at most this many visits a person; a payment this close to a
 # visit belongs to it, and a visit seen this recently is still on
 VISITS_SHOWN = 4
@@ -348,6 +359,35 @@ def _own_life_lines(scratch) -> str:
     return "\n".join(lines)
 
 
+def _paid_after(scratch, guest, since):
+    """'60 TL' the guest paid this owner from `since` on (the till's ledger), or ''."""
+    for t, text in getattr(scratch, "money_ledger", None) or []:
+        paid = re.match(rf"{re.escape(guest)} paid you (\d+) TL", text or "")
+        if paid and t and since and t >= since - datetime.timedelta(minutes=1):
+            return f"{paid.group(1)} TL"
+    return ""
+
+
+def _guest_states(scratch) -> list[str]:
+    """'Maria: 11:37 servis edildi ("Buyur Maria, …"), 60 TL ödedi' for each guest here."""
+    out = []
+    for guest, entry in sorted(money.guests_here(scratch).items()):
+        served = entry.get("served")
+        since = entry.get("since")
+        if not served:
+            came = f"saat {since:%H:%M} geldi, " if since else ""
+            out.append(f"{_first(guest)}: {came}henüz servis edilmedi")
+        elif served.get("what") == "nothing":
+            out.append(f"{_first(guest)}: bir şey istemedi")
+        else:
+            when = served.get("at")
+            paid = _paid_after(scratch, guest, when or since)
+            state = "ikram" if served.get("gift") else (
+                f"{paid} ödedi" if paid else "henüz ödemedi")
+            out.append(f"{_first(guest)}: {f'{when:%H:%M} ' if when else ''}servis edildi, {state}")
+    return out
+
+
 def _people_here(present) -> str:
     """'Klaus Mueller (eat lunch)' for each (name, activity, ...) tuple."""
     out = []
@@ -407,13 +447,15 @@ def build_initial_prompt(
         summary = compaction_summary.strip()
         if len(summary) > SUMMARY_MAX_CHARS:
             summary = summary[:SUMMARY_MAX_CHARS - 1] + "…"
+        guests = _guest_states(scratch)
+        guests_line = f"\nMisafirlerin şu an: {'; '.join(guests)}." if guests else ""
         memory_section = f"""
 === YOUR MEMORIES ===
 {summary}
 {ledger_section}{talks_section}
 === RIGHT NOW ===
 You wrote these memories a little while ago; what is around you now counts more.
-{f"People with you right now: {people}." if people else "Nobody else is with you right now."}
+{f"People with you right now: {people}." if people else "Nobody else is with you right now."}{guests_line}
 """
     else:
         # Get recent important memories for fresh session
@@ -659,7 +701,8 @@ def build_step_prompt(
     if urges:
         feel_str += "\nUrges:\n" + "\n".join(f"- {u}" for u in urges)
     on_mind = [x for x in (emotions.moment_line(persona), _shopped_here(scratch))
-               + tuple(_promise_lines(scratch)) + tuple(_evening_lines(persona)) if x]
+               + tuple(_promise_lines(scratch)) + tuple(_appointment_lines(persona))
+               + tuple(_evening_lines(persona)) if x]
     mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
                     if on_mind else "")
     today = today_so_far(persona)
@@ -754,7 +797,8 @@ yourself - you do not know this person unless they tell you who they are.
     goals = getattr(scratch, "daily_req", None) or []
     if goals:
         # The day's own goals were only ever written to memory, never seen again
-        schedule_str += "\nYour goals for today:\n" + "\n".join(f"- {g}" for g in goals[:6])
+        schedule_str += "\nYour goals for today:\n" + "\n".join(
+            f"- {g}{_already_bought(scratch, g)}" for g in goals[:6])
 
     # Conversation context if active
     convo_section = ""
@@ -862,7 +906,17 @@ You can hear this conversation. If socially appropriate, you may join by:
             and getattr(persona, "_wait_told", None) != scratch.act_start_time):
         waited = int((scratch.curr_time - scratch.act_start_time).total_seconds() // 60)
 
-    if getattr(persona, "_was_walking", False) and getattr(scratch, "on_site", True) is False:
+    passing = getattr(persona, "_appointment_passing", None)
+    persona._appointment_passing = None
+    if passing and getattr(persona, "_was_walking", False):
+        # 17:06: Maria and Klaus crossed in the street on the way to their 17:00
+        # meeting, both kept walking and it was never mentioned
+        decision_guidance = f"""
+=== DECISION ===
+Yolda randevun olan {_first(passing['with'])} yanından geçiyor (randevu saat \
+{passing['at']:%H:%M}, {passing['place']}). Onu görmezden gelip yürüme: selam ver, \
+randevuyu konuş ya da birlikte gidin."""
+    elif getattr(persona, "_was_walking", False) and getattr(scratch, "on_site", True) is False:
         # Asked mid-walk, Klaus turned back to the sofa twice ("this room won't let me go")
         decision_guidance = f"""
 === DECISION ===
@@ -1455,7 +1509,8 @@ class UnifiedPersonaClient:
         s = getattr(self.persona, "scratch", None)
         now = getattr(s, "curr_time", None)
         in_talk = getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None)
-        if (in_talk and now
+        company = self._company_stays()
+        if ((in_talk or company) and now
                 and context_tokens < COMPACTION_TOKEN_LIMIT + COMPACTION_DEFER_TOKENS):
             since = getattr(self, "_deferred_since", None) or now
             if since == now and DEBUG_VERBOSITY >= 1:
@@ -1463,10 +1518,35 @@ class UnifiedPersonaClient:
                             f"({context_tokens:,} tokens)", cli.Colors.DIM))
             self._deferred_since = since
             last = getattr(self.persona, "_last_line_at", None) or since
-            if now - last < COMPACTION_QUIET:
+            if company or now - last < COMPACTION_QUIET:
                 return False
         self._deferred_since = None
         return True
+
+    def _company_stays(self) -> bool:
+        """A guest in the owner's place, or someone of the last talk still in the room.
+
+        12:26: Isabella was compacted with Maria seated at a table (no talk), served
+        her americano again and felt "forgetting" for a wait that never happened.
+        """
+        p = self.persona
+        s = getattr(p, "scratch", None)
+        if s is None:
+            return False
+        if money.guests_here(s):
+            return True
+        room = set(getattr(p, "_in_room", None) or [])
+        chats = getattr(getattr(p, "a_mem", None), "seq_chat", None)
+        if not room or not isinstance(chats, list) or not chats:
+            return False
+        last = chats[0]  # newest first
+        created, now = getattr(last, "created", None), getattr(s, "curr_time", None)
+        if created and now and now - created > COMPANY_TALK_WITHIN:
+            return False
+        filling = getattr(last, "filling", None)
+        names = {getattr(last, "object", None)} | {
+            e[0] for e in (filling if isinstance(filling, list) else []) if e}
+        return bool(names & room)
 
     def _note_prompt_size(self, prompt: str) -> None:
         """Record the step prompt's size (chars, ~tokens) for the step line and prompt_sizes.log."""
@@ -2171,6 +2251,7 @@ def day_ledger(persona: Persona) -> str:
     out += [_one_line(f"- {t:%H:%M} {x}") for t, x in todays(talks)]
     out += [_one_line(f"- {t:%H:%M} {x}")
             for t, x in todays(getattr(s, "money_ledger", None))]
+    out += [_short(f"- {t:%H:%M} {x}", LEDGER_NEW_CHARS) for t, x in todays(_given_today(s))]
     seen = getattr(persona, "_seen_people", None) or {}
     if getattr(persona, "_seen_day", None) == today:
         people = sorted(seen.items(), key=lambda kv: kv[1]["first"])[-LEDGER_PER_KIND:]
@@ -2179,6 +2260,36 @@ def day_ledger(persona: Persona) -> str:
     out += [_one_line(f"- {t:%H:%M} ate: {x}")
             for t, x in todays(getattr(s, "meals_eaten", None))]
     return "\n".join(out)
+
+
+def _given_today(scratch) -> list:
+    """(time, line) for servings both ways, kept promises and invitation answers.
+
+    After the 12:26 compaction Isabella served Maria's americano again and the
+    cookies were offered again after 12:13; "Yarın geleceğim" was forgotten.
+    """
+    from persona.persona import _dative  # persona.persona imports this module
+
+    out = []
+    for t, guest, text, gift in getattr(scratch, "servings", None) or []:
+        paid = "" if gift else _paid_after(scratch, guest, t)
+        tail = " (ikram)" if gift else (f" ({paid} ödedi)" if paid else "")
+        out.append((t, f'{_dative(_first(guest))} servis ettin: "{_short(text, 45)}"{tail}'))
+    for t, owner, text in getattr(scratch, "served_by", None) or []:
+        out.append((t, f'{_first(owner)} sana servis etti: "{_short(text, 50)}"'))
+    for p in getattr(scratch, "promises", None) or []:
+        if p.get("done_at") and p.get("to"):
+            out.append((p["done_at"], f"{_dative(_first(p['to']))} verdiğin sözü tuttun: "
+                                      f'"{_short(p["what"], 45)}"'))
+    for who, inv in (getattr(scratch, "invites", None) or {}).items():
+        if inv.get("replied_at"):
+            out.append((inv["replied_at"], f"{_first(who)} davetine '{_short(inv['reply'], 40)}' "
+                                           f"dedi ({inv['answer'] or 'cevabı belirsiz'})"))
+    for who, inv in (getattr(scratch, "invited_by", None) or {}).items():
+        if inv.get("reply"):
+            out.append((inv["at"], f"{_first(who)} seni davet etti, "
+                                   f"'{_short(inv['reply'], 40)}' dedin"))
+    return sorted(out, key=lambda tx: tx[0])
 
 
 def _first(name) -> str:
@@ -2218,8 +2329,17 @@ def today_so_far(persona: Persona) -> str:
               if t and t.date() == today]
     for who, inv in (getattr(s, "invites", None) or {}).items():
         if inv["at"].date() == today:
+            reply = f"'{_short(inv['reply'], 30)}' dedi" if inv.get("reply") else None
             items.append((inv["at"], f"davet ettin: {_first(who)} — "
-                                     f"{inv['answer'] or 'henüz cevap vermedi'} (tekrar davet etme)"))
+                                     f"{inv['answer'] or reply or 'henüz cevap vermedi'} "
+                                     "(tekrar davet etme)"))
+    # "Maria'ya 12:13'te kurabiye verdin": the cookies were offered again all afternoon
+    if any(p.get("done_at") for p in getattr(s, "promises", None) or []):
+        from persona.persona import _dative  # persona.persona imports this module
+        items += [(p["done_at"], f"{_dative(_first(p['to']))} verdiğin sözü tuttun, tekrar "
+                                 f"teklif etme: \"{_short(p['what'], 50)}\"")
+                  for p in s.promises
+                  if p.get("done_at") and p.get("to") and p["done_at"].date() == today]
     # Once per talk: shown every step, Maria accepted the same invitation three times
     talk = getattr(s, "conversation_group_id", None) or getattr(s, "chatting_with", None) or ""
     for who, inv in (getattr(s, "invited_by", None) or {}).items():
@@ -2270,6 +2390,48 @@ def _promise_lines(scratch) -> list[str]:
         promise["reminded"] = True
         out.append(f"Söz vermiştin ({_first(promise['to'])}, {at:%H:%M}): "
                    f"\"{_short(promise['what'], 60)}\" — henüz yapmadın.")
+    return out
+
+
+_PLACE_KIND_ADDRESS = {"kafe": "cafe", "kütüphane": "library", "yurt": "dorm",
+                       "kolej": "college"}
+
+
+def appointments_due(scratch) -> list[dict]:
+    """Today's appointments from APPOINTMENT_AHEAD before to APPOINTMENT_LATE after, not met."""
+    now = getattr(scratch, "curr_time", None)
+    if not now:
+        return []
+    return [a for a in getattr(scratch, "appointments", None) or []
+            if not a.get("met") and a["at"] - APPOINTMENT_AHEAD <= now <= a["at"] + APPOINTMENT_LATE]
+
+
+def _at_place(place, address) -> bool:
+    address = (address or "").lower()
+    place = (place or "").lower()
+    return bool(place) and (place in address or _PLACE_KIND_ADDRESS.get(place, "\0") in address)
+
+
+def _appointment_lines(persona: Persona) -> list[str]:
+    """'Randevun var: saat 17:00, Hobbs Cafe, Klaus ile' from half an hour before;
+    'Klaus burada değil (randevu 17:00)' once there without them; nothing once met."""
+    s = persona.scratch
+    room = set(getattr(persona, "_in_room", None) or [])
+    there = getattr(s, "on_site", True) is not False and not getattr(s, "planned_path", None) \
+        and getattr(s, "act_address", None)
+    out = []
+    for a in appointments_due(s):
+        who = _first(a["with"])
+        other = getattr(_town.get(a["with"]), "scratch", None)
+        if a["with"] in room or (there and other is not None
+                                 and _at_place(a["place"], other.act_address)
+                                 and getattr(other, "on_site", True) is not False
+                                 and _at_place(a["place"], s.act_address)):
+            a["met"] = True
+        elif there and _at_place(a["place"], s.act_address):
+            out.append(f"{who} burada değil (randevu {a['at']:%H:%M}).")
+        else:
+            out.append(f"Randevun var: saat {a['at']:%H:%M}, {a['place']}, {who} ile.")
     return out
 
 
@@ -2345,17 +2507,29 @@ def _evening_lines(persona: Persona) -> list[str]:
     if (not now or now.hour < EVENING_FROM_HOUR
             or getattr(persona, "_evening_told", None) == now.date()):
         return []
-    out = []
+    out, plans = [], False
     for name in sorted(_town):
         other = getattr(_town[name], "scratch", None)
         if name == persona.name or not other or not other.curr_time \
                 or other.curr_time.date() != now.date():
             continue
+        # What they said or do, not the plan: Klaus said "yatağa uzanacağım" at 17:02
+        # and Isabella made him toast from his plan's dinner slot at 19:13
+        bed = getattr(other, "said_bed", None)
+        if needs.is_asleep(other):
+            out.append(f"{_first(name)} şu an uyuyor.")
+            continue
+        if bed and bed[0].date() == now.date():
+            out.append(f"{_first(name)} bu akşam dinlenecek (saat {bed[0]:%H:%M}: "
+                       f"\"{_short(bed[1], 80)}\").")
+            continue
         slots = _evening_slots(other, now)
         if slots:
             out.append(f"Bu akşam {_first(name)}: " + "; ".join(slots))
+            plans = True
     if out:
         persona._evening_told = now.date()
+    if plans:
         out.append("İstersen birinin akşam planına katılabilirsin; önce ona sor.")
     return out
 
@@ -2628,9 +2802,27 @@ def _format_remaining_schedule(scratch) -> str:
             start = accumulated
             accumulated += duration
             if accumulated > curr_min:  # In progress or still ahead
-                lines.append(f"- {_clock(start)}-{_clock(accumulated)} {task}")
+                lines.append(f"- {_clock(start)}-{_clock(accumulated)} {task}"
+                             f"{_already_bought(scratch, task)}")
 
     return "\n".join(lines[:8]) if lines else "(schedule complete for today)"
+
+
+def _already_bought(scratch, task) -> str:
+    """' (zaten aldın, saat 08:47)' for a slot or goal that buys what was bought today.
+
+    The 13:33 slot "balon ve kalp süslerini sipariş ediyor" sent Isabella to order
+    the balloons again at 13:20 after buying them at 08:47.
+    """
+    now = getattr(scratch, "curr_time", None)
+    wanted = {ERRAND_THINGS[m.group(1).lower()] for m in ERRAND_RE.finditer(str(task))}
+    if not now or not wanted or not BUY_TASK_RE.search(str(task)):
+        return ""
+    for when, _venue, what in reversed(getattr(scratch, "purchases", None) or []):
+        got = {ERRAND_THINGS[m.group(1).lower()] for m in ERRAND_RE.finditer(what or "")}
+        if when and when.date() == now.date() and (wanted & got or not got):
+            return f" (zaten aldın, saat {when:%H:%M})"
+    return ""
 
 
 def get_persona_client(persona: Persona) -> UnifiedPersonaClient:
