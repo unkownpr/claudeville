@@ -137,6 +137,9 @@ COMPACTION_NEAR_CEILING = 8_000
 # Alone (nobody in the room or in sight, no talk, beat, live scene or guest waiting)
 # compact from here: run 16 walked into long scenes at 150K+ and hit the ceiling inside
 SOLO_COMPACTION_TOKENS = 130_000
+# ... but not this close before a meeting (run 17: 19:40, twenty minutes before the
+# 20:00 door; _plot_ahead); the 160K rule is unchanged
+SOLO_PLOT_AHEAD = datetime.timedelta(minutes=60)
 # context_tokens is the last call's prompt: the next call adds the next step prompt
 # and this reply, so the ceiling is per call (inceleme-b12 #6): MAX - 20K - the next
 # prompt (~ the last one, prompt_chars // 4) - COMPACTION_REPLY_TOKENS. Unknown size
@@ -482,6 +485,29 @@ def _people_here(present) -> str:
     return ", ".join(out)
 
 
+def _doing_now(persona) -> str:
+    """ "Johnson Park'a az önce geldin; ..." for the first prompt after a compaction: the
+    walk and what it was for (run 17, 14:07: Isabella, compacted on the park tile, walked
+    straight back to the cafe)."""
+    from persona.persona import _dative, _locative  # persona.persona imports this module
+
+    s = persona.scratch
+    act = " ".join(str(getattr(s, "act_description", None) or "").split())
+    parts = (getattr(s, "act_address", None) or "").split(":")
+    place = parts[1] if len(parts) > 1 else ""
+    if not act:
+        return ""
+    walking = bool(getattr(s, "planned_path", None)) or (
+        needs.is_travel(act) and getattr(s, "on_site", True) is False)
+    if place and walking:
+        return f'Şu an {_dative(place)} yürüyorsun: "{_short(act, 80)}".'
+    if place and needs.is_travel(act):
+        return (f'{_dative(place)} az önce geldin; "{_short(act, 80)}" diye yola çıkmıştın, '
+                f"buraya bunun için geldin.")
+    where = f" ({_locative(place)})" if place else ""
+    return f'Şu an yaptığın: "{_short(act, 80)}"{where}.'
+
+
 def build_initial_prompt(
     persona: Persona, compaction_summary: str | None = None, present=None
 ) -> str:
@@ -540,6 +566,7 @@ def build_initial_prompt(
 === RIGHT NOW ===
 You wrote these memories a little while ago; what is around you now counts more.
 {f"People with you right now: {people}." if people else "Nobody else is with you right now."}{guests_line}
+{_doing_now(persona)}
 """
     else:
         # Get recent important memories for fresh session
@@ -853,13 +880,24 @@ yourself - you do not know this person unless they tell you who they are.
             distant_personas.append((name, activity, distance))
 
     nearby_lines = [f"- {name}: {activity}" for name, activity in close_personas]
+    talking_to = [guest for guest, _ in waiting if in_talk_with(scratch, guest)]
     for guest, since in waiting:
+        if guest in talking_to:
+            # Run 17, 09:45: "Hoş geldin Maria!" as the talk's 6th line
+            nearby_lines.append(
+                f"- {guest} masada oturuyor; onunla zaten konuşuyorsunuz, selamlaştınız. "
+                f"Siparişini henüz sormadın, ona henüz servis etmedin.")
+            continue
         # A rough wait, not a counter: "Dört dakikadır oturuyorsun" (run 16) was the clock
         minutes = (scratch.curr_time - since).total_seconds() / 60
         how_long = "az önce geldi ve" if minutes < money.SERVE_WALK_UP else "bir süredir"
         nearby_lines.append(
             f"- {guest} {how_long} masada oturuyor, ona henüz servis etmedin.")
-    if waiting:
+    if waiting and len(talking_to) == len(waiting):
+        nearby_lines.append(
+            "  (You are already talking with them: ask in this talk what they would like "
+            "and serve it.)")
+    elif waiting:
         nearby_lines.append(
             "  (They are already here in your place: waiting for them to come makes no "
             "sense. Go over, ask what they would like and serve it.)")
@@ -1694,7 +1732,27 @@ class UnifiedPersonaClient:
         if getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None):
             return False
         return not (self._social_beat(now, answer) or self._scene_live(now)
-                    or self._guest_unserved())
+                    or self._guest_unserved() or self._plot_ahead(now))
+
+    def _plot_ahead(self, now) -> bool:
+        """Alone, but a plot is under way: a meeting within SOLO_PLOT_AHEAD, the end of a
+        walk (the step its path emptied, or still standing under the walk's caption) or
+        an evening plan slot with someone nobody asked. Run 17: Isabella compacted on the
+        park tile and walked back without a breath of air; at 19:40 her 20:00 door with
+        Maria was lost."""
+        p = self.persona
+        s = p.scratch
+        for a in getattr(s, "appointments", None) or []:
+            if not a.get("met") and not a.get("cancelled") and a["at"].date() == now.date() \
+                    and a["at"] - SOLO_PLOT_AHEAD <= now <= a["at"] + APPOINTMENT_LATE:
+                return True
+        if not getattr(s, "planned_path", None) and (
+                getattr(p, "_walked_at", None) == now
+                or needs.is_travel(getattr(s, "act_description", None) or "")):
+            return True
+        return any(not plan.get("open") and plan["start"].hour >= EVENING_FROM_HOUR
+                   and now >= plan["start"] - UNASKED_AHEAD
+                   for plan in unasked_plans(s, [n for n in _town if n != p.name]))
 
     def _social_beat(self, now, answer="") -> bool:
         """A beat no compaction falls on, up to the ceiling (run 16: 6 of 9 did): the
@@ -2668,6 +2726,10 @@ def _given_today(scratch) -> list:
     for a in getattr(scratch, "appointments", None) or []:
         if a.get("made"):
             out.append((a["made"], _appointment_ledger(scratch, a)))
+        if a.get("cancelled_at"):
+            out.append((a["cancelled_at"], f"{_first(a['with'])} ile saat {a['at']:%H:%M} "
+                                           f"buluşması iptal oldu: "
+                                           f'"{_short(a.get("cancel_line") or "", 50)}"'))
     return sorted(out, key=lambda tx: tx[0])
 
 
@@ -2695,6 +2757,12 @@ def _appointment_ledger(scratch, a) -> str:
 
 def _first(name) -> str:
     return str(name or "").split()[0] if name else "?"
+
+
+def in_talk_with(scratch, name) -> bool:
+    """Both have said a line in the talk going on now: the greeting is behind them."""
+    speakers = {str(e[0]) for e in getattr(scratch, "chat", None) or [] if e}
+    return bool(name) and name in speakers and getattr(scratch, "name", None) in speakers
 
 
 def _meal_label(when, description) -> str:
@@ -2804,7 +2872,8 @@ def appointments_due(scratch) -> list[dict]:
     if not now:
         return []
     return [a for a in getattr(scratch, "appointments", None) or []
-            if not a.get("met") and a["at"] - APPOINTMENT_AHEAD <= now <= a["at"] + APPOINTMENT_LATE]
+            if not a.get("met") and not a.get("cancelled")
+            and a["at"] - APPOINTMENT_AHEAD <= now <= a["at"] + APPOINTMENT_LATE]
 
 
 def _at_place(place, address) -> bool:
@@ -2865,7 +2934,8 @@ def _agreed_evening(scratch, now) -> list[str]:
 
     out = []
     for a in getattr(scratch, "appointments", None) or []:
-        if a.get("met") or a["at"].date() != now.date() or a["at"] + APPOINTMENT_LATE < now:
+        if a.get("met") or a.get("cancelled") or a["at"].date() != now.date() \
+                or a["at"] + APPOINTMENT_LATE < now:
             continue
         cond = f'; şart: "{_short(a["condition"], 50)}"' if a.get("condition") else ""
         day = "Bu akşam" if a["at"].hour >= EVENING_FROM_HOUR else "Bugün"
