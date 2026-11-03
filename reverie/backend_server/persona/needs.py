@@ -63,7 +63,10 @@ _CHEW = (r"\b(yi(yor|yip|yerek)|yerken|atıştır|kahvaltı\w* (yap|ed)|eat"
          r"|çiğn(iyor|eyip|eyerek)|yemeye\b(?! (karar|niyet|gid|çık))|yemeğe (başl|devam|koyul)"
          # Run 15: "basit bir şeyler pişirip karnını doyuruyor" fed nobody. Verb forms
          # only: "doyurucu" is a dish, "doyurmak için" a reason to go and cook
-         r"|doyur(uyor|up|arak|urken)\b)")
+         r"|doyur(uyor|up|arak|urken)\b"
+         # Run 16: "buzdolabından bir şeyler alıp açlığını gideriyor" fed nobody (not
+         # "açlığını gidermek için", a reason to go)
+         r"|açlığını gider(iyor|ip|erek)\b)")
 _SIP = r"\b(iç(iyor|ip|erek)|yudum|drink|sip(s|ping)?\b)"
 _CHEWING_RE = re.compile(_CHEW, re.I)
 _SIPPING_RE = re.compile(_SIP, re.I)
@@ -174,6 +177,28 @@ def hunger_kind(action):
     return None  # "makalesini bitiriyor", "having a meeting"
 
 
+# "yiyecek bir şeyler alıyor" (run 16, Maria 22:47 in the dorm, hunger 100 at bedtime):
+# taking food is eating it where one's own food is (home, a kitchen, the fridge); at
+# the market it is shopping
+FETCH_FOOD_RE = re.compile(r"\byiyecek bir şey\w* al(ıyor|ıp|arak)\b", re.I)
+KITCHEN_RE = re.compile(r"kitchen|mutfak|buzdolab|fridge", re.I)
+
+
+def _at_home(scratch):
+    """The action is in one's own building (living_area's world:sector)."""
+    home = ":".join((getattr(scratch, "living_area", None) or "").split(":")[:2])
+    return bool(home) and (getattr(scratch, "act_address", None) or "").startswith(home)
+
+
+def eating_kind(scratch, action):
+    """hunger_kind, and food taken at home or in a kitchen is a meal (FETCH_FOOD_RE)."""
+    kind = hunger_kind(action)
+    if kind or not FETCH_FOOD_RE.search(action or ""):
+        return kind
+    where = f"{getattr(scratch, 'act_address', None) or ''} {action}"
+    return "meal" if _at_home(scratch) or KITCHEN_RE.search(where) else None
+
+
 def _relieving(need, action):
     """The action relieves the need. Hunger: a meal or a snack (a drink: see hunger_kind)."""
     if need == "hunger":
@@ -258,6 +283,21 @@ def _on_site(scratch):
     return getattr(scratch, "on_site", True) and not getattr(scratch, "planned_path", None)
 
 
+def _eating_in_room(scratch, action):
+    """Still walking (planned_path) but in the room the meal is in, at home or served there.
+
+    Run 16: Maria "masasına dönüp sandviçi yiyor" 15 minutes on a cafe tile her path
+    never left; she had paid 60 TL and her hunger went 74.7 -> 75.6.
+    """
+    if not getattr(scratch, "planned_path", None) or not getattr(scratch, "on_site", True):
+        return False
+    kind = eating_kind(scratch, action)
+    if not kind:
+        return False
+    from persona import money
+    return _at_home(scratch) or money.served_here(scratch, kind)
+
+
 def update(scratch):
     """Advance needs from scratch.needs_time to scratch.curr_time."""
     if not scratch.curr_time:
@@ -268,12 +308,11 @@ def update(scratch):
         here = _on_site(scratch)
         asleep = here and is_asleep(scratch, action)
         held = _held(scratch)
+        eats_here = here or _eating_in_room(scratch, action)
         for need, level in scratch.needs.items():
             relief = 0.0
-            if not here:
-                pass
-            elif need == "hunger":
-                kind = hunger_kind(action) or (
+            if need == "hunger" and eats_here:
+                kind = eating_kind(scratch, action) or (
                     (hunger_kind(scratch.relief_hold[2]) or "meal") if held == "hunger" else None)
                 if kind and not _may_eat(scratch, kind):
                     kind = None  # a guest eating what nobody brought (run 14)
@@ -281,6 +320,8 @@ def update(scratch):
                     relief = _fed(scratch, kind, RELIEF[need] * minutes)
                     if relief and kind != "drink":
                         _note_meal(scratch)
+            elif not here or need == "hunger":
+                pass
             elif need == held or (asleep if need == "fatigue" else _relieving(need, action)):
                 relief = RELIEF[need] * minutes
             if relief:

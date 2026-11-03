@@ -219,7 +219,8 @@ class UnservedGuestTest(MoneyState):
     def test_owner_is_told_who_waits_unserved(self):
         seated_guest(8)
         text = self.prompt(owner())
-        self.assertIn(f"{MARIA} 8 dakikadır masada oturuyor, ona henüz servis etmedin.", text)
+        # tur18a: a rough wait, not a minute counter ("Dört dakikadır oturuyorsun", run 16)
+        self.assertIn(f"{MARIA} bir süredir masada oturuyor, ona henüz servis etmedin.", text)
         self.assertNotIn("tiles away", text)
         self.assertIn("already here", text)
 

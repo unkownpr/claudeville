@@ -54,11 +54,24 @@ FOOD_THING_RE = re.compile(
     r"kahve|coffee|çay|\bsu\b|suyu|süt|americano|latte|espresso|kakao|meyve|tost|sandviç"
     r"|yoğurt|çorba|simit|börek|omlet|salata|makarna|kurabiye|kek|pasta|tatlı|yemeğ|yemek"
     r"|kahvalt|tabak|fincan|bardak", re.I)
+# A plate or a lid is the thing too: "Buyur Maria, kapağı sıkı" (her coffee to go was
+# free, run 16)
+VESSEL_WORDS = r"|tabağ|kapağ"
 # "Buyurun, Maria şekerli, Klaus sade." (run 13): how a coffee is had names it too
-SERVED_THING_RE = re.compile(FOOD_THING_RE.pattern + r"|hazır|sütlü|şekerli|\bsade\b|filtre",
-                             re.I)
+SERVED_THING_RE = re.compile(FOOD_THING_RE.pattern + VESSEL_WORDS
+                             + r"|hazır|sütlü|şekerli|\bsade\b|filtre", re.I)
 # "Tost ve sıcak sütün geldi": served, with a thing in it
 READY_RE = re.compile(r"\bgeldi\b", re.I)
+# "Klaus, tabağın masada" (run 16 17:03, unserved: Isabella walked over to serve again).
+# Yours on the table, not "Masada kek var" nor "Fincanını masada unutmuşsun".
+ON_TABLE_RE = re.compile(rf"(?:{FOOD_THING_RE.pattern}{VESSEL_WORDS})\w*n\s+masa(n)?da\b",
+                         re.I)
+# A thing that is not food or drink: "Maria'ya tuzu götürüyor" billed her sandwich (run 16)
+NOT_FOOD_RE = re.compile(r"\btuz|peçete|kaşı[kğ]|çatal|bıça[kğ]|battaniye|yastı[kğ]|şarj"
+                         r"|\bsalt\b|napkin|spoon|\bfork|knife|blanket", re.I)
+# A question's own clause: "Sandviç kendi getirdiğin mi" (run 16 16:52, billed 60 TL)
+QUESTION_WORD_RE = re.compile(r"\bm[ıiuü](s[ıiuü]n|y[ıiuü]m|s[ıiuü]n[ıiuü]z|y[ıiuü]z)?\b",
+                              re.I)
 # "hazır" alone is ready at the counter, not handed over: "Bir dakika sabret, fincanın
 # hazır" (Isabella still making it) billed 25 TL four minutes before "Buyur Klaus,
 # küçük kahven hazır" (run 15). It serves with "buyur"/a handover word, or while the
@@ -142,8 +155,21 @@ def _working(scratch, job, action):
     if not (words and _matches(words, action) and _on_site(scratch)
             and not is_travel(action) and not NOT_WORK_RE.search(action)):
         return False
+    said = [w for w in words if _matches([w], action)]
+    if all(_matches(WITH_SOMEONE_WORDS, w) for w in said) and not _in_talk(scratch):
+        return False  # a lesson with nobody to teach
     return bool(_matches(other, action) or STREAMING_RE.search(action)
                 or not _matches(STREAM_WORDS, action))
+
+
+# Work done with someone: paid only while talking with them. Run 16: "özel dersi için
+# ödevini gözden geçiriyor" paid Klaus 38 TL for a student who never came.
+WITH_SOMEONE_WORDS = ("tutor", "özel ders", "ders ver", "lesson", "teach", "öğret")
+
+
+def _in_talk(scratch):
+    return bool(getattr(scratch, "chatting_with", None)
+                or getattr(scratch, "conversation_group_id", None))
 
 
 def _ledger(scratch, text):
@@ -315,13 +341,21 @@ def _serving(text, handing=False):
     out = []
     for clause in _SENTENCE_RE.split(text or ""):
         if clause.rstrip().endswith("?"):
+            # Only a handover before the question serves ("Buyur Klaus, sandviçin, başka
+            # bir şey ister misin?"), not the question's own first half
             clause = clause.rsplit(",", 1)[0] if "," in clause else ""
+            if not (BUYUR_RE.search(clause) or HANDOVER_RE.search(clause)) \
+                    or QUESTION_WORD_RE.search(clause):
+                clause = ""
         clause = _unpromised(clause)
         if not clause.strip():
             continue
+        if NOT_FOOD_RE.search(clause) and not FOOD_THING_RE.search(clause):
+            continue  # the salt, a napkin, a spoon
         ready = READY_RE.search(clause) or (handing and READY_HERE_RE.search(clause))
         if SERVE_RE.search(clause) or (BUYUR_RE.search(clause) and SERVED_THING_RE.search(clause)) \
-                or ((ready or HANDOVER_RE.search(clause)) and FOOD_THING_RE.search(clause)):
+                or ((ready or HANDOVER_RE.search(clause)) and FOOD_THING_RE.search(clause)) \
+                or ON_TABLE_RE.search(clause):
             out.append(clause)
     return out
 
@@ -552,6 +586,12 @@ def may_eat(scratch, kind, action=None, owners=None):
                 and _RANK[kind] <= _RANK[_kind_of(served["what"])])
 
 
+def served_here(scratch, kind, owners=None):
+    """In someone else's place and `kind` was handed over, paid or taken there (may_eat)."""
+    place, _owner = _host(scratch, owners)
+    return bool(place) and may_eat(scratch, kind, owners=owners)
+
+
 def nothing_brought(scratch, owners=None):
     """The owner's first name when this guest tried to eat what nobody brought, else None."""
     place, owner = _host(scratch, owners)
@@ -634,6 +674,10 @@ def _pay(scratch, action, owners):
 STREAM_WORDS = ("stream", "yayın")
 # Live now: "Twitch yayını yapıyor", "yayınını açıp", "yayınına devam ediyor", "yayında"
 STREAMING_RE = re.compile(r"\byayın\w* (yap|aç|başl|devam|sürdür)|\byayında\b|canlı yayın"
+                          # "yayınının ikinci bölümünü yapıyor" (run 16: 2 h, 0 TL); not
+                          # "yayından sonra ödev yapıyor" nor "yayın planı yapıyor"
+                          r"|\byayın\w*(?:\s+(?!sonra|önce|için|hakkında|plan)\w+){1,3}"
+                          r"\s+yap(ıyor|ıp|arak|maya)\b"
                           r"|\bstream(s|ing)\b|\blive\b", re.I)
 STREAM_FIRST_EVENT_MIN = 30  # a 213-min stream had no event at all with 90 for the first
 STREAM_EVENT_MIN = 90

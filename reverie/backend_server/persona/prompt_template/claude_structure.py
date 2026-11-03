@@ -403,9 +403,9 @@ def _guest_states(scratch) -> list[str]:
             out.append(f"{_first(guest)}: bir şey istemedi")
         else:
             when = served.get("at")
+            # Paid or not, no price: "Bu 60 TL'lik tost", "Ödemeni de aldım" (run 16)
             paid = _paid_after(scratch, guest, when or since)
-            state = "ikram" if served.get("gift") else (
-                f"{paid} ödedi" if paid else "henüz ödemedi")
+            state = "ikram" if served.get("gift") else ("ödedi" if paid else "henüz ödemedi")
             # Run 13, 16:31: after a compaction Isabella served Klaus's soup again
             thing = _served_thing(scratch, guest, served)
             now = _eating_now(entry.get("who"))
@@ -513,7 +513,8 @@ def build_initial_prompt(
         if len(summary) > SUMMARY_MAX_CHARS:
             summary = summary[:SUMMARY_MAX_CHARS - 1] + "…"
         guests = _guest_states(scratch)
-        guests_line = f"\nMisafirlerin şu an: {'; '.join(guests)}." if guests else ""
+        guests_line = (f"\nMisafirlerin şu an (iç not, söylenecek bilgi değil): "
+                       f"{'; '.join(guests)}.") if guests else ""
         memory_section = f"""
 === YOUR MEMORIES ===
 {summary}
@@ -755,7 +756,9 @@ def build_step_prompt(
     body_str = needs.describe(scratch.needs, busy=busy)
     meal = needs.last_meal_line(scratch)
     if meal:
-        body_str += f"; {meal}"
+        # Run 16: Klaus, at hunger 20 97 minutes after a meal, sat down to dinner
+        full = (scratch.needs or {}).get("hunger", 100.0) < needs.LEVELS[0]
+        body_str += f"; {'tok (full), ' if full else ''}{meal}"
     starving, first = needs.starving(scratch)
     if starving:
         body_str += f". {starving}"
@@ -829,9 +832,11 @@ yourself - you do not know this person unless they tell you who they are.
 
     nearby_lines = [f"- {name}: {activity}" for name, activity in close_personas]
     for guest, since in waiting:
-        minutes = max(1, int((scratch.curr_time - since).total_seconds() // 60))
+        # A rough wait, not a counter: "Dört dakikadır oturuyorsun" (run 16) was the clock
+        minutes = (scratch.curr_time - since).total_seconds() / 60
+        how_long = "az önce geldi ve" if minutes < money.SERVE_WALK_UP else "bir süredir"
         nearby_lines.append(
-            f"- {guest} {minutes} dakikadır masada oturuyor, ona henüz servis etmedin.")
+            f"- {guest} {how_long} masada oturuyor, ona henüz servis etmedin.")
     if waiting:
         nearby_lines.append(
             "  (They are already here in your place: waiting for them to come makes no "
@@ -1090,7 +1095,7 @@ DATE: {date_str}
 CURRENT LOCATION: {where}
 CURRENT ACTIVITY: {current_action}{action_context}
 YOUR BODY: you feel {body_str}
-YOUR MONEY: {money_str}
+YOUR MONEY (private bookkeeping in your head, not something to say; payments settle by themselves): {money_str}
 {today_section}
 === HOW YOU FEEL INSIDE (let it colour you, never recite it) ===
 {feel_str}
@@ -3279,9 +3284,11 @@ def _format_remaining_schedule(scratch) -> str:
                 marks = f"{_already_bought(scratch, task)}{eaten}{_already_done(scratch, task)}"
                 if eaten:
                     # Run 15: "öğle yemeği (zaten 11:14'te yedin)" still fed Maria at
-                    # hunger 10; the slot is no meal any more
-                    lines.append(f"- {_clock(start)}-{_clock(accumulated)} serbest zaman; "
-                                 f"plandaki {task}{marks}, bu öğünü atla")
+                    # hunger 10; the slot is no meal any more. Run 16: its place went
+                    # too ("Hobbs Cafe'de ... akşam yemeği" walked Klaus to the cafe)
+                    lines.append(f"- {_clock(start)}-{_clock(accumulated)} serbest zaman, "
+                                 f"olduğun yerde; plandaki {_without_place(task)}{marks}, "
+                                 "bu öğünü atla")
                 else:
                     lines.append(f"- {_clock(start)}-{_clock(accumulated)} {task}{marks}")
 
@@ -3293,6 +3300,25 @@ def _format_remaining_schedule(scratch) -> str:
 ATE_RECENTLY = datetime.timedelta(hours=2)
 MEAL_SLOT_AFTER = datetime.timedelta(hours=3)  # a slot later than this is the next meal
 _COOKING_RE = re.compile(r"hazırl|pişir|servis|getir|sipariş|alışveriş|satın", re.I)
+
+
+# Where a slot happens: "Hobbs Cafe'de", "Rose and Crown'da", "kafede", "odasında"
+_NAMED_PLACE_RE = re.compile(r"\w+'[dt][ae]")
+_PLACE_WORD_RE = re.compile(r"(kafe|cafe|kütüphane|ev|mutfak|pub|bar|restoran|lokanta|yurt"
+                            r"|oda(sı|m)?n?|park|bahçe|salon)[dt][ae]", re.I)
+
+
+def _without_place(task) -> str:
+    """The slot's text without where it happens (a proper name goes with its words)."""
+    out = []
+    for word in str(task).split():
+        if _NAMED_PLACE_RE.fullmatch(word) or _PLACE_WORD_RE.fullmatch(word):
+            while out and (out[-1][:1].isupper() or (
+                    out[-1] in ("and", "of") and len(out) > 1 and out[-2][:1].isupper())):
+                out.pop()
+            continue
+        out.append(word)
+    return " ".join(out)
 
 
 def _at_clock(when) -> str:
