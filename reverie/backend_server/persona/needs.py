@@ -45,9 +45,11 @@ MEAL_WORDS = ("breakfast", "lunch", "dinner", "meal", "yemek", "yemeğ", "kahval
 # A dish on its own counts too ("yoğurt ve meyve").
 FOOD_WORDS = ("tost", "yoğurt", "sandviç", "çorba", "simit", "börek", "omlet", "salata",
               "makarna", "meyve")
-# "kekten bir lokma" is cake; "kekik" (thyme) and "kekeliyor" (stutters) are not
-SNACK_WORDS = ("snack", "atıştır", "kurabiye", "kek(?!ik|el|em)", "bisküvi", "çikolata",
-               "cips", "kraker", "tatlı")
+# "kekten bir lokma" is cake; "kekik" (thyme) and "kekeliyor" (stutters) are not.
+# "pasta" is a cake too (run 19: served, never billed nor eaten); "pastane" is the shop.
+# These lists are the one food vocabulary: money.FOOD_THING_RE is built from them.
+SNACK_WORDS = ("snack", "atıştır", "kurabiye", "kek(?!ik|el|em)", "pasta(?!ne)", "bisküvi",
+               "çikolata", "cips", "kraker", "tatlı")
 DRINK_WORDS = ("coffee", "kahve(?!rengi)", "çay", "süt", "tea", "milk", r"su\b", "suyu",
                "americano", "latte", "espresso", "kakao", "ayran", "juice", "limonata")
 # Finishing a dish is eating it ("akşam yemeğini bitiriyor"); "çalışmayı bitirip" and
@@ -443,7 +445,7 @@ def update(scratch):
                 if kind:
                     relief = _fed(scratch, kind, RELIEF[need] * minutes)
                     if relief and kind != "drink":
-                        _note_meal(scratch)
+                        _note_meal(scratch, kind)
             elif not here or need == "hunger":
                 pass
             elif need == held or (asleep if need == "fatigue" else _relieving(need, action)):
@@ -507,8 +509,9 @@ def _fed(scratch, kind, amount):
     return amount
 
 
-def _note_meal(scratch):
-    """Stamp last_meal; a meal after a MEAL_GAP_MIN pause goes into scratch.meals_eaten.
+def _note_meal(scratch, kind="meal"):
+    """Stamp last_meal (and last_meal_kind); a meal after a MEAL_GAP_MIN pause goes into
+    scratch.meals_eaten.
 
     The day's meals are part of the ledger a compaction keeps.
     """
@@ -517,6 +520,9 @@ def _note_meal(scratch):
     if prev is None or (now - prev).total_seconds() > MEAL_GAP_MIN * 60:
         eaten = getattr(scratch, "meals_eaten", None) or []
         scratch.meals_eaten = (eaten + [(now, scratch.act_description or "")])[-20:]
+        scratch.last_meal_kind = kind
+    elif kind == "meal":
+        scratch.last_meal_kind = kind  # a snack then the meal is a meal sitting
     scratch.last_meal = now
 
 
@@ -545,7 +551,10 @@ def last_meal_line(scratch):
         return ""
     if (now - when).total_seconds() < 120:
         return ""  # still eating
-    return f"you last ate at {when:%H:%M}"
+    # Run 19: Isabella's 20:25 fridge snack was "you last ate at 20:33" and she went to
+    # bed at hunger 72 without dinner
+    snack = " (only a snack)" if getattr(scratch, "last_meal_kind", None) == "snack" else ""
+    return f"you last ate at {when:%H:%M}{snack}"
 
 
 def _starving_for(scratch):
@@ -719,7 +728,10 @@ def bed_line(scratch):
     """Turkish nudge naming where the bed is (living_area without the world)."""
     home = ", ".join((getattr(scratch, "living_area", None) or "").split(":")[1:])
     where = f" Yatağın şurada: {home}." if home else ""
-    return f"Çok yorgunsun, gözlerin kapanıyor; uyuman gerek.{where}"
+    # Run 19: told only to sleep, Isabella went to bed at hunger 72 without dinner
+    hungry = (getattr(scratch, "needs", None) or {}).get("hunger", 0.0) >= LEVELS[1]
+    eat = " Karnın da aç: yatmadan önce bir şeyler ye." if hungry else ""
+    return f"Çok yorgunsun, gözlerin kapanıyor; uyuman gerek.{eat}{where}"
 
 
 if __name__ == "__main__":

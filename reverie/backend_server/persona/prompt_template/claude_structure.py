@@ -2082,7 +2082,7 @@ class UnifiedPersonaClient:
 4. Any promises or commitments
 5. Key events from today
 6. The dream you just had, if any, as you vaguely remember it
-7. What you already said, gave, thanked someone for, ate or did today, so that
+7. What you already said, gave, bought, thanked someone for, ate or did today, so that
    you do not do or say it again
 
 Write this as your internal thoughts, not a list, in at most 300 words."""
@@ -2852,8 +2852,11 @@ def in_talk_with(scratch, name) -> bool:
 
 
 def _meal_label(when, description) -> str:
-    """'öğle yemeğini yedin' for a meal: by its words, else by the hour."""
+    """'öğle yemeğini yedin' for a meal: by its words, else by the hour. A snack is none:
+    run 19, Isabella's 18:28 cookie was "akşam yemeğini yedin" and she had no dinner."""
     d = (description or "").lower()
+    if needs.hunger_kind(d) == "snack":
+        return "bir şeyler atıştırdın"
     if re.search(r"kahvalt|breakfast", d):
         return "kahvaltını yaptın"
     if re.search(r"öğle yemeğ|\blunch", d):
