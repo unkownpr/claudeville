@@ -224,8 +224,7 @@ class EmptyCafeTest(FreshMinds):
         p.scratch.money_ledger = [(T0.replace(hour=16, minute=40),
                                    f"{KLAUS} paid you 60 TL at Hobbs Cafe")]
         text = cs.build_step_prompt(p, [], [], {})
-        self.assertIn("Bugün Maria ve Klaus geldi (son 16:40); o zamandan beri yeni kimse yok",
-                      text)
+        self.assertIn("Bugün gelenler: Maria (09:14–09:40), Klaus (16:40); hepsi gitti", text)
         self.assertIn("made-up", text)  # #9: no hunting for regulars who don't exist
 
     def test_empty_cafe_feelings_are_not_felt_seven_times(self):

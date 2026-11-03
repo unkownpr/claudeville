@@ -100,6 +100,7 @@ def feel(persona, feelings, present=(), visitors=()):
         except (TypeError, ValueError):
             continue
         _log_feeling(persona, item)
+        _note_day_feeling(persona, item)
         try:
             valence = float(item.get("valence") or 0)
         except (TypeError, ValueError):
@@ -138,11 +139,15 @@ TR_EVENTS = {
     "hayranlık": "admiration", "merak": "curiosity", "gerginlik": "nervousness",
     "tedirginlik": "nervousness", "huzur": "contentment", "sıcaklık": "warmth",
     "borç": "debt", "aidiyet": "belonging", "cesaret": "courage", "hüzün": "sadness",
+    # English labels limbic has no word for (run 9: "no limbic mapping")
+    "doubt": "worry", "şüphe": "worry", "kuşku": "worry", "encounter": "attention",
+    "karşılaşma": "attention", "pleasure": "joy", "zevk": "joy", "keyif": "joy",
 }
 KNOWN_EVENTS = set(TR_EVENTS.values()) | {
     "praise", "insult", "success", "failure", "loss", "worry", "joke", "rejection", "rebuff",
     "threat", "affection", "flirt", "thanks", "chat", "amusement", "frustration", "anger",
     "comfort", "crush", "awkwardness", "anticipation", "annoyance", "attraction", "tension",
+    "attention",
 }
 EVENT_HINTS = {
     "worry": {"prospective": True}, "fear": {"prospective": True},
@@ -150,6 +155,10 @@ EVENT_HINTS = {
     "shame": {"agency": "self"}, "embarrassment": {"agency": "self"},
     "guilt": {"agency": "self"}, "gratitude": {"agency": "other"},
 }
+# Hints of the label as written, before it became limbic's word: a doubt is a
+# worry about oneself (Klaus doubting his own paper)
+LABEL_HINTS = {"doubt": {"agency": "self"}, "şüphe": {"agency": "self"},
+               "kuşku": {"agency": "self"}}
 _warned_events: set = set()
 
 # Target-less low moods are one family: "the cafe is empty" came back seven
@@ -164,7 +173,16 @@ _STOP = {"ve", "bu", "da", "de", "ama", "için", "diye", "beni", "bana", "çok",
          "gibi", "daha", "ile", "hâlâ", "the", "and", "is", "my", "me", "of"}
 # limbic weighs a feeling by valence and intensity both, so a mild worry (-0.3,
 # 0.4) left sadness at 0.03-0.06 and nobody below "sakin" after 11 bad things.
-NEGATIVE_GAIN = 1.5
+# 1.5 still left Isabella "sakin" (p -0.084 against glum's -0.10) after an empty
+# afternoon and a missing 60 TL in run 9; tests/test_yasam_tur9b replays that day.
+NEGATIVE_GAIN = 2.0
+# The good mirror of LOW_FAMILY: "Maria came, a customer at last" was felt four
+# times a day as relief, pleasure and praise. Same words about the same person
+# within POSITIVE_WINDOW count once (see _positive_repeat).
+POSITIVE_FAMILY = {"relief", "joy", "praise", "warmth", "contentment", "pleasure"}
+POSITIVE_WINDOW = datetime.timedelta(hours=3)
+# What was felt today, for the night's dream (time, summary)
+DAY_FEELINGS = 8
 
 
 def _english_event(item):
@@ -175,7 +193,7 @@ def _english_event(item):
         _warned_events.add(english)
         cli.print_warning(f"  feeling label '{english}' has no limbic mapping")
     out = {**item, "event": english} if english else dict(item)
-    for key, value in EVENT_HINTS.get(english, {}).items():
+    for key, value in {**EVENT_HINTS.get(english, {}), **LABEL_HINTS.get(event, {})}.items():
         out.setdefault(key, value)
     return out
 
@@ -250,11 +268,43 @@ def _felt_lately(persona, item):
     persona._felt_recent = recent
     if any(k in recent for k in keys):
         return True
-    if _low_repeat(persona, item, when):
+    if _low_repeat(persona, item, when) or _positive_repeat(persona, item, when, target):
         return True
     for k in keys:
         recent[k] = when
     return False
+
+
+def _positive_repeat(persona, item, when, target):
+    """A good feeling of POSITIVE_FAMILY about someone, like one felt about them within
+    POSITIVE_WINDOW (LOW_FAMILY's word overlap): "Maria came" again, not a new joy.
+
+    Family and target alone flattened Maria's crush on Klaus (joke, warmth, praise).
+    """
+    try:
+        positive = float(item.get("valence") or 0) > 0
+    except (TypeError, ValueError):
+        positive = False
+    if not (target and positive and str(item.get("event") or "") in POSITIVE_FAMILY):
+        return False
+    words = _words(" ".join(str(item.get("summary") or "").lower().split()))
+    recent = [(t, who, w) for t, who, w in getattr(persona, "_good_recent", None) or []
+              if when - t < POSITIVE_WINDOW]
+    hit = any(who == target and len(words & w) >= 2
+              and len(words & w) / max(1, min(len(words), len(w))) >= LOW_OVERLAP
+              for _, who, w in recent)
+    persona._good_recent = recent + [(when, target, words)]  # a dropped one still counts
+    return hit
+
+
+def _note_day_feeling(persona, item):
+    """persona._day_feelings: today's last DAY_FEELINGS (time, summary)."""
+    when, summary = persona.scratch.curr_time, str(item.get("summary") or "").strip()
+    if not summary:
+        return
+    kept = [(t, x) for t, x in getattr(persona, "_day_feelings", None) or []
+            if t.date() == when.date()]
+    persona._day_feelings = (kept + [(when, summary)])[-DAY_FEELINGS:]
 
 
 def _log_feeling(persona, item):
