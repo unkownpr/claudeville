@@ -246,9 +246,20 @@ _PROMISE_STOP = {"ikra", "geti", "söz", "veri", "edey", "edec", "yapa", "heme",
 # A trip whose purpose is people (run 22, 15:00: "partiyi duyurmak amacıyla yurda, ortak
 # odaya gidiyor" waited 17 minutes at an empty table, Maria three doors away). Unnamed,
 # only telling or inviting: "kütüphaneye uğrayıp" is a place. Named, a visit too.
-PEOPLE_PURPOSE_RE = re.compile(r"duyur|davet|haber ver|haberdar|çağır", re.I)
-VISIT_PURPOSE_RE = re.compile(r"duyur|davet|haber ver|haberdar|çağır|uğra|ziyaret|görmeye",
-                              re.I)
+# "duyurmak", "duyuruyor", not the noun: "duyuru panosuna parti ilanı asıyor" walked up to
+# the nearest person in the building (inceleme-b29 #5)
+_ANNOUNCE = r"duyur(?!u(?:\b|s|n|y[aeıiu]\b|lar|da\b))"
+PEOPLE_PURPOSE_RE = re.compile(_ANNOUNCE + r"|davet|haber ver|haberdar|çağır", re.I)
+VISIT_PURPOSE_RE = re.compile(_ANNOUNCE + r"|davet|haber ver|haberdar|çağır|uğra|ziyaret"
+                              r"|görmeye", re.I)
+# Hanging a notice or a poster is a trip to a board, whatever it announces
+POSTING_RE = re.compile(r"\b(pano|ilan|afiş|poster)\w*\b[^,;.]{0,40}?"
+                        r"\bas(ıyor|ıp|mak|maya|arak|acak|ar)\b", re.I)
+# No walk-up at the end of a trip from this hour (or before EARLY_MORNING_HOUR): 22:30, a
+# "davet etmek için yurda" trip ended next to someone reading in bed (inceleme-b29 #6)
+VISIT_UNTIL = datetime.time(21, 30)
+# A plan slot with someone due this soon is on a walker's mind when they come into sight
+NAMED_AHEAD = datetime.timedelta(minutes=30)
 # What the clause after a name waits for: them coming (accusative, or their coming),
 # not what they bring ("Isabella'nın tabağını bekliyor" is money.py's food wait); a wait
 # going on, not "beklemeyi bırakıp" (stopped) or "bekleyip" (then something else)
@@ -694,9 +705,7 @@ class Persona:
         self._in_room = self._people_in_room(maze, personas, personas_tile)
         self._in_building = self._people_in_room(maze, personas, personas_tile, building=True)
         self._in_sight = sorted({name for name, *_ in nearby_personas or []})
-        # Who was here when (emotions._came_after_all), and a wait for them is over
-        self._seen_here = {**(getattr(self, "_seen_here", None) or {}),
-                           **{name: curr_time for name in self._in_room}}
+        # A wait for someone here is over (and when: emotions._came_after_all)
         self._end_waits_for_present()
         # Since when each one here is here (an arrival: UnifiedPersonaClient._social_beat)
         together = getattr(self, "_together_since", None) or {}
@@ -751,6 +760,10 @@ class Persona:
             await self._handle_new_day(new_day)
             sleep = self._sleep_till_wake_up(maze, personas)
             if sleep:
+                # The night is read here too: a bed caption with no sleep word was asleep
+                # but not the night (is_night_sleep) and never dreamt or compacted
+                # (inceleme-b29 #1); _dream is once a night, compaction has its floor
+                await self.unified_client.compact_for_sleep()
                 return (*sleep, False)  # no step call: sleeping on was not asked
 
         # Build conversation context if we're in a conversation
@@ -815,6 +828,10 @@ class Persona:
             )
         if arrived and (step_response.continuing or not step_response.action):
             result = self._arrived_doing(result)
+        step = self._greet_named_on_the_way(step_response, nearby_personas, personas, maze)
+        if step is not None:
+            s = self.scratch
+            result = (step, s.act_pronunciatio or "🚶", f"{s.act_description} @ {s.act_address}")
 
         visitors = {who for who, _ in self.scratch.player_heard}
         if self.scratch.player_heard:
@@ -837,20 +854,74 @@ class Persona:
         # Return with had_llm_call=True
         return (*self._walking_label(result, curr_tile, maze), True)
 
+    def _greet_named_on_the_way(self, step_response, nearby_personas, personas, maze):
+        """On a walk, someone our caption or our plan slot (under way or due within
+        NAMED_AHEAD) names comes into sight and we said nothing: walk over to them, once
+        per person and walk (_walk_over_for_line); the first step, or None. Not on a toilet
+        trip or asleep, not to someone asleep or in the toilet.
+
+        Run 23, 17:59: Maria walked to her pub slot "Klaus'la" past Klaus 7 tiles away,
+        "Maria has initiative", (continuing), not a word; she waited 20 minutes for him at
+        the pub (hakem-kosu23 #5)."""
+        s = self.scratch
+        desc, address = s.act_description or "", s.act_address or ""
+        if (step_response.social and step_response.social.conversation_line) \
+                or s.chatting_with or getattr(self, "_approaching", None) or not s.curr_time \
+                or maze is None or not hasattr(maze, "address_tiles") or not is_travel(desc) \
+                or needs.toilet_trip(desc, address) or needs.is_asleep(s) \
+                or self._at_destination(address, maze):
+            return None
+        greeted = getattr(self, "_greeted_on_way", None) or set()
+        self._greeted_on_way = greeted
+        for name in sorted({n for n, *_ in nearby_personas or []}):
+            other = (personas or {}).get(name)
+            if other is None or (name, s.act_start_time) in greeted \
+                    or needs.is_asleep(other.scratch) or not self._far_from(name, personas) \
+                    or self._toilet_note(name, personas, note=False):
+                continue
+            slot = any(p["start"] - NAMED_AHEAD <= s.curr_time
+                       for p in planned_with(s, name, s.curr_time))
+            if not slot and not re.search(rf"\b{re.escape(_first_name(name))}\b", desc):
+                continue
+            greeted.add((name, s.act_start_time))
+            if not self._may_approach(name, personas):
+                continue
+            step = self._walk_over_for_line(name, maze, personas)
+            if s.planned_path:
+                return step
+            self._approaching = None
+        return None
+
     def _end_waits_for_present(self):
         """A caption waiting for someone ends once they are here (in our room, or our
         talk partner): it goes back to what we were doing (_without_wait).
 
         Run 22: Maria's "bilgisayarında oyun oynuyor, Isabella'nın gelmesini bekliyor"
         stayed through Isabella's knock, cookies and "İyi geceler" (20:28-20:31); at 20:41
-        she filed "Isabella gelmedi" (hakem-kosu22 #1)."""
+        she filed "Isabella gelmedi" (hakem-kosu22 #1).
+
+        The end of the wait is stamped (_wait_ended, emotions._came_after_all): someone in
+        the room for another reason is no "came after all" (inceleme-b29 #2). A caption
+        that was only the wait ("X ile vakit geçiriyor") ends when X leaves the room: it
+        outlived Isabella's "İyi geceler" to the end of the slot (inceleme-b29 #4)."""
         s = self.scratch
         here = set(getattr(self, "_in_room", None) or []) | ({s.chatting_with} - {None})
+        company = getattr(self, "_company", None)
+        if company and company[0] not in here and company[1:] == (
+                s.act_description, s.act_start_time) and s.curr_time and s.act_start_time:
+            cli.print_info(f"  {self.name} stops '{company[1]}': {company[0]} has left")
+            s.act_duration = int((s.curr_time - s.act_start_time).total_seconds() // 60)
+            self._company = None
         for name in sorted(here):
-            out = _without_wait(s.act_description or "", _first_name(name))
+            first = _first_name(name)
+            out = _without_wait(s.act_description or "", first)
             if out and out != s.act_description:
                 cli.print_info(f"  {self.name} stops waiting for {name}: they are here")
+                if f"{first} ile vakit geçiriyor" in out:
+                    self._company = (name, out, s.act_start_time)
                 s.act_description = out
+                ended = getattr(self, "_wait_ended", None) or {}
+                self._wait_ended = {**ended, name: s.curr_time}
 
     def _say_goodbye(self, step_response, maze, personas, nearby_personas):
         """Only the line of this answer is new: the walk out stays and goes on now.
@@ -891,7 +962,8 @@ class Persona:
 
         Run 17: 18:11 Klaus said "İyi akşamlar" walking home; 18:13 the Lena slot's
         "kafedeki oturma yerinde telefonu alıp ..." turned him round for 17 more minutes.
-        The slot's task starts where he was going."""
+        The slot's task starts where he was going; the walk keeps its sentence till then
+        (_kept_walk)."""
         dep, self._departure = getattr(self, "_departure", None), None
         s = self.scratch
         if not dep or toilet or social.conversation_line or not hasattr(maze, "access_tile"):
@@ -901,6 +973,40 @@ class Persona:
                 or s.curr_time - said_at > DEPARTURE_KEPT \
                 or self._room(maze, s.curr_tile) != room or self._leaves_room(act_address, maze):
             return act_address
+        return address
+
+    def _kept_walk(self, action, own_address, act_address, toilet, social, maze):
+        """A decision asked on the way (its time ran out, a line, someone in sight) that
+        stays in the room the walk is leaving keeps the walk: its destination, sentence and
+        emoji (`action` is changed in place). Taken as decided: one going elsewhere, to
+        the toilet, a relief, sleep, a line, a walk that could not get there, or one whose
+        destination is in this room already.
+
+        Run 23: 10:41:50 Maria's 15-min walk out of the library ran out at (118,23), still
+        inside; "kütüphane masasında kitaplarını toplayıp hâlâ oturduğuna kendine kızıyor"
+        turned her round, 32 min for a 12-min walk. 17:52:30 Klaus's kept departure walked
+        him home 16 min under "kafede masasına dönüp kitabını eline alıyor" (hakem #2)."""
+        s = self.scratch
+        walk, address = s.act_description or "", s.act_address or ""
+        if toilet or social.conversation_line or not hasattr(maze, "access_tile") \
+                or not s.curr_tile or not address or not is_travel(walk) \
+                or own_address == address:
+            return act_address
+        departure = act_address == address  # _kept_departure kept the address
+        if not departure and (
+                self._leaves_room(own_address, maze) or not self._leaves_room(address, maze)
+                or self._at_destination(address, maze)
+                or getattr(self, "_walk_failed", None) == s.act_start_time
+                or needs.is_asleep(s, action.description)
+                or any(needs._relieving(n, action.description) for n in needs.RELIEF_WORDS)):
+            return act_address
+        cli.print_info(f"  {self.name} keeps walking: '{_short_line(walk)}'")
+        left = s.act_duration - int((s.curr_time - s.act_start_time).total_seconds() // 60) \
+            if s.act_start_time and s.act_duration and s.curr_time else 0
+        action.description = walk
+        action.emoji = s.act_pronunciatio or action.emoji
+        action.event = tuple(s.act_event) if s.act_event and s.act_event[1] else action.event
+        action.duration_minutes = max(action.duration_minutes or 0, left)
         return address
 
     def _unstick_path(self, maze, personas):
@@ -1221,7 +1327,9 @@ class Persona:
         back to the common room table is no destination left to resume."""
         s = self.scratch
         desc = s.act_description or ""
-        if s.planned_path or s.chatting_with or getattr(self, "_approaching", None) \
+        late = s.curr_time and (s.curr_time.time() >= VISIT_UNTIL
+                                or s.curr_time.hour < needs.EARLY_MORNING_HOUR)
+        if s.planned_path or s.chatting_with or getattr(self, "_approaching", None) or late \
                 or maze is None or not hasattr(maze, "address_tiles") or not s.curr_tile \
                 or not is_travel(desc) or getattr(self, "_visit_for", None) == s.act_start_time \
                 or needs.toilet_trip(desc, s.act_address or "") or needs.is_asleep(s, desc) \
@@ -1230,9 +1338,11 @@ class Persona:
         here = [n for n in getattr(self, "_in_building", None) or [] if n in (personas or {})]
         named = [n for n in here if re.search(rf"\b{re.escape(_first_name(n))}['’]", desc)
                  and (_looks_for(n, desc) or VISIT_PURPOSE_RE.search(desc))]
-        targets = [n for n in named or (here if PEOPLE_PURPOSE_RE.search(desc) else [])
+        people = PEOPLE_PURPOSE_RE.search(desc) and not POSTING_RE.search(desc)
+        targets = [n for n in named or (here if people else [])
                    if self._far_from(n, personas)
-                   and not self._toilet_note(n, personas, note=False)]
+                   and not self._toilet_note(n, personas, note=False)
+                   and not self._in_bed(personas[n].scratch)]
         if not targets:
             return None
         self._visit_for = s.act_start_time
@@ -1254,6 +1364,16 @@ class Persona:
             s.act_address = ":".join(room)
         self._walk_over_for = s.act_start_time  # the arrival is next to them
         return step
+
+    @staticmethod
+    def _in_bed(scratch) -> bool:
+        """In bed (the bed object, or a bed in the caption), or in their bedroom in their
+        sleep hours: nobody to walk in on."""
+        address = scratch.act_address or ""
+        if address.endswith(":bed") or needs.IN_BED_RE.search(scratch.act_description or ""):
+            return True
+        arena = (address.split(":") + ["", "", ""])[2].lower()
+        return ("'s room" in arena or "bedroom" in arena) and needs.in_sleep_hours(scratch)
 
     def _action_still_in_progress(self) -> bool:
         """Check if current action duration hasn't elapsed."""
@@ -1287,6 +1407,7 @@ class Persona:
                 "with a new action instead of continuing to walk."
             )
         else:
+            self._walk_failed = s.act_start_time  # what is decided here stays (_kept_walk)
             self._arrival_context = (
                 "You could not get where you were walking to; you are still where "
                 "you are now. Decide what you do instead with a new action."
@@ -2287,7 +2408,9 @@ class Persona:
             s = self.scratch
             return (s.curr_tile, s.act_pronunciatio or "💭",
                     f"{s.act_description or ''} @ {s.act_address or ''}")
+        own_address = act_address
         act_address = self._kept_departure(act_address, toilet, social, maze)
+        act_address = self._kept_walk(action, own_address, act_address, toilet, social, maze)
         self._keep_promises(action.description)
 
         # Validate social target is actually within earshot (seeing someone 8
