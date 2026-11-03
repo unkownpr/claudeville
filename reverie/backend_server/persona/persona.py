@@ -179,6 +179,18 @@ DAY_PART_RE = re.compile(r"\b(?P<dpart>akşam|öğlen|öğleyin|sabah)(?:a|ki)?\
 MEET_RE = re.compile(r"\bbuluş|\bgörüş|\bgel(?!me(d|yince|yece))|\buğra|vakit geçir|\bbirlikte\b"
                      r"|\bberaber|\w+m[ae]y[ae] ne der(sin|siniz)\b"
                      r"|\bm[ıiuü]s[ıiuü]n\b|\w{2,}(alım|elim)\b", re.I)
+# A sentence about the plan or a meeting: only such an hour moves a booked appointment
+# ("Beşte işim bitiyor, sonra yemek yerim" + "Tamam, afiyet olsun" moved the 19:00 game to
+# 17:00 on both sides, inceleme-b24 #1). "Beşte orada olurum", "Beşte bekliyorum" (run 14)
+# are a meeting too
+PLAN_WORD_RE = re.compile(r"\b(oyun|buluşma|plan|parti|film|maç|tur(u|a|da)?\b"
+                          r"|orada ol(urum|uruz)\b|oraday(ım|ız)\b|bekli(yorum|yoruz)\b)", re.I)
+
+
+def _about_plan(text):
+    return bool(MEET_RE.search(text) or PLAN_WORD_RE.search(text))
+
+
 # "Dün akşam kafede güzeldi": a sentence about yesterday is no appointment
 PAST_DAY_RE = re.compile(r"\bdün(kü)?\b|\byesterday\b", re.I)
 DAY_PART_TIME = {"akşam": (19, 0), "öğlen": (12, 30), "öğleyin": (12, 30), "sabah": (9, 0)}
@@ -2504,13 +2516,24 @@ class Persona:
             # Run 18: "Altıda mı? Tamam." names an hour, the invitation named the place
             found = _appointment(text, now, sectors, here, place=offer["place"])
         known = None
+        # The partner's last line was about the plan: "Bu akşam oyun hâlâ var mı?" and
+        # "Dokuzdan sonra olur" is its answer. scratch.plan_lines: {other: {speaker: (at,
+        # about the plan)}}, each one's last line in our talk with `other`
+        lines = (getattr(s, "plan_lines", None) or {}).get(other) or {}
+        answers_plan = any(by != speaker and plan and now - at <= APPOINTMENT_ANSWER
+                           for by, (at, plan) in lines.items())
+        s.plan_lines = {**(getattr(s, "plan_lines", None) or {}),
+                        other: {**lines, speaker: (now, _about_plan(text))}}
         if not found:
             # Run 19, 16:52: "Oyun için belki dokuzdan sonra" moves today's game: the
-            # hour without a place takes the booked one's place, as an offer only
+            # hour without a place takes the booked one's place, as an offer only. Only
+            # an hour in a sentence about the plan, or in an answer to one (inceleme-b24 #1)
             known = next((a["place"] for a in getattr(s, "appointments", None) or []
                           if a["with"] == other and not a.get("cancelled")
                           and a["at"].date() == now.date()), None)
-            found = known and _appointment(text, now, sectors, here, place=known)
+            about = text if answers_plan else " ".join(
+                x for x in re.findall(r"[^.!?]+[.!?]*", text) if _about_plan(x))
+            found = known and about and _appointment(about, now, sectors, here, place=known)
         maybe = MAYBE_RE.search(text)
         if DECLINE_RE.search(text):
             offers.pop(other, None)
