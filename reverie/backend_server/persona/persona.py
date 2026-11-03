@@ -227,6 +227,10 @@ _VERB_WORD_RE = re.compile(
 # Run 19, 22:07: Klaus was walked up to Maria at the women's bathroom door (an address's
 # room or object; "kafenin tuvaletine gidiyor" by its action, needs.toilet_trip)
 BATHROOM_RE = re.compile(r"bathroom|toilet|restroom|shower|\bwc\b", re.I)
+# "Maria Lopez goes to bed around 2am, awakes up around 9am" (bootstrap lifestyle)
+WAKE_HOUR_RE = re.compile(r"\bawak\w*\s+up\s+around\s+(\d{1,2})\s*(am|pm)?", re.I)
+DEFAULT_WAKE_HOUR = 7
+NIGHT_MAX = datetime.timedelta(hours=10)  # a night stretched to the wake hour (_sleep_the_night)
 APPOINTMENT_ANSWER = datetime.timedelta(minutes=10)  # an offer is taken up this soon
 APPOINTMENTS_KEPT = 5
 # A promise that names nothing ("Hemen getireceğim") is kept by handing anything
@@ -864,13 +868,16 @@ class Persona:
             self.scratch.player_reply = step_response.social.conversation_line or "(cevap vermedi)"
             self.scratch.player_heard = []
         present = ({name for name, *_ in nearby_personas} | {self.scratch.chatting_with}) - {None}
-        # Walking over to someone for a line not said yet: what it says to them is not
-        # felt as done (run 24, 21:25:50 "davet ettim" 40 s early, hakem-kosu24 #3)
+        # A line to someone not said this step (walking over to them, the walk spent, the
+        # tries out): what it says to them is not felt as done (run 24, 21:25:50 "davet
+        # ettim" 40 s early, hakem-kosu24 #3; inceleme-b31 #4)
         social = step_response.social
         to = social.target if social and isinstance(social.target, list) else \
             [social.target] if social and social.target else []
-        unsaid = getattr(self, "_approaching", None)
-        unsaid = unsaid if social and social.conversation_line and unsaid in to else None
+        said_at, said_to = getattr(self, "_said_to", None) or (None, set())
+        said_to = said_to if said_at == self.scratch.curr_time else set()
+        unsaid = next((t for t in to if t in personas and t not in said_to), None) \
+            if social and social.conversation_line else None
         emotions.feel(self, step_response.feelings, present=present, visitors=visitors,
                       unsaid=unsaid)
         if step_response.social.wants_to_talk and step_response.social.target:
@@ -1173,8 +1180,9 @@ class Persona:
         money.update(self.scratch)
         present = {name for name, *_ in nearby_personas or []}
         urgent = needs.urgent(self.scratch)  # (true once: asked once per critical need)
-        if not urgent and self._night_goes_on():
-            # The night sleeps on: only a critical need asks (hakem-kosu25 #2)
+        if not urgent and not self.scratch.player_inbox and self._night_goes_on():
+            # The night sleeps on: only a critical need or a visitor's message asks
+            # (hakem-kosu25 #2, inceleme-b31 #6)
             return self._continue_current_action(
                 self.scratch.act_pronunciatio or "😴", self.scratch.act_description or "",
                 self.scratch.act_address or "")
@@ -1536,11 +1544,27 @@ class Persona:
         tile = result[0] if result and result[0] is not None else s.curr_tile
         return (tile, s.act_pronunciatio or "💭", f"{later} @ {s.act_address or ''}")
 
+    def _wake_hour(self) -> int:
+        """Today's planned wake_up_hour, else temperament's sleep_hours end, else the
+        lifestyle's "awakes up around 9am", else DEFAULT_WAKE_HOUR. Bootstrap scratch has
+        a null wake_up_hour: 0 put a 01:30 bed's end at the next midnight (inceleme-b31 #5)."""
+        s = self.scratch
+        hour = getattr(s, "wake_up_hour", None)
+        if isinstance(hour, int) and not isinstance(hour, bool) and 0 <= hour <= 23:
+            return hour
+        hours = (getattr(s, "temperament", None) or {}).get("sleep_hours")
+        if hours and len(hours) == 2:
+            return int(hours[1]) % 24
+        m = WAKE_HOUR_RE.search(getattr(s, "lifestyle", None) or "")
+        if m:
+            hour = int(m.group(1)) % 12
+            return hour + 12 if (m.group(2) or "am").lower() == "pm" else hour
+        return DEFAULT_WAKE_HOUR
+
     def _wake_time(self):
         """The next wake-up hour from now (tomorrow's once it has passed today)."""
         s = self.scratch
-        wake = s.curr_time.replace(hour=getattr(s, "wake_up_hour", 7) or 0, minute=0,
-                                   second=0, microsecond=0)
+        wake = s.curr_time.replace(hour=self._wake_hour(), minute=0, second=0, microsecond=0)
         return wake if wake > s.curr_time else wake + datetime.timedelta(days=1)
 
     def _sleep_the_night(self):
@@ -1552,7 +1576,8 @@ class Persona:
         if not s.curr_time or not s.act_start_time or not needs.is_asleep(s) \
                 or not (needs._late(s) or needs.in_sleep_hours(s)):
             return
-        minutes = -int(-(self._wake_time() - s.act_start_time).total_seconds() // 60)  # ceil
+        night = min(self._wake_time() - s.act_start_time, NIGHT_MAX)
+        minutes = -int(-night.total_seconds() // 60)  # ceil
         s.act_duration = max(s.act_duration or 0, minutes)
         self._night_from = s.act_start_time
 
@@ -1573,10 +1598,9 @@ class Persona:
         """
         s = self.scratch
         now = s.curr_time
-        wake = now.replace(hour=getattr(s, "wake_up_hour", 7) or 0, minute=0, second=0,
-                           microsecond=0)
-        if wake <= now or not needs.in_sleep_hours(s):
-            return None
+        wake = now.replace(hour=self._wake_hour(), minute=0, second=0, microsecond=0)
+        if wake <= now or not needs.in_sleep_hours(s) or s.player_inbox:
+            return None  # (a visitor's message is answered: inceleme-b31 #6)
         if s.act_description and not needs.is_asleep(s):
             return None
         needs.update(s)
@@ -2779,6 +2803,7 @@ class Persona:
         # Klaus, hoş geldin!" in Isabella's talk with Maria ended that talk)
         speakers = {e[0] for e in self.scratch.chat or [] if e and e[0] != self.name}
         addressees = [t.strip() for t in (to or "").split(",") if t.strip()]
+        self._said_to = (self.scratch.curr_time, set(addressees))  # (move: unsaid)
         answered = all(a in speakers for a in addressees) if addressees else bool(speakers)
         if emotions.is_farewell(text):
             self._said_bye_at = self.scratch.curr_time  # no second goodbye slot (_farewell_slot)

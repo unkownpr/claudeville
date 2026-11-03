@@ -248,8 +248,11 @@ RUDE_RE = re.compile(
     r"|\b(kahve|çay|yemek|yemeğ|kurabiye|tost|sandviç|pasta|tatlı)\w*\s+(\w+\s+)?"
     r"(berbat|iğrenç|rezalet|kötü)", re.I)
 # A no to an invitation or a plan is no service: "Partiye gelemem, bakarım", "bu akşam
-# başka planım var" (inceleme-b30 #6); the owner's disappointment there is real
-NOT_SERVICE_RE = re.compile(r"\b(parti|pub|davet|plan|oyun|film|maç|buluş|gel)", re.I)
+# başka planım var" (inceleme-b30 #6); the owner's disappointment there is real. Coming is
+# "gel", "gelemem", "gelmeyeceğim", "gelirim", not "iyi gelir", "hoş geldin" (inceleme-b31 #3)
+NOT_SERVICE_RE = re.compile(
+    r"\b(parti|pub|davet|plan|oyun|film|maç|buluş|gel\b|gele?me|gelemi|gelmiyor|geleceğ(im|iz)"
+    r"|gelir(im|iz|sin|siniz|sen|seniz)\b|gelir\s+mi|geliyor(um|uz)\b|gelebilir\s+mi)", re.I)
 HEARD_KEPT = 5  # lines per speaker kept for the check above
 # limbic weighs a feeling by valence and intensity both, so a mild worry (-0.3,
 # 0.4) left sadness at 0.03-0.06 and nobody below "sakin" after 11 bad things.
