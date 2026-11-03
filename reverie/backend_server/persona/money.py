@@ -287,7 +287,9 @@ def _visit(scratch, action, address):
         visit = None
     if visit is None and venue:
         left = getattr(scratch, "money_visit_left", None)
-        if left and left[0][0] == venue and now and left[1] \
+        # On the street back to it ("kafeye geri dönüyor") he is not there yet: the
+        # owner saw him "masada oturuyor" outside (inceleme-b22 #5)
+        if left and left[0][0] == venue and now and left[1] and _on_site(scratch) \
                 and (now - left[1]).total_seconds() <= VISIT_GRACE_MIN * 60:
             visit = left[0]
         elif _on_site(scratch) and not is_travel(action):
@@ -464,9 +466,12 @@ def served(scratch, text, to=None, owners=None):
             clause = named[guest] or (None if anyone or guest not in str(to or "")
                                       else " ".join(clauses))
             if clause:
-                # What was served: named here, else what the guest ordered. Nothing named
-                # is nothing billed: "a meal" by default billed a thanks (run 18 12:28)
-                whats = _things(clause) or _things(entry.get("order"))
+                # What was served: named here, else what the guest ordered, else what
+                # the guest came for ("Buyur Klaus, afiyet olsun" to "öğle yemeğini
+                # bekliyor", inceleme-b22 #3). Nothing named is nothing billed: "a meal"
+                # by default billed a thanks (run 18 12:28)
+                whats = _things(clause) or _things(entry.get("order")) \
+                    or _things(entry.get("came_for"))
                 if not whats:
                     print(f"  🧾 {scratch.name} -> {guest}: serving names nothing, "
                           "not billed", flush=True)

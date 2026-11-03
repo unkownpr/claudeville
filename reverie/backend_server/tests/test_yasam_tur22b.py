@@ -5,6 +5,7 @@ short of a moving Klaus; long scenes compacted at the ceiling mid-line; "kuantum
 in a day with no brake. The sentences are the run's own. No real Claude calls."""
 
 import json
+from types import SimpleNamespace as N
 from unittest import mock
 
 from persona import money
@@ -275,13 +276,23 @@ SPEAKS = json.dumps({"continuing": True, "social": {
 
 class QuietBeatCompactionTest(Town):
     """#7, reach-90 5: in a live scene over SCENE_QUIET_COMPACTION_TOKENS the first quiet
-    step (no line said or heard, no guest unserved, no arrival or goodbye) compacts."""
+    step (talk over, no line said or heard, no guest unserved, no arrival or goodbye)
+    compacts.
+
+    inceleme-b22 #1: scene() was a talk still going (chatting_with set, a line a minute
+    ago), and compacting there is the bug: a step without a line inside a talk is
+    between two lines. The quiet beat is the talk ended, the partners still in the room
+    (tests.test_yasam_tur23a covers the mid-talk steps)."""
 
     def scene(self, last_line=MIN):
         now = at(16, 41)
         klaus = resident(KLAUS, CAFE, now)
         resident(MARIA, CAFE, now)
-        talking(klaus, MARIA, [[MARIA, "Benim ilk tepsimi de unutma Isabel.", ISA]])
+        line = [MARIA, "Benim ilk tepsimi de unutma Isabel.", ISA]
+        talking(klaus, MARIA, [line])
+        klaus.scratch.chatting_with, klaus.scratch.chat = None, []  # the talk ended
+        klaus.a_mem = N(seq_chat=[N(created=now - (last_line or MIN), object=MARIA,
+                                    filling=[line])])
         klaus._in_room = klaus._in_sight = [MARIA, ISA]
         klaus._together_since = {MARIA: now - 40 * MIN, ISA: now - 40 * MIN}
         klaus._last_line_at = now - last_line if last_line is not None else None
@@ -332,7 +343,10 @@ class QuietBeatCompactionTest(Town):
             isa = owner()
             isa._in_room = isa._in_sight = [KLAUS]
             isa._together_since = {KLAUS: T0 - 8 * MIN}
-            talking(isa, KLAUS, [[KLAUS, "Yumuşak filtre lütfen.", ISA]])
+            line = [KLAUS, "Yumuşak filtre lütfen.", ISA]
+            talking(isa, KLAUS, [line])
+            isa.scratch.chatting_with, isa.scratch.chat = None, []  # the talk ended
+            isa.a_mem = N(seq_chat=[N(created=T0 - MIN, object=KLAUS, filling=[line])])
             isa._last_line_at = T0 - MIN
             client, patcher = client_for(isa)
             self.addCleanup(patcher.stop)

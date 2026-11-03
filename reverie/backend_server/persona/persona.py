@@ -126,8 +126,9 @@ MAYBE_RE = re.compile(r"\b(belki|bakarız|bakalım|emin değilim|söz veremem|ma
 # inceleme-b20 #3: not a confirmation ("Planda değişiklik yok", "Başka planım yok",
 # "Partide sorun yok", "Film iptal değil", "Oyunu iptal etmeyelim")
 _NOT_CANCEL = r"(?!\s+(değil|etme(?!k|li)|ed(ilme|eme)))"
+# inceleme-b22 #9: "20:29'a kadar pek bir planım yok" (run 072553 17:57) is no plan, kept
 CANCEL_RE = re.compile(
-    r"(?<!başka\s)(?<!hiçbir\s)\b(oyun|buluşma|plan|parti|film|maç)\w*\s+"
+    r"(?<!başka\s)(?<!hiçbir\s)(?<!pek\s)(?<!pek\sbir\s)\b(oyun|buluşma|plan|parti|film|maç)\w*\s+"
     rf"(?!(değişiklik|sorun|sıkıntı|problem|dert)\w*\s)(\w+\s+)?(yok|iptal)\b{_NOT_CANCEL}"
     r"|\biptal (et(?!me(?!k|li))|ed(?!ilme|eme)|oldu)\w*|\bertele(yelim|dim|mek zorunda)", re.I)
 # "Gelemeyeceğim diye korkuyordum ama geldim": only with today or an hour in the sentence
@@ -168,7 +169,10 @@ _PRONOUN_HOURS, _SHORT_HOURS, _HOUR_PLACE_CHARS = {"on", "bir"}, {"iki", "üç",
 DAY_PART_RE = re.compile(r"\b(?P<dpart>akşam|öğlen|öğleyin|sabah)(?:a|ki)?\b", re.I)
 # ... and only with a meeting in it: "Akşam kütüphanede ders çalışacağım" and "Bu akşam
 # markete gitmem lazım" were appointments (inceleme-b12 #4). "-alım/-elim": "çalışalım mı"
-MEET_RE = re.compile(r"\bbuluş|\bgörüş|\bgel|\buğra|vakit geçir|\bbirlikte\b|\bberaber"
+# "gelmeden", "gelmedi", "gelmeyince", "gelmeyecek" are no meeting (inceleme-b22 #2);
+# "gelmeyi unutma" is one
+MEET_RE = re.compile(r"\bbuluş|\bgörüş|\bgel(?!me(d|yince|yece))|\buğra|vakit geçir|\bbirlikte\b"
+                     r"|\bberaber"
                      r"|\bm[ıiuü]s[ıiuü]n\b|\w{2,}(alım|elim)\b", re.I)
 # "Dün akşam kafede güzeldi": a sentence about yesterday is no appointment
 PAST_DAY_RE = re.compile(r"\bdün(kü)?\b|\byesterday\b", re.I)
@@ -320,7 +324,10 @@ def _appointment(text, now, sectors=(), here=None, place=None):
     # "Bu akşam burada altı gibi": the evening said in the hour's sentence, not before it
     sentence = next((s.group() for s in re.finditer(r"[^.!?]+[.!?]*", text)
                      if s.start() <= m.start() < s.end()), "")
-    part = _low(m.group("part")) or ("akşam" if _day_part(sentence) == "akşam" else "")
+    # "Akşam yemeği için dokuzda" at 08:00 is 09:00 (inceleme-b22 #6)
+    part = _low(m.group("part")) or (
+        "akşam" if _day_part(re.sub(r"akşam yeme\w*", "", sentence, flags=re.I)) == "akşam"
+        else "")
     if hour < 12 and part in ("akşam", "öğleden sonra"):
         hour += 12
     elif hour < 12 and part != "sabah" and (hour * 60 + minute < now.hour * 60 + now.minute):
@@ -345,9 +352,16 @@ def _is_hour(m, text, sectors, here=None, place=None):
 
 def _day_part_appointment(text, now, sectors=(), here=None):
     """(when, place) for a day part, a place and a meeting ("akşam kampüs bahçesinde
-    biraz vakit geçirir misin?"), or None."""
+    biraz vakit geçirir misin?"), or None.
+
+    The place is the day part's own sentence's: run 18 17:10 "Klaus kütüphaneye
+    yöneldi... Akşam müşteriler gelmeden tezgâha geç" was a 19:00 library appointment.
+    """
     m = DAY_PART_RE.search(text)
-    place = _place(text, sectors, m.start(), here) if m and MEET_RE.search(text) else None
+    sentence = next((s for s in re.finditer(r"[^.!?]+[.!?]*", text)
+                     if m and s.start() <= m.start() < s.end()), None)
+    place = _place(sentence.group(), sectors, m.start() - sentence.start(), here) \
+        if sentence and MEET_RE.search(text) else None
     time = DAY_PART_TIME.get(_low(m.group("dpart"))) if m else None
     if not place or not time:
         return None

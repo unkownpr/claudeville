@@ -140,6 +140,10 @@ SOLO_COMPACTION_TOKENS = 130_000
 # In a live scene compact from here on its first quiet step (_quiet_scene_step): run 18,
 # 4 of 10 compactions fell mid-scene at 170-177K (58 lines added 70-100K each)
 SCENE_QUIET_COMPACTION_TOKENS = 100_000
+# ... and only once the talk is over (no partner, no group), this long after its last
+# line, partners still near: inceleme-b22 #1, Klaus was compacted at 11:52:20 between
+# Isabella's line (11:52:10) and his reply. 3 * persona.LINE_GAP (20 s)
+QUIET_BEAT_AFTER_LINE = datetime.timedelta(seconds=60)
 # ... but not this close before a meeting (run 17: 19:40, twenty minutes before the
 # 20:00 door; _plot_ahead); the 160K rule is unchanged
 SOLO_PLOT_AHEAD = datetime.timedelta(minutes=60)
@@ -1770,10 +1774,15 @@ class UnifiedPersonaClient:
         return True
 
     def _quiet_scene_step(self, now, answer="") -> bool:
-        """A live scene's quiet beat: no line heard this step nor said in this answer, no
-        guest unserved, no arrival, goodbye or walk out (_social_beat), not the toilet."""
+        """A live scene's quiet beat: the talk is over (partners still near, _scene_live),
+        no line for QUIET_BEAT_AFTER_LINE nor said in this answer, no guest unserved, no
+        arrival, goodbye or walk out (_social_beat), not the toilet."""
         p = self.persona
-        if not self._scene_live(now) or getattr(p, "_last_line_at", None) == now:
+        s = getattr(p, "scratch", None)
+        if getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None):
+            return False  # mid-talk: a step without a line is between two lines
+        last = getattr(p, "_last_line_at", None)
+        if not self._scene_live(now) or not last or now - last < QUIET_BEAT_AFTER_LINE:
             return False
         if self._answer_line(answer) or self._guest_unserved() or self._toilet_in_scene(now):
             return False
@@ -3737,7 +3746,9 @@ _REPEAT_STOP = {w[:5] for w in (
     "bunun onlar bakalım geliyorum gelirim gidiyorum yapalım yapıyorum yaparım dakika "
     "zaman fazla kendi senin benim bizim sizin sadece tekrar herhâlde herhalde demek "
     "diyorum söyle biliyorum bilmiyorum düşünüyorum hepimiz ikimiz mısın misin musun "
-    "müsün değilim mutlaka hadisene").split()}
+    "müsün değilim mutlaka hadisene "
+    # inceleme-b22 #7: "bu sefer" in 16 of Isabella's lines in a day (run 072553)
+    "sefer").split()}
 
 
 def _repeated_words(lines, name) -> list[tuple[str, int]]:

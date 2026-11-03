@@ -132,6 +132,9 @@ FALLS_ASLEEP_RE = re.compile(r"uykuya dal|uyuyakal|yatağ(a|ına)\s+(uzanıp|gir
 LATE_EVENING_HOUR, EARLY_MORNING_HOUR = 21, 5
 IN_BED_RE = re.compile(r"yata[kğ]", re.I)
 FALLS_ASLEEP_MIN = 60  # dozing off outside bed is the night only this long
+# Lying down worn out late (_exhausted_in_bed) is the night only this long: 10 min at
+# 21:30 dreamt and compacted, the bed at 23:00 compacted again (inceleme-b22 #4)
+EXHAUSTED_BED_MIN = 30
 # Eyes closed in bed (in the sleep hours) is sleep; with a phone or a book it is not.
 # "yatağına uzanıp" counted as awake and Klaus lay in bed for 1.5 h without resting.
 RESTING_RE = re.compile(
@@ -662,8 +665,9 @@ def is_night_sleep(scratch, description, minutes):
     """Going to bed for the night, not a nap: long, or in the usual sleep hours."""
     if not is_asleep(scratch, description or ""):
         return False
-    if (minutes or 0) >= NIGHT_SLEEP_MIN or in_sleep_hours(scratch) \
-            or _exhausted_in_bed(scratch, (description or "").lower()):
+    if (minutes or 0) >= NIGHT_SLEEP_MIN or in_sleep_hours(scratch) or (
+            (minutes or 0) >= EXHAUSTED_BED_MIN
+            and _exhausted_in_bed(scratch, (description or "").lower())):
         return True
     hour = scratch.curr_time.hour if scratch.curr_time else 12
     # In bed, or an hour or more: "koltukta uyuyakalıyor" for 20 min at 21:30 is a doze
