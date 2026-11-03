@@ -110,7 +110,10 @@ LATER_DAY_RE = re.compile(r"\b(yarın|haftaya|ertesi gün|tomorrow|next week)", 
 # "gelir misin" invites whoever is spoken to; "davet" only names an invitation,
 # which may be thanks for one ("Davet için teşekkürler") or someone else's
 # ("Klaus'u davet ettim", said to Maria).
-INVITE_YOU_RE = re.compile(r"gelir misin|gelirsen|gelsene|gelmeni|uğrar mısın|uğrarsan", re.I)
+# Run 21, 11:04:40: "...partisi var, sen de gel." was none, so Klaus's "yarın bakarız"
+# never reached Isabella's ledger and she filed "kesin gelmeyecek" (hakem-kosu21).
+INVITE_YOU_RE = re.compile(r"gelir misin|gelirsen|gelsene|gelmeni|uğrar mısın|uğrarsan"
+                           r"|\b(sen|siz) de gel(in|sene)?\b", re.I)
 INVITE_WORD_RE = re.compile(r"davet|\binvit", re.I)
 INVITE_THANKS_RE = re.compile(
     r"\bdavet(in|ini|iniz|inizi)\b|\bdavet\s+(için|ett(iğin|iğiniz|in|iniz)\b)"
@@ -2151,6 +2154,12 @@ class Persona:
             # The words follow the address (run 18: "yurttaki doğu tuvaletine" to the cafe's)
             action.description = needs.toilet_caption(action.description, act_address, nearest)
             act_address = nearest
+        if self._slot_waits(social, toilet, action, act_address, maze,
+                            self._in_earshot(nearby_personas, maze, personas)):
+            self._store_thoughts(step_response.thoughts)
+            s = self.scratch
+            return (s.curr_tile, s.act_pronunciatio or "💭",
+                    f"{s.act_description or ''} @ {s.act_address or ''}")
         act_address = self._kept_departure(act_address, toilet, social, maze)
         self._keep_promises(action.description)
 
@@ -2737,6 +2746,42 @@ class Persona:
                     "ona tek satırla bir şey söyle ")
         self._notes = (getattr(self, "_notes", None) or []) + [
             note + "(social.conversation_line, continuing: true), sonra yürü."]
+        return True
+
+    def _slot_waits(self, social, toilet, action, act_address, maze, in_earshot) -> bool:
+        """Walking out of a live talk, without a word, for the plan's slot: not yet. The
+        decision is dropped once for each line said to us; the next one walks (with a
+        goodbye, _farewell_slot). Not past the talk's time, nor with a critical need.
+
+        Run 21, 18:45:20: Maria's "bu atış benim" was still unanswered when Klaus left the
+        game for his "odasında kitap okuyor" slot (hakem-kosu21 #7)."""
+        s = self.scratch
+        partner, chat = s.chatting_with, s.chat or []
+        if not partner or partner not in (in_earshot or ()) or not chat or toilet \
+                or social.conversation_line or not is_travel(action.description) \
+                or not self._leaves_room(act_address, maze):
+            return False
+        last = chat[-1]
+        to = str(last[2]) if len(last) > 2 and last[2] else ""
+        if last[0] == self.name or (to and self.name not in to):
+            return False
+        if s.chatting_end_time and s.curr_time and s.curr_time >= s.chatting_end_time:
+            return False
+        if any(level >= needs.CRITICAL for level in (getattr(s, "needs", None) or {}).values()):
+            return False
+        if len(_things(action.description) & _things(self._next_slots())) < 2:
+            return False
+        key = (partner, s.conversation_group_id, tuple(last[:2]))
+        if getattr(self, "_slot_held_for", None) == key:
+            return False
+        self._slot_held_for = key
+        first = partner.split()[0]
+        self._notes = (getattr(self, "_notes", None) or []) + [
+            f"{first} sana az önce bir şey söyledi ve hâlâ birliktesiniz; planındaki sıradaki "
+            "iş konuşma bitince de olur. Önce ona cevap ver; gerçekten gideceksen tek satırla "
+            "vedalaş (social.conversation_line), sonra yürü."]
+        cli.print_info(f"  {self.name} stays in the talk with {partner}: the plan's next "
+                       "slot waits")
         return True
 
     def _recent_talkers(self):

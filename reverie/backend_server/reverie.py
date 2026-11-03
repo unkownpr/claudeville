@@ -1610,6 +1610,7 @@ class ReverieServer:
             s = persona.scratch
             if group_id != s.conversation_group_id or group_id not in self.active_conversations \
                     or not s.chatting_with:
+                cli.print_info(f"  {persona.scratch.name}'s held line is dropped: the talk is over")
                 continue
             said = {tuple(e[:2]) for e in self.active_conversations[group_id].chat}
             to = {e[2] if len(e) > 2 else None for e in s.chat or []
@@ -1620,6 +1621,27 @@ class ReverieServer:
                 continue
             s.chat = (s.chat or []) + [e for e in lines if e not in (s.chat or [])]
             persona._said_queued = True
+
+    def _say_held(self, persona, group):
+        """A line held back this step (_talked_over) in a talk that ends for `persona` now
+        is said as its last line: heard by those still in it, kept in the record.
+
+        Run 21, 18:45:20: Klaus's "Bu el senin, ben odama çekiliyorum" was held, he left
+        the talk the same step and _say_queued dropped it; Maria answered silence and
+        filed a rebuff (hakem-kosu21 #4)."""
+        queued = getattr(persona, "_queued_lines", None)
+        if not queued or group is None or queued[0] != group.id:
+            return
+        persona._queued_lines = None
+        name, lines = persona.scratch.name, queued[1]
+        if not group.merge_lines(lines, self.curr_time):
+            return
+        persona.scratch.chat = (persona.scratch.chat or []) + [
+            e for e in lines if e not in (persona.scratch.chat or [])]
+        for other in group.participants - {name}:
+            if other in self.personas and self.personas[other].scratch.chatting_with:
+                self.personas[other].scratch.merge_chat_lines(lines)
+        cli.print_info(f"  {name}'s held line closes their part of [{group.id}]")
 
     def _give_the_floor(self):
         """Before the moves: in each talk only one person may answer the last line.
@@ -1811,6 +1833,7 @@ class ReverieServer:
         """
         group_id = persona.scratch.conversation_group_id
         group = self.active_conversations.get(group_id) if group_id else None
+        self._say_held(persona, group)
         partner, chat_lines = persona.scratch.end_conversation()
         left = getattr(persona, "_left_conversation", None)
         if left:
