@@ -32,6 +32,9 @@ APPROACH_RETRY_AFTER = datetime.timedelta(minutes=30)
 OWNER_LOOKS_UP = datetime.timedelta(minutes=10)
 # A talk is held this close: the one who starts it walks up next to the other.
 WALK_UP_RANGE = 2
+# A planned path that has not moved for this many steps (10 s each) is planned again,
+# or dropped: run 16, Maria stood 17:00-17:21 on [76,26] under a path nobody walked
+PATH_STUCK_STEPS = 3
 
 # Objects that personas should stand ON (sit/lie down)
 # For all other objects, personas should stand NEXT TO them
@@ -390,6 +393,8 @@ from persona.prompt_template.claude_structure import (
     UnifiedPersonaClient,
     _town,
     appointments_due,
+    note_told,
+    open_evening,
     planned_with,
     unasked_plans,
 )
@@ -511,6 +516,7 @@ class Persona:
             - had_llm_call: True if LLM was called, False if action was continued
         """
         self.scratch.curr_tile = curr_tile
+        self._unstick_path(maze, personas)
         self._note_place(maze)
         # A step on a walk, or the first one after it (the arrival): no compaction
         # there with someone in sight (UnifiedPersonaClient._compaction_waits)
@@ -535,6 +541,10 @@ class Persona:
         self._in_room = self._people_in_room(maze, personas, personas_tile)
         self._in_building = self._people_in_room(maze, personas, personas_tile, building=True)
         self._in_sight = sorted({name for name, *_ in nearby_personas or []})
+        # Since when each one here is here (an arrival: UnifiedPersonaClient._social_beat)
+        together = getattr(self, "_together_since", None) or {}
+        self._together_since = {name: together.get(name, curr_time)
+                                for name in set(self._in_room) | set(self._in_sight)}
         self._note_seen(nearby_personas)
         self._hear_new_lines()
         self._check_conditions()
@@ -636,13 +646,16 @@ class Persona:
         self._prompted_for = asked_about
         self._note_unheard_asked()
 
-        # Process the step response (with nearby_personas for validation)
-        result = self._process_step_response(
-            step_response, maze, personas, nearby_personas
-        )
-        if farewell and step_response.continuing and self.scratch.chatting_with:
-            # The goodbye step: with or without a line, the walk goes on after it
-            self._leaving_talk = True
+        # Process the step response (with nearby_personas for validation). The goodbye
+        # step, and a line to us from the talk we are walking out of, only add a line
+        # (run 16, 13:32-13:41: "kütüphane koltuğuna oturup dinleniyor", two goodbyes)
+        if farewell or (getattr(self, "_was_walking", False)
+                        and getattr(self, "_unheard_left", False)):
+            result = self._say_goodbye(step_response, maze, personas, nearby_personas)
+        else:
+            result = self._process_step_response(
+                step_response, maze, personas, nearby_personas
+            )
         if arrived and (step_response.continuing or not step_response.action):
             result = self._arrived_doing(result)
 
@@ -666,6 +679,47 @@ class Persona:
 
         # Return with had_llm_call=True
         return (*self._walking_label(result, curr_tile, maze), True)
+
+    def _say_goodbye(self, step_response, maze, personas, nearby_personas):
+        """Only the line of this answer is new: the walk out stays and goes on now.
+
+        A seated action on the goodbye step (or on the step answering the reply to
+        it) undid the departure; Maria left the library twice and said the same
+        goodbye twice."""
+        step_response.continuing = True
+        result = self._process_step_response(step_response, maze, personas, nearby_personas)
+        s = self.scratch
+        if getattr(self, "_farewell_now", False) and s.chatting_with:
+            self._leaving_talk = True  # with or without a line, the walk goes on after it
+        if hasattr(maze, "address_tiles") and (
+                result[0] is None or tuple(result[0]) == tuple(s.curr_tile or ())):
+            partner, s.chatting_with = s.chatting_with, None  # not towards them
+            try:
+                tile = self._resolve_location_to_tile(s.act_address or "", maze, personas)
+            finally:
+                s.chatting_with = partner
+            result = (tile, result[1], result[2])
+        return result
+
+    def _unstick_path(self, maze, personas):
+        """A planned path that has not moved for PATH_STUCK_STEPS steps: plan it again
+        from here, or drop it (then needs and meals count on site, _walk_is_over)."""
+        s = self.scratch
+        tile = tuple(s.curr_tile) if s.curr_tile else None
+        last, still = getattr(self, "_path_still", (None, 0))
+        if not getattr(s, "planned_path", None):
+            self._path_still = (tile, 0)
+            return
+        still = still + 1 if last == tile else 0
+        self._path_still = (tile, still)
+        if still < PATH_STUCK_STEPS:
+            return
+        self._path_still = (tile, 0)
+        s.planned_path, s.act_path_set = [], False
+        if maze is None or not hasattr(maze, "address_tiles") or s.chatting_with \
+                or getattr(self, "_approaching", None) or not s.act_address:
+            return  # a walk up to someone ends (_approach_is_over), a talk holds us
+        self._resolve_location_to_tile(s.act_address, maze, personas or {})  # keeps its 1st tile
 
     def _walking_label(self, result, curr_tile, maze):
         """(next_tile, emoji, description) with the walk itself as the description.
@@ -1976,6 +2030,9 @@ class Persona:
             act_obj_pronunciatio=None,
             act_obj_event=(None, None, None),
         )
+        # add_new_action only resets act_path_set: the old walk's path stayed and pinned
+        # Maria to [76,26] with nothing to walk (run 16, 17:00-17:21)
+        self.scratch.planned_path = []
 
         # Store any thoughts from the response
         self._store_thoughts(step_response.thoughts)
@@ -2093,6 +2150,7 @@ class Persona:
         s.invited_by = invited_by
         for who in names:
             self._note_appointment(text, self.name, who)
+        note_told(s, text, names)
         bed = next((x.strip() for x in re.findall(r"[^.!?]+[.!?]*", text) if BED_RE.search(x)),
                    None)
         if bed:
@@ -2237,7 +2295,8 @@ class Persona:
         skip = {_low(n.split()[0])[:4] for n in (speaker, other, self.name) if n}
         skip |= {_low(w)[:4] for place in (*PLACE_KINDS, *sectors) for w in place.split()}
         part = _day_part(text)
-        for plan in planned_with(s, invitee, now):
+        # ... or the inviter's own evening slot to share (run 16: nobody met after 17:26)
+        for plan in planned_with(s, invitee, now) + open_evening(s, invitee, now):
             hour = plan["start"].hour
             fits = (part == "akşam" and hour >= 17) or (part == "sabah" and hour < 12) \
                 or (part in ("öğlen", "öğleyin") and 11 <= hour < 15)
@@ -2546,6 +2605,7 @@ class Persona:
             ret = self.scratch.planned_path[0]
             self.scratch.planned_path = self.scratch.planned_path[1:]
             return ret
+        self.scratch.planned_path = []  # not set for this action: an earlier one's
 
         # If in conversation, move towards conversation partner if not nearby
         if self.scratch.chatting_with and self.scratch.chatting_with in personas:
