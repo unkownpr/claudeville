@@ -137,6 +137,9 @@ COMPACTION_NEAR_CEILING = 8_000
 # Alone (nobody in the room or in sight, no talk, beat, live scene or guest waiting)
 # compact from here: run 16 walked into long scenes at 150K+ and hit the ceiling inside
 SOLO_COMPACTION_TOKENS = 130_000
+# In a live scene compact from here on its first quiet step (_quiet_scene_step): run 18,
+# 4 of 10 compactions fell mid-scene at 170-177K (58 lines added 70-100K each)
+SCENE_QUIET_COMPACTION_TOKENS = 100_000
 # ... but not this close before a meeting (run 17: 19:40, twenty minutes before the
 # 20:00 door; _plot_ahead); the 160K rule is unchanged
 SOLO_PLOT_AHEAD = datetime.timedelta(minutes=60)
@@ -1033,10 +1036,15 @@ yourself - you do not know this person unless they tell you who they are.
                 turn_hint = "(They just spoke. You can respond, stay silent, or end the conversation.)"
 
         # A running joke named as such, not forbidden (run 15: "kuantum" 31/127 lines)
-        repeats = _repeated_words(conversation_context, scratch.name)
+        # ... and the day's catchword with a brake (run 18: "kuantum" 49 times a day)
+        day = _day_repeated_words(scratch)
+        repeats = [(w, n) for w, n in _repeated_words(conversation_context, scratch.name)
+                   if not any(w[:5] == d[:5] for d, _ in day)]
         if repeats:
             said = ", ".join(f'"{w}" sözünü {n} kez' for w, n in repeats)
             turn_hint += f"\n(Bu konuşmada {said} kullandın.)"
+        for w, n in day:
+            turn_hint += f'\n(Bugün "{w}" sözünü {n} kez kullandın; bu satırda başka bir şey söyle.)'
 
         convo_section = f"""
 === ACTIVE CONVERSATION ===
@@ -1731,13 +1739,18 @@ class UnifiedPersonaClient:
 
         Isabella was compacted at 12:29 and 12:47 inside the day's one real
         scene. Past _defer_ceiling() nothing waits. `answer` is this call's reply.
-        Alone it is due from SOLO_COMPACTION_TOKENS, so a scene starts with room.
+        Alone it is due from SOLO_COMPACTION_TOKENS, so a scene starts with room; in a
+        live scene from SCENE_QUIET_COMPACTION_TOKENS on its first quiet step.
         """
+        s = getattr(self.persona, "scratch", None)
+        now = getattr(s, "curr_time", None)
+        if context_tokens >= SCENE_QUIET_COMPACTION_TOKENS and now \
+                and self._quiet_scene_step(now, answer):
+            self._deferred_since = self._company_seen_at = self._company_left = None
+            return True
         if context_tokens < COMPACTION_TOKEN_LIMIT:
             self._deferred_since = self._company_seen_at = self._company_left = None
             return context_tokens >= SOLO_COMPACTION_TOKENS and self._alone(answer)
-        s = getattr(self.persona, "scratch", None)
-        now = getattr(s, "curr_time", None)
         ceiling = self._defer_ceiling()
         # Near the ceiling only a live scene (or a guest still unserved) and the beats
         # of _social_beat wait: the first quiet step compacts (11:09 Isabella waited for
@@ -1755,6 +1768,30 @@ class UnifiedPersonaClient:
             return False
         self._deferred_since = self._company_seen_at = self._company_left = None
         return True
+
+    def _quiet_scene_step(self, now, answer="") -> bool:
+        """A live scene's quiet beat: no line heard this step nor said in this answer, no
+        guest unserved, no arrival, goodbye or walk out (_social_beat), not the toilet."""
+        p = self.persona
+        if not self._scene_live(now) or getattr(p, "_last_line_at", None) == now:
+            return False
+        if self._answer_line(answer) or self._guest_unserved() or self._toilet_in_scene(now):
+            return False
+        return not self._social_beat(now, answer)
+
+    @staticmethod
+    def _answer_line(answer) -> bool:
+        """This call's reply says a line (social.conversation_line); no reply or an
+        unreadable one counts as a line (the step is not known to be quiet)."""
+        found = re.search(r"\{.*\}", answer or "", re.DOTALL)
+        try:
+            data = json.loads(found.group()) if found else None
+        except ValueError:
+            return True
+        if not isinstance(data, dict):
+            return True
+        social = data.get("social")
+        return isinstance(social, dict) and bool(social.get("conversation_line"))
 
     def _alone(self, answer="") -> bool:
         """Nobody in the room or in sight, no talk, no social beat, no live scene and
@@ -2922,26 +2959,48 @@ def _at_place(place, address) -> bool:
     return bool(place) and (place in address or _PLACE_KIND_ADDRESS.get(place, "\0") in address)
 
 
-def _appointment_lines(persona: Persona) -> list[str]:
-    """'Randevun var: saat 17:00, Hobbs Cafe, Klaus ile' from half an hour before;
-    'Klaus burada değil (randevu 17:00)' once there without them; nothing once met."""
+def appointment_state(persona: Persona, a: dict) -> str | None:
+    """ "met" (they are in our room, or both of us at the place), "there" (we are at the
+    place without them) or None, for a due appointment `a`."""
     s = persona.scratch
-    room = set(getattr(persona, "_in_room", None) or [])
     there = getattr(s, "on_site", True) is not False and not getattr(s, "planned_path", None) \
         and getattr(s, "act_address", None)
+    other = getattr(_town.get(a["with"]), "scratch", None)
+    if a["with"] in set(getattr(persona, "_in_room", None) or []) or (
+            there and other is not None and _at_place(a["place"], other.act_address)
+            and getattr(other, "on_site", True) is not False
+            and _at_place(a["place"], s.act_address)):
+        return "met"
+    return "there" if there and _at_place(a["place"], s.act_address) else None
+
+
+def _appointment_lines(persona: Persona) -> list[str]:
+    """'Randevun var: saat 17:00, Hobbs Cafe, Klaus ile' from half an hour before;
+    'Klaus burada değil (randevu 17:00)' once there without them; nothing once met.
+    Once past APPOINTMENT_LATE unmet (Persona._appointment_wake): 'Klaus saat 18:00
+    Hobbs Cafe'de randevunuza gelmedi.' if we came, else 'Saat 18:00 ... gitmedin.'"""
+    from persona.persona import _locative  # persona.persona imports this module
+
+    s = persona.scratch
     out = _condition_met_lines(s)
     for a in appointments_due(s):
         who = _first(a["with"])
-        other = getattr(_town.get(a["with"]), "scratch", None)
-        if a["with"] in room or (there and other is not None
-                                 and _at_place(a["place"], other.act_address)
-                                 and getattr(other, "on_site", True) is not False
-                                 and _at_place(a["place"], s.act_address)):
+        state = appointment_state(persona, a)
+        if state == "met":
             a["met"] = True
-        elif there and _at_place(a["place"], s.act_address):
+        elif state == "there":
+            a["came"] = True
             out.append(f"{who} burada değil (randevu {a['at']:%H:%M}).")
         else:
             out.append(f"Randevun var: saat {a['at']:%H:%M}, {a['place']}, {who} ile.")
+    for a in getattr(s, "appointments", None) or []:
+        if not a.get("missed") or a.get("missed_told") or a.get("met") or a.get("cancelled"):
+            continue
+        # Run 18: Maria waited 17:37-17:52 for the six o'clock dinner and nothing came of it
+        a["missed_told"] = True
+        who, when, where = _first(a["with"]), f"{a['at']:%H:%M}", _locative(a["place"])
+        out.append(f"{who} saat {when} {where} randevunuza gelmedi." if a.get("came") else
+                   f"Saat {when} {where} {who} ile randevun vardı; gitmedin.")
     return out
 
 
@@ -3734,13 +3793,16 @@ def note_told(scratch, text, names) -> None:
 
     now = getattr(scratch, "curr_time", None)
     goals = " ".join(str(g) for g in getattr(scratch, "daily_req", None) or [])
-    if not now or not text or not names or not goals:
+    if not now or not text:
         return
     places = list(money.OWNERS) + [getattr(scratch, "act_address", None) or "",
                                    getattr(scratch, "living_area", None) or ""]
-    town = {_low(part)[:5] for n in list(_town) + list(names)
+    town = {_low(part)[:5] for n in list(_town) + list(names or [])
             + [getattr(scratch, "name", "")] + places
             for part in re.split(r"[\s:']+", str(n)) if part}
+    _count_said(scratch, text, town, now)
+    if not names or not goals:
+        return
     # A goal word's first TOLD_STEM letters: five made "girişte" the essay's "giriş"
     # and "kaynak suyu" a "kaynaşma" (inceleme-b18 #5)
     topics = {word[:TOLD_STEM] for word, _ in _topic_words(goals, town)
@@ -3759,6 +3821,37 @@ def note_told(scratch, text, names) -> None:
             elif len(word) < len(seen[stem][1]):
                 seen[stem][1] = word
     scratch.told = told
+
+
+# A topic word (as _repeated_words) in this many of one's own lines today is the day's
+# catchword, named with a brake (run 18: "kuantum" in 49 of 142 lines, 23 of Maria's)
+DAY_REPEAT_LINES = 10
+
+
+def _count_said(scratch, text, town, now) -> None:
+    """scratch.said_words: {"day", "lines": {stem: n}, "forms": {stem: {word: n}}}."""
+    said = getattr(scratch, "said_words", None)
+    if not said or said.get("day") != now.date():
+        said = {"day": now.date(), "lines": {}, "forms": {}}
+    stems = set()
+    for word, stem in _topic_words(text, town):
+        stems.add(stem)
+        forms = said["forms"].setdefault(stem, {})
+        forms[word] = forms.get(word, 0) + 1
+    for stem in stems:
+        said["lines"][stem] = said["lines"].get(stem, 0) + 1
+    scratch.said_words = said
+
+
+def _day_repeated_words(scratch) -> list[tuple[str, int]]:
+    """[(word, lines)]: today's catchword, said in DAY_REPEAT_LINES of our lines or more."""
+    said = getattr(scratch, "said_words", None)
+    now = getattr(scratch, "curr_time", None)
+    if not said or not now or said.get("day") != now.date():
+        return []
+    out = [(min(said["forms"][s], key=lambda w: (-said["forms"][s][w], len(w))), n)
+           for s, n in said["lines"].items() if n >= DAY_REPEAT_LINES]
+    return sorted(out, key=lambda x: (-x[1], x[0]))[:1]
 
 
 def _told_lines(persona, present) -> list[str]:
