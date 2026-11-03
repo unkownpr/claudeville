@@ -335,6 +335,7 @@ class ReverieServer:
             self.maze.tiles[p_y][p_x]["events"].add(
                 curr_persona.scratch.get_curr_event_and_desc()
             )
+            self.__dict__.setdefault("_event_tiles", {})[persona_name] = (p_x, p_y)
 
         # Initialize all persona sessions in parallel (avoids delays later)
         from persona.prompt_template.claude_structure import (
@@ -584,6 +585,11 @@ class ReverieServer:
         self._game_obj_cleanup = dict()
 
         # Update persona positions in backend to match frontend
+        # Where each persona's event was put: personas_tile already holds last
+        # step's next tile, so the tile the event stood on was never cleared and
+        # old actions stayed on every tile of every walk (run 15: Maria saw Klaus
+        # "üzerini değiştiriyor" two hours after he did, while he wrote).
+        event_tiles = self.__dict__.setdefault("_event_tiles", {})
         for persona_name, persona in self.personas.items():
             curr_tile = self.personas_tile[persona_name]
             new_tile = (
@@ -593,10 +599,14 @@ class ReverieServer:
 
             # Move persona on backend tile map
             self.personas_tile[persona_name] = new_tile
-            self.maze.remove_subject_events_from_tile(persona.name, curr_tile)
+            for tile in dict.fromkeys(
+                tuple(t) for t in (event_tiles.get(persona_name), curr_tile, new_tile) if t
+            ):
+                self.maze.remove_subject_events_from_tile(persona.name, tile)
             self.maze.add_event_from_tile(
                 persona.scratch.get_curr_event_and_desc(), new_tile
             )
+            event_tiles[persona_name] = new_tile
 
             # If persona reached destination, activate object action
             if not persona.scratch.planned_path:

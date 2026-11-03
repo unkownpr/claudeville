@@ -131,6 +131,9 @@ LEDGER_NEW_CHARS = 100
 # it compacts at once.
 COMPACTION_QUIET = datetime.timedelta(minutes=5)
 COMPACTION_DEFER_TOKENS = MAX_CONTEXT_TOKENS - 20_000 - COMPACTION_TOKEN_LIMIT
+# This close under that ceiling only a live scene (a line within COMPACTION_QUIET)
+# still waits: the first quiet step compacts rather than the ceiling mid-scene
+COMPACTION_NEAR_CEILING = 8_000
 # context_tokens is the last call's prompt: the next call adds the next step prompt
 # and this reply, so the ceiling is per call (inceleme-b12 #6): MAX - 20K - the next
 # prompt (~ the last one, prompt_chars // 4) - COMPACTION_REPLY_TOKENS. Unknown size
@@ -918,6 +921,12 @@ yourself - you do not know this person unless they tell you who they are.
             else:
                 turn_hint = "(They just spoke. You can respond, stay silent, or end the conversation.)"
 
+        # A running joke named as such, not forbidden (run 15: "kuantum" 31/127 lines)
+        repeats = _repeated_words(conversation_context, scratch.name)
+        if repeats:
+            said = ", ".join(f'"{w}" sözünü {n} kez' for w, n in repeats)
+            turn_hint += f"\n(Bu konuşmada {said} kullandın.)"
+
         convo_section = f"""
 === ACTIVE CONVERSATION ===
 {convo_lines}
@@ -1605,7 +1614,14 @@ class UnifiedPersonaClient:
             return False
         s = getattr(self.persona, "scratch", None)
         now = getattr(s, "curr_time", None)
-        if now and context_tokens < self._defer_ceiling() and self._compaction_waits(now):
+        ceiling = self._defer_ceiling()
+        # Near the ceiling only a live scene (or a guest still unserved) waits: the
+        # first quiet step compacts (11:09 Isabella waited for the company to the
+        # ceiling, then compacted mid-scene)
+        near = context_tokens >= ceiling - COMPACTION_NEAR_CEILING
+        if now and context_tokens < ceiling and (
+                self._scene_live(now) or self._toilet_in_scene(now) or self._guest_unserved()
+                if near else self._compaction_waits(now)):
             since = getattr(self, "_deferred_since", None) or now
             if since == now and DEBUG_VERBOSITY >= 1:
                 print(cli.c(f"  ⏸ {self.persona_name} compaction waits for the company "
@@ -1628,7 +1644,9 @@ class UnifiedPersonaClient:
         if self._toilet_in_scene(now):
             return True  # 16:56 Maria in the cafe toilet mid-dinner talk
         if self._between_places():
-            return False
+            # 13:15 Isabella, 20:50 Klaus: compacted on their own exit step, the
+            # goodbye came from a fresh session; the first step after the scene does
+            return self._scene_live(now)
         if self._company_stays():
             self._company_seen_at, self._company_left = now, None
             return True
@@ -1667,6 +1685,23 @@ class UnifiedPersonaClient:
                 names |= {getattr(last, "object", None)} | {
                     e[0] for e in (filling if isinstance(filling, list) else []) if e}
         return {n for n in names if isinstance(n, str) and n != p.name}
+
+    def _scene_live(self, now) -> bool:
+        """Within COMPACTION_QUIET of a line (said or heard), with someone of that talk
+        in the building, the room or in sight: the scene is still going."""
+        p = self.persona
+        last = getattr(p, "_last_line_at", None)
+        if not last or now - last >= COMPACTION_QUIET:
+            return False
+        near = set(getattr(p, "_in_building", None) or []) | set(
+            getattr(p, "_in_room", None) or []) | set(getattr(p, "_in_sight", None) or [])
+        return bool(self._scene_partners(now) & near)
+
+    def _guest_unserved(self) -> bool:
+        """A guest in the owner's place still waiting to be served (an order pending)."""
+        s = getattr(self.persona, "scratch", None)
+        return s is not None and any(
+            not entry.get("served") for entry in money.guests_here(s).values())
 
     def _toilet_in_scene(self, now) -> bool:
         """In the toilet within COMPACTION_QUIET of the talk's last line, with someone
@@ -2872,8 +2907,10 @@ def _unasked_plan_lines(persona: Persona) -> list[str]:
             where = f"{first} şu an yanında; "
         elif where:
             where = f"{first} şu an {where}; "
+        # Run 15: "Oyun hâlâ geçerli mi?" at Klaus's door, for a plan he never heard of
         out.append(f'Planında "{_short(plan["task"], 60)}" var ({plan["start"]:%H:%M}); '
-                   f"{where}{_dative(first)} henüz sormadın.")
+                   f"{where}{_dative(first)} henüz sormadın; {first} bundan habersiz, "
+                   f"aranızda kararlaşmış bir şey yok: önce sor.")
     return out
 
 
@@ -3265,6 +3302,47 @@ _NOT_DONE_RE = re.compile(r"düşün|planl|hayal|kontrol|\bbak(ıyor|ıp|arak)|k
                           r"|\bbekl|\bthink|\bplan", re.I)
 _WORD_RE = re.compile(r"\w{4,}")
 _STOP = {"için", "sonra", "biraz", "daha", "yeni", "tekrar", "bütün", "bugün"}
+
+
+# A word of one's own lines in this talk (5+ letters, by its first 5 letters) said in
+# this many lines is named in the talk context (run 15: "kuantum" in 60% of Maria's
+# lines). Everyday words are not counted.
+REPEAT_LINES = 3
+_REPEAT_WORD_RE = re.compile(r"\w{5,}")
+_REPEAT_STOP = {w[:5] for w in (
+    "şimdi tamam değil sonra belki çünkü güzel harika bence kadar zaten burada orada "
+    "şurada gerçekten teşekkürler lütfen merhaba günaydın hemen birlikte beraber bugün "
+    "yarın akşam sabah biraz başka bunlar şöyle böyle herkes hiçbir bütün olarak olsun "
+    "olacak oluyor istiyorum isterim aslında galiba sanırım tabii hayır nasıl neden hangi "
+    "bunun onlar bakalım geliyorum gelirim gidiyorum yapalım yapıyorum yaparım dakika "
+    "zaman fazla kendi senin benim bizim sizin sadece tekrar herhâlde herhalde demek "
+    "diyorum söyle biliyorum bilmiyorum düşünüyorum hepimiz ikimiz mısın misin musun "
+    "müsün değilim mutlaka hadisene").split()}
+
+
+def _repeated_words(lines, name) -> list[tuple[str, int]]:
+    """[(word, lines)] for words `name` keeps using in these talk lines, most first."""
+    from persona.persona import _low  # persona.persona imports this module
+
+    names = {_low(part)[:5] for entry in lines or [] if entry for part in
+             str(entry[0]).split()} | {_low(part)[:5] for n in _town for part in n.split()}
+    counts, forms = {}, {}
+    for entry in lines or []:
+        if not entry or len(entry) < 2 or entry[0] != name:
+            continue
+        stems = set()
+        for word in _REPEAT_WORD_RE.findall(_low(str(entry[1]))):
+            stem = word[:5]
+            if stem in _REPEAT_STOP or stem in names or word.isdigit():
+                continue
+            stems.add(stem)
+            forms.setdefault(stem, {}).setdefault(word, 0)
+            forms[stem][word] += 1
+        for stem in stems:
+            counts[stem] = counts.get(stem, 0) + 1
+    out = [(min(forms[s], key=lambda w: (-forms[s][w], len(w))), n)
+           for s, n in counts.items() if n >= REPEAT_LINES]
+    return sorted(out, key=lambda x: (-x[1], x[0]))[:2]
 
 
 def _objects(text, *skip) -> set:
