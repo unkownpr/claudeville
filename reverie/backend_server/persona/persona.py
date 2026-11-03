@@ -155,10 +155,14 @@ _DAY_PART = r"(?:(?P<part>sabah|öğleden sonra|akşam)\s+)?(?P<saat>saat\s+)?"
 # Run 18: "bu akşam altı gibi burada" was no hour: "N gibi|civarı|sularında" is one too
 # (not "beş gibi bir sayı": the same "bir" rule)
 _ABOUT = r"\s+(?:gibi|civarı|civarında|sularında)\b"
+# Run 19, 16:52: "Oyun için belki dokuzdan sonra" / "Dokuzdan sonra olur" was agreed and
+# no hour: "N'dan sonra" is one too, and "dokuzdan sonra bir tur" is no "ikide bir"
+_AFTER = r"[dt][ae]n\s+sonra\b"
 APPOINTMENT_RE = re.compile(
     rf"\b{_DAY_PART}(?:(?P<word>{'|'.join(_HOUR_WORDS)})(?P<half>\s+buçuk)?"
-    rf"(?:[dt][ae]\b|{_ABOUT})"
-    rf"|(?P<h>\d{{1,2}})(?:[:.](?P<m>\d{{2}}))?(?:'?[dt][ae]\b|{_ABOUT}))(?!\s+bir)", re.I)
+    rf"(?:(?:[dt][ae]\b|{_ABOUT})(?!\s+bir)|{_AFTER})"
+    rf"|(?P<h>\d{{1,2}})(?:[:.](?P<m>\d{{2}}))?(?:(?:'?[dt][ae]\b|{_ABOUT})(?!\s+bir)"
+    rf"|'?{_AFTER}))", re.I)
 # "burada/buraya/burda": the place the speaker is in (_place `here`)
 HERE_RE = re.compile(r"\bbura(da|ya)\b|\bburda\b", re.I)
 # "onda", "birde" are mostly pronouns ("Anahtar onda kaldı" became 22:00): an hour
@@ -170,9 +174,10 @@ DAY_PART_RE = re.compile(r"\b(?P<dpart>akşam|öğlen|öğleyin|sabah)(?:a|ki)?\
 # ... and only with a meeting in it: "Akşam kütüphanede ders çalışacağım" and "Bu akşam
 # markete gitmem lazım" were appointments (inceleme-b12 #4). "-alım/-elim": "çalışalım mı"
 # "gelmeden", "gelmedi", "gelmeyince", "gelmeyecek" are no meeting (inceleme-b22 #2);
-# "gelmeyi unutma" is one
+# "gelmeyi unutma" is one. Run 19, 11:14: "bu akşam yurt salonunda bir oyun oynamaya ne
+# dersin?" is one (a verb's "-meye/-maya ne dersin", not "makaleye ne dersin")
 MEET_RE = re.compile(r"\bbuluş|\bgörüş|\bgel(?!me(d|yince|yece))|\buğra|vakit geçir|\bbirlikte\b"
-                     r"|\bberaber"
+                     r"|\bberaber|\w+m[ae]y[ae] ne der(sin|siniz)\b"
                      r"|\bm[ıiuü]s[ıiuü]n\b|\w{2,}(alım|elim)\b", re.I)
 # "Dün akşam kafede güzeldi": a sentence about yesterday is no appointment
 PAST_DAY_RE = re.compile(r"\bdün(kü)?\b|\byesterday\b", re.I)
@@ -202,6 +207,9 @@ _CONDITION_STOP = {"akşa", "saba", "öğle", "önce", "sonr", "onda", "olur", "
 _VERB_WORD_RE = re.compile(
     r"(yor\w*|[ae]c[ae][kğ]\w*|[aeıiuü]rs[ae](k|m|n|nız|niz)?"
     r"|[aeıiuü]r(ım|im|um|üm|ız|iz|uz|üz|sın|sin|sun|sün|sınız|siniz)|[ıiuü]p)$")
+# Run 19, 22:07: Klaus was walked up to Maria at the women's bathroom door (an address's
+# room or object; "kafenin tuvaletine gidiyor" by its action, needs.toilet_trip)
+BATHROOM_RE = re.compile(r"bathroom|toilet|restroom|shower|\bwc\b", re.I)
 APPOINTMENT_ANSWER = datetime.timedelta(minutes=10)  # an offer is taken up this soon
 APPOINTMENTS_KEPT = 5
 # A promise that names nothing ("Hemen getireceğim") is kept by handing anything
@@ -313,7 +321,14 @@ def _appointment(text, now, sectors=(), here=None, place=None):
               if _is_hour(m, text, sectors, here, place)), None)
     if not m:
         return _day_part_appointment(text, now, sectors, here)
-    place = _place(text, sectors, m.start(), here) or place
+    # "Bu akşam burada altı gibi": the evening said in the hour's sentence, not before it
+    span = next((s for s in re.finditer(r"[^.!?]+[.!?]*", text)
+                 if s.start() <= m.start() < s.end()), None)
+    sentence = span.group() if span else ""
+    # ... and the place too: run 19, 16:52 "Kütüphaneden hâlâ çıkamadım Maria. Oyun için
+    # belki dokuzdan sonra" was the library he could not leave, not the game's place
+    place = _place(sentence, sectors, m.start() - (span.start() if span else 0), here) \
+        or place
     if not place:
         return None
     # .get: re.I also folds "I"/"ı", so "ALTIDA" matches "altı" but lowers to "altida"
@@ -321,9 +336,6 @@ def _appointment(text, now, sectors=(), here=None, place=None):
     minute = 30 if m.group("half") else int(m.group("m") or 0)
     if hour is None or hour > 23 or minute > 59:
         return None
-    # "Bu akşam burada altı gibi": the evening said in the hour's sentence, not before it
-    sentence = next((s.group() for s in re.finditer(r"[^.!?]+[.!?]*", text)
-                     if s.start() <= m.start() < s.end()), "")
     # "Akşam yemeği için dokuzda" at 08:00 is 09:00 (inceleme-b22 #6)
     part = _low(m.group("part")) or (
         "akşam" if _day_part(re.sub(r"akşam yeme\w*", "", sentence, flags=re.I)) == "akşam"
@@ -377,9 +389,14 @@ def _day_part(text):
 
 
 def _condition(text):
-    """The sentence of an accepting line that sets a condition, or None."""
+    """The sentence of an accepting line that sets a condition, or None.
+
+    An hour is no condition: "Dokuzdan sonra olur" (run 19) is nine o'clock; "ondan
+    sonra" (a pronoun hour, _is_hour) still is one."""
     for sentence in re.findall(r"[^.!?]+[.!?]*", text or ""):
-        if CONDITION_RE.search(sentence) and not QUESTION_RE.search(sentence):
+        bare = APPOINTMENT_RE.sub(
+            lambda m: " " if _is_hour(m, sentence, (), place=True) else m.group(), sentence)
+        if CONDITION_RE.search(bare) and not QUESTION_RE.search(sentence):
             return " ".join(sentence.split())
     return None
 
@@ -1385,6 +1402,16 @@ class Persona:
         target = getattr(self, "_approaching", None)
         if not target:
             return False
+        toilet = self._toilet_note(target, personas, note=False)
+        if toilet:
+            # Run 19, 22:07: Klaus walked on to Maria's women's bathroom door
+            caption = getattr(self, "_approach_caption", None)
+            if caption and self.scratch.act_description == caption[0]:
+                self.scratch.act_description, self.scratch.act_pronunciatio = caption[1:]
+            self._approaching = self._repathed_to = self._approach_caption = None
+            self.scratch.planned_path, self.scratch.act_path_set = [], False
+            self._arrival_context = toilet
+            return True
         hears = target in self._in_earshot(nearby_personas, maze, personas)
         near = hears and any(name == target and (rest[1] if len(rest) > 1 else 0) <= WALK_UP_RANGE
                              for name, *rest in nearby_personas or [])
@@ -1462,6 +1489,10 @@ class Persona:
 
     def _walk_up(self, target, maze, personas):
         """Start a talk from across the room by walking up next to them."""
+        if self._toilet_note(target, personas):
+            self._walking_up = None
+            self.scratch.planned_path, self.scratch.act_path_set = [], False
+            return self.scratch.curr_tile
         step = self._path_next_to(target, maze, personas)
         self._walking_up = target if self.scratch.planned_path else None
         return step
@@ -1476,9 +1507,10 @@ class Persona:
         self._walking_up = None
         return None
 
-    def _may_approach(self, target):
-        """target, unless the last APPROACH_TRIES walks to them never got in earshot."""
-        if not target:
+    def _may_approach(self, target, personas=None):
+        """target, unless the last APPROACH_TRIES walks to them never got in earshot or
+        they are in the toilet (not counted: tried again once they are out)."""
+        if not target or self._toilet_note(target, personas):
             return None
         tries = getattr(self, "_approach_tries", {})
         self._approach_tries = tries
@@ -1506,6 +1538,8 @@ class Persona:
         if getattr(self, "_approaching", None) == target and s.planned_path:
             step, s.planned_path = s.planned_path[0], s.planned_path[1:]
             return step
+        if self._toilet_note(target, personas):
+            return None  # not spent: walked over to once they are out
         walks = getattr(self, "_line_walks", None) or {}
         self._line_walks = walks
         last = walks.get(target)
@@ -1522,10 +1556,32 @@ class Persona:
         return step
 
     def _approach(self, target, maze, personas):
-        """Walk to a free tile next to someone; returns the first step."""
+        """Walk to a free tile next to someone; returns the first step (not to someone in
+        the toilet: our own tile)."""
+        if self._toilet_note(target, personas):
+            self._approaching = None
+            self.scratch.planned_path, self.scratch.act_path_set = [], False
+            return self.scratch.curr_tile
         self._approaching = target
         cli.print_info(f"  {self.name} walks over to {target} to talk")
         return self._path_next_to(target, maze, personas)
+
+    def _toilet_note(self, target, personas=None, note=True):
+        """`target` is in (or on the way to) a toilet or bathroom: no walk up to them.
+        The line saying so (added to the notes once unless note=False), else None."""
+        other = (personas or {}).get(target) or _town.get(target)
+        s = getattr(other, "scratch", None)
+        if s is None:
+            return None
+        address = s.act_address or ""
+        if not (BATHROOM_RE.search(":".join(address.split(":")[2:]))
+                or needs.toilet_trip(s.act_description or "", address)):
+            return None
+        line = (f"{_first_name(target)} şu an tuvalette/banyoda; yanına gitme, çıkınca "
+                f"konuşabilirsin.")
+        notes = getattr(self, "_notes", None) or []
+        self._notes = notes + [line] if note and line not in notes else notes
+        return line
 
     def _path_next_to(self, target, maze, personas):
         """Plan a path to a free tile next to someone, in their room; first step."""
@@ -1551,7 +1607,15 @@ class Persona:
         """Names a line reaches: in sight and in the same room (vision alone is
         not enough: a wall may be between)."""
         return {name for name, *_ in nearby_personas or []
-                if self._same_room(maze, personas, name)}
+                if self._same_room(maze, personas, name) or self._across_edge(maze, personas, name)}
+
+    def _across_edge(self, maze, personas, name) -> bool:
+        """`name` is a step past the corridor's open edge from us (_open_edge)."""
+        other = personas.get(name) if personas else None
+        if maze is None or other is None or not other.scratch.curr_tile \
+                or not self.scratch.curr_tile:
+            return False
+        return Persona._open_edge(maze, self.scratch.curr_tile, other.scratch.curr_tile)
 
     def _keep_talking(self):
         """A spoken line keeps the conversation going a little longer."""
@@ -2439,9 +2503,23 @@ class Persona:
         if not found and offer and offer["by"] != speaker:
             # Run 18: "Altıda mı? Tamam." names an hour, the invitation named the place
             found = _appointment(text, now, sectors, here, place=offer["place"])
-        if DECLINE_RE.search(text) or MAYBE_RE.search(text):
+        known = None
+        if not found:
+            # Run 19, 16:52: "Oyun için belki dokuzdan sonra" moves today's game: the
+            # hour without a place takes the booked one's place, as an offer only
+            known = next((a["place"] for a in getattr(s, "appointments", None) or []
+                          if a["with"] == other and not a.get("cancelled")
+                          and a["at"].date() == now.date()), None)
+            found = known and _appointment(text, now, sectors, here, place=known)
+        maybe = MAYBE_RE.search(text)
+        if DECLINE_RE.search(text):
             offers.pop(other, None)
-        elif offer and offer["by"] != speaker and (found or ACCEPT_RE.search(text)):
+        elif maybe and not found:
+            # Run 19, 11:15: "belki bir tur atarız" and four minutes later "Tamam, bir
+            # tur": a maybe keeps the offer open for its yes
+            pass
+        elif offer and offer["by"] != speaker and not maybe \
+                and (found or ACCEPT_RE.search(text)):
             when, place = found or (offer["at"], offer["place"])
             offers.pop(other, None)
             # "Akşam Lena'yı arayacağım, ondan önce bitirirsek olur": yes, on a condition
@@ -2449,7 +2527,7 @@ class Persona:
             self._add_appointment(when, place, other, asked_by=offer["by"],
                                   part=offer.get("part") or _day_part(text),
                                   condition=condition, cond_by=speaker if condition else None)
-        elif found and ACCEPT_RE.search(text) and "?" not in text:
+        elif found and ACCEPT_RE.search(text) and "?" not in text and not maybe and not known:
             self._add_appointment(*found, other, asked_by=speaker, part=_day_part(text))
         elif found:
             offers[other] = {"at": found[0], "place": found[1], "by": speaker, "made": now,
@@ -2500,9 +2578,21 @@ class Persona:
         return None
 
     def _add_appointment(self, when, place, other, asked_by=None, part=None, condition=None,
-                         cond_by=None):
+                         cond_by=None, mirror=True):
         """scratch.appointments: [{at, place, with, made, met, passed, asked_by, part,
-        condition, cond_by, cond_keys, cond_seen, cond_met}] (condition: a yes on it)."""
+        condition, cond_by, cond_keys, cond_seen, cond_met}] (condition: a yes on it).
+
+        Written on `other` too when they are in town (mirror): run 19, Maria's 11:14 game
+        was hers and never Klaus's. The same one already there is left as it is."""
+        partner = _town.get(other) if mirror else None
+        if partner is not None and partner is not self and hasattr(partner, "_add_appointment") \
+                and getattr(partner, "scratch", None) is not None:
+            same = any(a["with"] == self.name and a["at"] == when and a["place"] == place
+                       and not a.get("cancelled")
+                       for a in getattr(partner.scratch, "appointments", None) or [])
+            if not same:
+                partner._add_appointment(when, place, self.name, asked_by=asked_by, part=part,
+                                         condition=condition, cond_by=cond_by, mirror=False)
         s = self.scratch
         kept = [a for a in getattr(s, "appointments", None) or []
                 if a["at"].date() == when.date() and a["with"] != other]
@@ -2809,6 +2899,20 @@ class Persona:
     def _room(maze, tile):
         info = maze.access_tile(tile) or {}
         return (info.get("world", ""), info.get("sector", ""), info.get("arena", ""))
+
+    @staticmethod
+    def _open_edge(maze, tile1, tile2) -> bool:
+        """Within WALK_UP_RANGE and in sight across the open edge of a building's corridor
+        (a tile of no room): one space to talk in. Run 19, 20:39: Maria in the dorm
+        corridor (125,51), Klaus a step into the common room (123,50), "distance: 2 tiles
+        - ignoring" (run 18, 21:01 the same)."""
+        a, b = Persona._room(maze, tile1), Persona._room(maze, tile2)
+        if not a[1] or a[:2] != b[:2] or a == b or (a[2] and b[2]):
+            return False
+        if max(abs(tile1[0] - tile2[0]), abs(tile1[1] - tile2[1])) > WALK_UP_RANGE:
+            return False
+        sight = getattr(maze, "has_line_of_sight", None)
+        return bool(sight is None or sight(tuple(tile1), tuple(tile2)))
 
     def _destination_tiles(self, act_address, maze):
         """(tiles, matched_address) for an address; partial matches drop the tail."""
