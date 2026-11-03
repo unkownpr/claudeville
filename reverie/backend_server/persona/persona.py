@@ -2195,11 +2195,13 @@ class Persona:
         return sorted(out)
 
     def _nearest_toilet(self, act_address, maze):
-        """The known toilet nearest by path, in the chosen building or the one we are in.
+        """The known toilet nearest by path from here, in any building we know.
 
         Klaus walked 7 minutes to the "man's bathroom" with the east bathroom 8
-        tiles from his bed. A man's/woman's bathroom is only swapped for one of
-        the same kind or an unmarked one.
+        tiles from his bed, and 18 minutes from the library past the dorm's toilet
+        to the cafe's (run 14). The chosen building stays when the plan goes
+        there next. Not in someone else's home. A man's/woman's bathroom is only
+        swapped for one of the same kind or an unmarked one.
         """
         tiles_of = getattr(maze, "address_tiles", None)
         curr = self.scratch.curr_tile
@@ -2215,8 +2217,14 @@ class Persona:
             return found.group(0).lower() if found else None
 
         want = kind(parts[2] if len(parts) > 2 else "")
+        chosen = parts[1] if len(parts) > 1 else ""
+        home = (self.scratch.living_area or "").split(":")[1:2]
+        private = re.compile(r"'s (house|apartment|home|room)\b|\bfamily\b|co-living", re.I)
+        sectors = [chosen, here[1]]
+        if not (chosen and chosen.lower() in self._next_slots().lower()):
+            sectors += [x for x in tree if x in home or not private.search(x)]
         options = []
-        for sector in dict.fromkeys(x for x in (parts[1] if len(parts) > 1 else "", here[1]) if x):
+        for sector in dict.fromkeys(x for x in sectors if x):
             for arena, objects in (tree.get(sector) or {}).items():
                 address = f"{world}:{sector}:{arena}:toilet"
                 if isinstance(objects, list) and "toilet" in objects and address in tiles_of \
@@ -2233,6 +2241,23 @@ class Persona:
             if path and (best_len is None or len(path) < best_len):
                 best, best_len = address, len(path)
         return best
+
+    def _next_slots(self) -> str:
+        """The plan slot in progress and the next one, as one text ('' without a plan)."""
+        s = self.scratch
+        now = s.curr_time
+        if not now:
+            return ""
+        minute, end, out = now.hour * 60 + now.minute, 0, []
+        for item in getattr(s, "f_daily_schedule", None) or []:
+            if not isinstance(item, (list, tuple)) or len(item) < 2:
+                continue
+            end += item[1]
+            if end > minute:
+                out.append(str(item[0]))
+                if len(out) == 2:
+                    break
+        return " ".join(out)
 
     def _named_nearby(self, description, nearby_personas, personas):
         """Someone in sight the action goes to by name, out of talking distance, or None."""

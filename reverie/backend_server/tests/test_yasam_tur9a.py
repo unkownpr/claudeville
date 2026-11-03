@@ -110,9 +110,10 @@ class OneChargePerVisitTest(MoneyState):
 
     def test_leaving_the_building_ends_the_visit(self):
         klaus = wallet(KLAUS, "öğle yemeği yiyor")
-        money.update(klaus, OWNERS)
-        step(klaus, "yurttaki odasında makale yazıyor", 60, "the Ville:Dorm:room:desk")
-        step(klaus, "akşam yemeği yiyor", 300, CAFE)
+        with mock.patch.object(money, "may_eat", return_value=True):  # served (tur14a gate)
+            money.update(klaus, OWNERS)
+            step(klaus, "yurttaki odasında makale yazıyor", 60, "the Ville:Dorm:room:desk")
+            step(klaus, "akşam yemeği yiyor", 300, CAFE)
         self.assertEqual(klaus.money, 500 - 2 * money.MEAL_PRICE)
 
     def test_a_second_payment_is_credited_silently(self):

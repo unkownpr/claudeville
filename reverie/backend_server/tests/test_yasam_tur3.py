@@ -137,7 +137,8 @@ class MoneyTest(FreshMinds):
     def test_owner_is_told_who_paid(self):
         owners = {"Hobbs Cafe": ISA}
         maria = wallet(MARIA, "öğle yemeği yiyor")
-        money._pay(maria, maria.act_description, owners)
+        with mock.patch.object(money, "may_eat", return_value=True):  # served (tur14a gate)
+            money._pay(maria, maria.act_description, owners)
         isa = wallet(ISA, "tezgâhta servis yapıyor", job={"owns": ["Hobbs Cafe"]})
         isa.money_time = T0
         money.update(isa, owners)
@@ -156,7 +157,8 @@ class MoneyTest(FreshMinds):
 
     def test_a_later_walk_in_the_label_does_not_make_a_meal_free(self):
         s = wallet(MARIA, "kahvaltı yapıyor, sonra derse gidiyor")
-        money._pay(s, s.act_description, {"Hobbs Cafe": ISA})
+        with mock.patch.object(money, "may_eat", return_value=True):  # served (tur14a gate)
+            money._pay(s, s.act_description, {"Hobbs Cafe": ISA})
         self.assertEqual(s.money, 500 - money.MEAL_PRICE)
 
     def test_students_have_no_rent_line(self):

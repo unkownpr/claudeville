@@ -99,7 +99,8 @@ class RoadAndPlaceTest(MoneyState):
 
     def test_food_is_billed_where_it_is_sold(self):
         klaus = wallet(KLAUS, "masasındaki domates çorbasını kaşıkla yemeye başlıyor")
-        money.update(klaus, OWNERS)
+        with mock.patch.object(money, "may_eat", return_value=True):  # served (tur14a gate)
+            money.update(klaus, OWNERS)
         self.assertEqual(klaus.money, 500 - money.MEAL_PRICE)
         maria = wallet(MARIA, "marketin önünde sandviç yiyor", MARKET)
         money.update(maria, OWNERS)

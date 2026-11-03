@@ -272,6 +272,8 @@ def update(scratch):
             elif need == "hunger":
                 kind = hunger_kind(action) or (
                     (hunger_kind(scratch.relief_hold[2]) or "meal") if held == "hunger" else None)
+                if kind and not _may_eat(scratch, kind):
+                    kind = None  # a guest eating what nobody brought (run 14)
                 if kind:
                     relief = _fed(scratch, kind, RELIEF[need] * minutes)
                     if relief and kind != "drink":
@@ -289,6 +291,35 @@ def update(scratch):
     elif not getattr(scratch, "hunger_high_since", None):
         scratch.hunger_high_since = scratch.curr_time
     scratch.needs_time = scratch.curr_time
+    _note_done(scratch)
+
+
+def _may_eat(scratch, kind):
+    """money.may_eat: in someone else's place only what was served (money imports us)."""
+    from persona import money
+    return money.may_eat(scratch, kind)
+
+
+DONE_KEPT = 40
+
+
+def _note_done(scratch):
+    """scratch.done_today [(start, action)]: what was done on site today, once per action.
+
+    Isabella made the cake batter at 11:31, 13:35 and 19:06: a later plan slot
+    for it is marked as done (claude_structure._format_remaining_schedule).
+    """
+    start = getattr(scratch, "act_start_time", None)
+    action = getattr(scratch, "act_description", None) or ""
+    if not start or not action or not _on_site(scratch) or is_travel(action):
+        return
+    done = [x for x in getattr(scratch, "done_today", None) or []
+            if x[0].date() == scratch.curr_time.date()]
+    if done and done[-1][0] == start:
+        done[-1] = (start, action)  # the walk's label became what is done there
+    else:
+        done.append((start, action))
+    scratch.done_today = done[-DONE_KEPT:]
 
 
 def _fed(scratch, kind, amount):
@@ -375,12 +406,41 @@ def starving(scratch):
     return f"Çok açsın; {when}.", first
 
 
+# Where food is: a walk there for whatever reason (the cafe's toilet) goes to food
+FOOD_PLACE_RE = re.compile(r"cafe|kafe|\bpub\b|restaurant|lokanta|bakery|market|kitchen|mutfak",
+                           re.I)
+
+
+def _heading_to_relief(scratch, need):
+    """Walking (planned_path) to where `need` goes: a toilet, or food for hunger.
+
+    Klaus, starving, walked to the cafe toilet: "Hobbs Cafe'nin tuvaletine gidiyor",
+    the same step "yeniden yöneliyor", 16:59 "bir kez daha yöneliyor" (run 14).
+    """
+    if not getattr(scratch, "planned_path", None):
+        return False
+    action = getattr(scratch, "act_description", None) or ""
+    address = getattr(scratch, "act_address", None) or ""
+    if need == "bladder":
+        return toilet_trip(action, address)
+    if need == "hunger":
+        found = relief_after_walk(action)
+        place = ":".join(address.split(":")[1:])
+        return bool((found and found[0] == "hunger") or FOOD_PLACE_RE.search(place)
+                    or matches(MEAL_WORDS + FOOD_WORDS + SNACK_WORDS, action.lower()))
+    return False
+
+
 def _starving_due(scratch):
-    """True once a stretch, when starving STARVING_MIN and not eating (stamps starving_woke)."""
+    """True once a stretch, when starving STARVING_MIN and not eating (stamps starving_woke).
+
+    Not on the way to food and not in the toilet: then it waits for the next step.
+    """
     since = _starving_for(scratch)
     action = getattr(scratch, "act_description", None) or ""
     if not since or getattr(scratch, "starving_woke", None) == since or hunger_kind(action) \
-            or is_asleep(scratch, action):
+            or is_asleep(scratch, action) or _heading_to_relief(scratch, "hunger") \
+            or _held(scratch) == "bladder":
         return False
     scratch.starving_woke = since
     return True
@@ -429,6 +489,8 @@ def urgent(scratch):
     for need, level in scratch.needs.items():
         if level < CRITICAL:
             scratch.needs_alerted.discard(need)
+        elif _heading_to_relief(scratch, need) or held == "bladder":
+            pass  # on the way to it, or in the toilet: asked once that is over
         elif need not in scratch.needs_alerted and need != held and not (
                 is_asleep(scratch, action) if need == "fatigue" else _relieving(need, action)):
             scratch.needs_alerted.add(need)

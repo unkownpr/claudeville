@@ -278,6 +278,10 @@ class PayOncePerVisitTest(FreshMinds):
         self.addCleanup(lambda: (money._pending_income.clear(),
                                  money._pending_income.update(saved)))
         self.owners = {"Hobbs Cafe": ISA}
+        # The visit logic only: as if served (a guest eats only what is served: tur14a)
+        patcher = mock.patch.object(money, "may_eat", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         # Eating, not waiting: a meal is paid when served or eaten (tur9a #2)
         self.maria = wallet(MARIA, "Klaus'un yanındaki masaya oturup öğle yemeğini yiyor",
                             money_time=T0)

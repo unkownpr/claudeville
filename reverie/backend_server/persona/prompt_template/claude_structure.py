@@ -840,6 +840,13 @@ yourself - you do not know this person unless they tell you who they are.
                 f"- {_first(guest)} ({at:%H:%M} servis ettin): şimdilik yeni bir şey teklif "
                 "etme; servis dışında bir şey de söyleyebilirsin.")
     persona._service_hints = hinted
+    # A guest who started eating what nobody brought (run 14: Klaus's dinner while
+    # Isabella still asked "bir şey ister misin?")
+    host = money.nothing_brought(scratch)
+    if host:
+        nearby_lines.append(
+            f"- Önünde yiyecek ya da içecek yok, sana henüz bir şey getirilmedi "
+            f"({host} burada servis ediyor).")
     nearby_str = "\n".join(nearby_lines) if nearby_lines else "(no one within talking range)"
 
     # Add "in sight" section if there are distant personas
@@ -2970,9 +2977,96 @@ def _format_remaining_schedule(scratch) -> str:
             accumulated += duration
             if accumulated > curr_min:  # In progress or still ahead
                 lines.append(f"- {_clock(start)}-{_clock(accumulated)} {task}"
-                             f"{_already_bought(scratch, task)}")
+                             f"{_already_bought(scratch, task)}"
+                             f"{_already_eaten(scratch, task, start)}"
+                             f"{_already_done(scratch, task)}")
 
     return "\n".join(lines[:8]) if lines else "(schedule complete for today)"
+
+
+# A meal slot this soon after a meal was eaten again: Isabella had lunch at 12:01
+# and her 13:55 slot "geç bir öğle yemeği" took her from 23 to 0 (run 14)
+ATE_RECENTLY = datetime.timedelta(hours=2)
+MEAL_SLOT_AFTER = datetime.timedelta(hours=3)  # a slot later than this is the next meal
+_COOKING_RE = re.compile(r"hazırl|pişir|servis|getir|sipariş|alışveriş|satın", re.I)
+
+
+def _at_clock(when) -> str:
+    """ "12:03'te", "11:31'de": the time with its locative, as it is read aloud."""
+    n = when.minute or when.hour % 24
+    if n % 10:
+        suffix = {1: "de", 2: "de", 3: "te", 4: "te", 5: "te", 6: "da", 7: "de", 8: "de",
+                  9: "da"}[n % 10]
+    else:
+        suffix = {0: "da", 1: "da", 2: "de", 3: "da", 4: "ta", 5: "de"}[n // 10 % 6]
+    return f"{when:%H:%M}'{suffix}"
+
+
+def _already_eaten(scratch, task, start_min) -> str:
+    """' (zaten 12:01'de yedin)' for a meal slot within MEAL_SLOT_AFTER of a meal
+    eaten less than ATE_RECENTLY ago (not a snack, not cooking for someone)."""
+    now = getattr(scratch, "curr_time", None)
+    low = str(task).lower()
+    if not now or not needs.matches(needs.MEAL_WORDS, low) or _COOKING_RE.search(low):
+        return ""
+    last = getattr(scratch, "last_meal", None)
+    if last and (now - last).total_seconds() < 120:
+        return ""  # still eating it
+    for when, what in reversed(getattr(scratch, "meals_eaten", None) or []):
+        if not when or when.date() != now.date():
+            break
+        if needs.hunger_kind(what) in ("snack", "drink"):
+            continue
+        slot = now.replace(hour=0, minute=0, second=0, microsecond=0) \
+            + datetime.timedelta(minutes=start_min)
+        if now - when < ATE_RECENTLY and slot - when < MEAL_SLOT_AFTER:
+            return f" (zaten {_at_clock(when)} yedin)"
+        break
+    return ""
+
+
+# One-off chores a plan repeats: (thing, the doing verbs). Matched with the verb, so
+# "kek hamurunu fırına veriyor" is not "kek hamurunu hazırlıyor"; recurring work
+# (serving, reading, studying) is not here.
+DONE_CHORES = (
+    (re.compile(r"hamur|batter|dough", re.I),
+     re.compile(r"hazırl|yap(ıyor|ıp|mak|ar)|karıştır|çırp|yoğur|\bmix|prepar|\bmak(e|ing)",
+                re.I)),
+    (re.compile(r"süsle|süsl|dekor|decorat", re.I),
+     re.compile(r"süsl|dekore|decorat|\bas(ıyor|ıp|mak|ar)\b|\btak(ıyor|ıp|mak|ar)\b", re.I)),
+    (re.compile(r"davetiye|invitation", re.I),
+     re.compile(r"hazırl|yaz(ıyor|ıp|mak|ar)|bas(ıyor|ıp|mak)|\bwrit|prepar", re.I)),
+)
+_NOT_DONE_RE = re.compile(r"düşün|planl|hayal|kontrol|\bbak(ıyor|ıp|arak)|konuş|anlat|bahs"
+                          r"|\bbekl|\bthink|\bplan", re.I)
+_WORD_RE = re.compile(r"\w{4,}")
+_STOP = {"için", "sonra", "biraz", "daha", "yeni", "tekrar", "bütün", "bugün"}
+
+
+def _objects(text, *skip) -> set:
+    """4-letter stems of the other words (what the chore is done to or for)."""
+    return {w[:4] for w in _WORD_RE.findall(text.lower())
+            if w not in _STOP and not any(r.search(w) for r in skip)}
+
+
+def _already_done(scratch, task) -> str:
+    """' (bugün 11:31'de yaptın)' for a chore slot already done today (thing + verb)."""
+    now = getattr(scratch, "curr_time", None)
+    task = str(task)
+    if not now:
+        return ""
+    for thing, verb in DONE_CHORES:
+        if not (thing.search(task) and verb.search(task)):
+            continue
+        want = _objects(task, thing, verb)
+        for when, what in getattr(scratch, "done_today", None) or []:
+            if not when or when.date() != now.date() or when > now \
+                    or not (thing.search(what) and verb.search(what)) or _NOT_DONE_RE.search(what):
+                continue
+            got = _objects(what, thing, verb)
+            if not want or not got or want & got:
+                return f" (bugün {_at_clock(when)} yaptın)"
+    return ""
 
 
 def _already_bought(scratch, task) -> str:

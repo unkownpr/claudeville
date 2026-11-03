@@ -343,8 +343,9 @@ class LedgerTest(FreshMinds):
     def test_money_and_meals_are_recorded(self):
         money._pending_income.clear()
         s = wallet(MARIA, "Hobbs Cafe'de öğle yemeğini yiyor")
-        for _ in range(3):
-            money.update(s, {"Hobbs Cafe": ISA})
+        with mock.patch.object(money, "may_eat", return_value=True):  # served (tur14a gate)
+            for _ in range(3):
+                money.update(s, {"Hobbs Cafe": ISA})
         self.assertEqual(len(s.money_ledger), 1)
         self.assertIn("60 TL", s.money_ledger[0][1])
         owner = wallet(ISA, "tezgâhta bekliyor")

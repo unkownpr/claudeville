@@ -62,7 +62,20 @@ NOT_SERVED_YET_RE = re.compile(
     r"|\botur(un|sana)?\b|\bgeç(in)?\b|tuvalet|banyo|olunca|olduğunda|birazdan"
     # "Maria, kek hazır, şimdi gelir." and "kahveni galiba hiç getirememişim" (run 13)
     r"|\bşimdi\b|\bhemen\b|\bgel(ir|iyor)\b|getirem|getirmem|getirmedi"
+    # Setting it aside for later: "Kekten bir dilim ayırabilirim, yarısı senin sonuçta"
+    # (run 14 billed 20 TL), "yarına saklarım", "bir tane bırakabilirim"
+    r"|\b(ayır|bırak|sakla)\w*?([ae]bil|[ae]c[ae][kğ]|[ae]y[iı]m\b|r[ıi]m\b|r[ıi]z\b)"
     r"|\bwill\b|\bshall\b|\border", re.I)
+# A guest taking it themselves at the counter ("tezgâhtan bir kurabiye alıyor",
+# "dolaptan bir sandviç alıp yiyor", "kendine bir kahve alıyor"), or eating there
+# ("tezgâhta sandviçini yiyor")
+COUNTER_TAKE_RE = re.compile(r"\b(tezg[âa]h|dolap|vitrin|buzdolab)\w*?[dt][ae]n\b[^,;.]*"
+                             r"\bal(ıyor|ıp|arak|ır)\b"
+                             r"|\bkendine\b[^,;.]*\bal(ıyor|ıp|arak|ır)\b"
+                             r"|\b(takes?|taking|grabs?|grabbing|gets?)\b[^,;.]*\bfrom the counter",
+                             re.I)
+AT_COUNTER_RE = re.compile(r"tezg[âa]hta\b|\bat the counter\b", re.I)
+NOT_TAKEN_RE = re.compile(r"\bbekl|sipariş|düşün|\bizl|\bwait|\border", re.I)
 # A line is read sentence by sentence: "Az sütlü kahven hazır. Sırtına bir yastık da
 # getireyim mi?" was no service because of the question after it. In a question
 # only its last clause asks ("Kahven hazır, başka bir şey ister misin?").
@@ -421,11 +434,61 @@ def _bill(scratch, kind, what, gift, place, owner):
         _pending_income.setdefault(owner, []).append((scratch.name, price, place))
 
 
+def _host(scratch, owners=None):
+    """(place, owner) of someone else's place this persona stands in, else (None, None)."""
+    owners = OWNERS if owners is None else owners
+    address = getattr(scratch, "act_address", None) or ""
+    home = ":".join((getattr(scratch, "living_area", None) or "").split(":")[:2])
+    if home and address.startswith(home):
+        return None, None
+    for place, owner in owners.items():
+        if place in address:
+            return (None, None) if owner == scratch.name else (place, owner)
+    return None, None
+
+
+def _counter_take(action, kind):
+    """The guest takes it themselves at the counter (named by the action)."""
+    if not action or NOT_TAKEN_RE.search(action):
+        return False
+    return bool(COUNTER_TAKE_RE.search(action) or (kind and AT_COUNTER_RE.search(action)))
+
+
+def may_eat(scratch, kind, action=None, owners=None):
+    """Eating or drinking `kind` here relieves hunger and is billed.
+
+    In someone else's place only what was handed over (served()) or taken at the
+    counter: Klaus ate a dinner nobody brought while Isabella was still asking
+    "bir şey ister misin?", was billed 60 TL and fed 100->50 (run 14).
+    """
+    place, _owner = _host(scratch, owners)
+    if not place or not kind:
+        return True
+    action = getattr(scratch, "act_description", None) if action is None else action
+    if _counter_take((action or "").lower(), kind):
+        return True
+    entry = (_guests.get(place) or {}).get(scratch.name)
+    served = entry and entry.get("served")
+    return bool(served and served["what"] != "nothing"
+                and _RANK[kind] <= _RANK[_kind_of(served["what"])])
+
+
+def nothing_brought(scratch, owners=None):
+    """The owner's first name when this guest tried to eat what nobody brought, else None."""
+    place, owner = _host(scratch, owners)
+    entry = (_guests.get(place) or {}).get(scratch.name) if place else None
+    blocked = entry and entry.get("blocked")
+    if not blocked or may_eat(scratch, blocked, "", owners):
+        return None
+    return owner.split()[0]
+
+
 def _pay(scratch, action, owners):
     """Pay for what is eaten where food is sold, or a purchase, once per visit, on site.
 
-    A serving is billed by served() when it is handed over; this bills what the
-    guest eats that nobody was seen serving, not a seat found for it.
+    A serving is billed by served() when it is handed over. In someone else's
+    place a guest pays (and eats) only what was served or taken at the counter
+    (may_eat); elsewhere where food is sold, what is eaten.
     """
     address = scratch.act_address or ""
     visit = _visit(scratch, action, address)
@@ -445,17 +508,30 @@ def _pay(scratch, action, owners):
     sector = address.split(":")[1] if address.count(":") >= 1 else ""
     kind = hunger_kind(action) or (
         "drink" if _matches(COFFEE_WORDS, action) and EATING_NOW_RE.search(action) else None)
-    if kind:
-        if not (owner or FOOD_SOLD_RE.search(sector)):
-            return  # own food in the library or the dorm kitchen
-        if kind != "meal" and "meal" in _paid(scratch):
-            return  # the coffee with the meal is part of it
-        what = {"meal": "a meal", "snack": "a snack"}.get(kind) or _drink(action) or "coffee"
-        if guest is not None:
+    if guest is not None and _counter_take(action, kind):
+        # "tezgâhtan bir kurabiye alıyor": bought at the counter, then eaten
+        what = _named(action)
+        kind = kind or (_kind_of(what) if what else None)
+        if kind and (kind == "meal" or "meal" not in _paid(scratch)):
+            what = what or {"meal": "a meal", "snack": "a snack"}.get(kind) or "coffee"
             served = guest["served"]
             if served is None or served["what"] == "nothing" \
                     or _RANK[kind] > _RANK[_kind_of(served["what"])]:
-                guest["served"] = {"what": what, "gift": False}  # helped themselves / ate more
+                guest["served"] = {"what": what, "gift": False, "counter": True,
+                                   "at": getattr(scratch, "curr_time", None)}
+            guest.pop("blocked", None)
+            _bill(scratch, kind, what, False, place, owner)
+        return
+    if kind:
+        if not (owner or FOOD_SOLD_RE.search(sector)):
+            return  # own food in the library or the dorm kitchen
+        if not may_eat(scratch, kind, action, owners):
+            if guest is not None:
+                guest["blocked"] = kind  # nothing brought yet: not fed, not billed
+            return
+        if kind != "meal" and "meal" in _paid(scratch):
+            return  # the coffee with the meal is part of it
+        what = {"meal": "a meal", "snack": "a snack"}.get(kind) or _drink(action) or "coffee"
         _bill(scratch, kind, what, bool(GIFT_RE.search(action)), place, owner)
     elif _matches(BUY_WORDS, action) and SHOP_RE.search(sector) and "purchase" not in _paid(scratch):
         _bill(scratch, "purchase", "your shopping", False, place, owner)
@@ -620,6 +696,8 @@ if __name__ == "__main__":
     assert round(maria.money) == 180  # eating in your own kitchen is free
     maria.act_description, maria.act_address = "eating lunch", "the Ville:Hobbs Cafe:cafe"
     update(maria, owners)
+    assert round(maria.money) == 180  # nothing served yet: nothing eaten, nothing paid
+    served(isa, "Buyur Maria, afiyet olsun", "Maria", owners)
     update(maria, owners)  # same meal is paid once
     assert round(maria.money) == 120
     update(isa, owners)
