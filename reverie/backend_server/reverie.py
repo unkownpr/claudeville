@@ -1381,7 +1381,8 @@ class ReverieServer:
                     )
                     if group and self._errand_in(group):
                         continue  # still making the other one's toast
-                    if group and (self._held_open(group) or self._fresh_away(group)):
+                    if group and (self._held_open(group) or self._fresh_away(group)) \
+                            and not self._walked_off(group, name):
                         continue  # a question waits, they sit together, or one stepped out
 
                     # End just for this persona - remove them from the group
@@ -1481,6 +1482,21 @@ class ReverieServer:
                     self._remember_away_talk(name)
                 group.away = {}
                 self._store_group(group)
+
+        self._nudge_silent_pairs()
+
+    def _walked_off(self, group, name) -> bool:
+        """`name` walks and is no longer in the room of the talk's seated members: their
+        part of the talk ends while the sitters keep it (the group shrinks)."""
+        persona = self.personas.get(name)
+        tile = self.personas_tile.get(name)
+        seated = self._seated(group)
+        if persona is None or name in seated or not seated or not tile:
+            return False
+        if any(_heading_to(persona, n, self.personas_tile.get(n)) for n in seated):
+            return False  # walking up to them
+        anchor = self.personas_tile.get(seated[0])
+        return bool(anchor) and Persona._room(self.maze, tile) != Persona._room(self.maze, anchor)
 
     def _store_group(self, group, ended=True):
         """Append the talk's lines not written yet to <run>/conversations.jsonl.
@@ -1634,34 +1650,101 @@ class ReverieServer:
             return True
         return quiet < TOGETHER_OPEN and self._side_by_side(group)
 
+    def _seated(self, group) -> list:
+        """The participants not walking (one walking to the counter is still in the talk)."""
+        out = []
+        for n in sorted(group.participants):
+            persona = self.personas.get(n)
+            if persona is None:
+                continue
+            s = persona.scratch
+            if not (s.planned_path or needs.is_travel(s.act_description or "")):
+                out.append(n)
+        return out
+
     def _side_by_side(self, group) -> bool:
-        """All participants in one room and in sight of each other, nobody walking."""
-        names = [n for n in group.participants if n in self.personas]
+        """The seated participants (two or more) in one room and in sight of each other.
+
+        Run 14: Isabella walked to the counter at 17:21, the talk ended at 17:22 and
+        Maria and Klaus sat 3 tiles apart without a word; a walker no longer ends it.
+        """
+        return self._together(self._seated(group))
+
+    def _together(self, names) -> bool:
+        """Two or more people in one room and in sight of each other."""
         if len(names) < 2:
             return False
         tiles = [self.personas_tile.get(n) for n in names]
         if not all(tiles):
             return False
-        for n in names:
-            s = self.personas[n].scratch
-            if s.planned_path or needs.is_travel(s.act_description or ""):
-                return False
         rooms = {Persona._room(self.maze, t) for t in tiles}
         return len(rooms) == 1 and all(
             self.maze.has_line_of_sight(a, b) for a in tiles for b in tiles if a != b)
 
     def _nudge_sitters(self, group):
         """Once per talk: you are still sitting together; say something or get up."""
-        for name in group.participants:
+        self._nudge(self._seated(group))
+
+    def _nudge(self, sitters):
+        for name in sitters:
             persona = self.personas.get(name)
             if persona is None:
                 continue
-            others = " and ".join(sorted(group.participants - {name}))
+            others = " and ".join(n for n in sitters if n != name)
             notes = getattr(persona, "_notes", None) or []
             notes.append(f"You are still sitting with {others}; nobody has said anything "
                          "for a few minutes. Say something, or get up and go on with your day.")
             persona._notes = notes
             persona._nudge_talk = True
+
+    def _nudge_silent_pairs(self):
+        """Two who know each other, outside any talk, seated in one room in sight of each
+        other for TOGETHER_OPEN without a word: the sitters' nudge, once per stretch.
+
+        Run 14: Klaus sat 27 silent minutes at the cafe with Isabella and left without
+        a word; 12:17-12:27 the same.
+        """
+        now = self.curr_time
+        maze = getattr(self, "maze", None)
+        if not now or maze is None or not hasattr(maze, "access_tile"):
+            return
+        stretches = getattr(self, "_silent_pairs", None) or {}
+        free = []
+        for name in sorted(self.personas):
+            s = self.personas[name].scratch
+            if s.chatting_with or s.conversation_group_id or needs.is_asleep(s) \
+                    or s.planned_path or needs.is_travel(s.act_description or ""):
+                continue
+            tile = self.personas_tile.get(name)
+            if tile and Persona._room(maze, tile)[2]:
+                free.append(name)
+        live = {}
+        for i, a in enumerate(free):
+            for b in free[i + 1:]:
+                if not (self._together([a, b]) and self._acquainted(a, b)):
+                    continue
+                since, nudged = stretches.get((a, b), (now, False))
+                if not nudged and now - since >= TOGETHER_OPEN:
+                    self._nudge([a, b])
+                    nudged = True
+                live[(a, b)] = (since, nudged)
+        self._silent_pairs = live
+
+    def _acquainted(self, a, b) -> bool:
+        """Has either talked with the other, or does one's own story name the other?"""
+        for me, other in ((a, b), (b, a)):
+            persona = self.personas[me]
+            s = persona.scratch
+            first = other.split()[0]
+            story = " ".join(str(getattr(s, k, None) or "") for k in
+                             ("learned", "currently", "lifestyle", "innate"))
+            if re.search(rf"\b{re.escape(first)}", story):
+                return True
+            chats = getattr(getattr(persona, "a_mem", None), "seq_chat", None)
+            if isinstance(chats, list) and any(getattr(c, "object", None) == other
+                                               for c in chats):
+                return True
+        return False
 
     def _errand_in(self, group) -> bool:
         """Someone in the talk is doing something for another participant now."""

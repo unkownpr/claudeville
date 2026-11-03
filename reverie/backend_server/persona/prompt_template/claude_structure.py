@@ -141,6 +141,13 @@ COMPACTION_PROMPT_TOKENS = 2_500
 # ... and while someone of a talk this recent is still in the room (or a guest sits
 # in the owner's place), up to the same ceiling
 COMPANY_TALK_WITHIN = datetime.timedelta(hours=1)
+# The two sides of one scene are not compacted this close to each other (run 14: Maria
+# and Isabella both compacted and agreed the "sütsüz latte" had been "sütlü")
+SCENE_COMPACTION_GAP = datetime.timedelta(hours=1)
+# A plan slot naming a resident nobody asked is on the mind from this long before it
+# (or whenever they are in the building): run 14, Maria's "Klaus ve arkadaşlarıyla oyun
+# gecesi" was never asked, she waited alone and Klaus walked past
+UNASKED_AHEAD = datetime.timedelta(hours=3)
 # After a serving the owner gets no offer lines this long (_just_served)
 SERVED_NO_OFFERS = datetime.timedelta(minutes=20)
 # The "already shopped here" note waits this long after the purchase (still at the till)
@@ -164,6 +171,7 @@ TALK_SLOT_DELAY = 15
 # plans are made in parallel, and the shared evening lasted 90 seconds.
 EVENING_FROM_HOUR = 17
 _town: dict[str, Any] = {}  # name -> persona, each persona that had a step prompt
+_compacted_at: dict[str, datetime.datetime] = {}  # name -> sim time of the last compaction
 # Things on a list or in a goal that a shop sells; an empty cafe offers the
 # errand (after "don't go to the pub" nobody left the cafe-dorm-college triangle)
 ERRAND_THINGS = {"balon": "balon", "balloon": "balon", "süs": "süs", "dekor": "süs",
@@ -762,7 +770,7 @@ def build_step_prompt(
         feel_str += "\nUrges:\n" + "\n".join(f"- {u}" for u in urges)
     on_mind = [x for x in (emotions.moment_line(persona), _shopped_here(scratch))
                + tuple(_promise_lines(scratch)) + tuple(_appointment_lines(persona))
-               + tuple(_evening_lines(persona)) if x]
+               + tuple(_unasked_plan_lines(persona)) + tuple(_evening_lines(persona)) if x]
     mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
                     if on_mind else "")
     today = today_so_far(persona)
@@ -1010,7 +1018,8 @@ reason in "thoughts"."""
 === REALITY CHECK ===
 You have been waiting for {waited} minutes and nothing has come of it.
 Do something else now: an errand, a walk, something from your goals or your own life.
-Waiting longer is only right if someone has said they are coming.{_errand_text(persona)}"""
+Waiting longer is only right if someone has said they are coming.{_errand_text(persona)}\
+{_whereabouts_text(persona)}"""
     elif not nearby_personas and not getattr(persona, "_in_room", None) and (
             is_social_activity or is_service_activity):
         # Nobody's here but the activity usually involves people (and nobody in
@@ -1571,6 +1580,9 @@ class UnifiedPersonaClient:
                 and not over_budget()
                 and self._compaction_due(context_tokens)
             ):
+                now = getattr(getattr(self.persona, "scratch", None), "curr_time", None)
+                if now:
+                    _compacted_at[self.persona_name] = now
                 await self._trigger_compaction()
 
         return result_text, usage
@@ -1583,23 +1595,91 @@ class UnifiedPersonaClient:
         scene. Past _defer_ceiling() nothing waits.
         """
         if context_tokens < COMPACTION_TOKEN_LIMIT:
-            self._deferred_since = None
+            self._deferred_since = self._company_seen_at = self._company_left = None
             return False
         s = getattr(self.persona, "scratch", None)
         now = getattr(s, "curr_time", None)
-        if now and context_tokens < self._defer_ceiling() and not self._between_places():
+        if now and context_tokens < self._defer_ceiling() and self._compaction_waits(now):
             since = getattr(self, "_deferred_since", None) or now
-            company = self._company_stays()
-            in_talk = getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None)
-            last = getattr(self.persona, "_last_line_at", None) or since
-            if company or (in_talk and now - last < COMPACTION_QUIET):
-                if since == now and DEBUG_VERBOSITY >= 1:
-                    print(cli.c(f"  ⏸ {self.persona_name} compaction waits for the company "
-                                f"({context_tokens:,} tokens)", cli.Colors.DIM))
-                self._deferred_since = since
-                return False
-        self._deferred_since = None
+            if since == now and DEBUG_VERBOSITY >= 1:
+                print(cli.c(f"  ⏸ {self.persona_name} compaction waits for the company "
+                            f"({context_tokens:,} tokens)", cli.Colors.DIM))
+            self._deferred_since = since
+            return False
+        self._deferred_since = self._company_seen_at = self._company_left = None
         return True
+
+    def _compaction_waits(self, now) -> bool:
+        """A social beat is no moment to compact (run 14: 3 of 5 compactions fell on one):
+        the step arriving where someone is, the toilet inside a live scene, company, the
+        step the company leaves and every step after it with someone still in sight,
+        and a scene whose other side was compacted within SCENE_COMPACTION_GAP."""
+        p = self.persona
+        s = p.scratch
+        in_sight = set(getattr(p, "_in_sight", None) or []) | set(getattr(p, "_in_room", None) or [])
+        if getattr(p, "_walked_at", None) == now and in_sight:
+            return True  # 17:59 Klaus's first prompt after the walk, where Maria sits
+        if self._toilet_in_scene(now):
+            return True  # 16:56 Maria in the cafe toilet mid-dinner talk
+        if self._between_places():
+            return False
+        if self._company_stays():
+            self._company_seen_at, self._company_left = now, None
+            return True
+        seen = getattr(self, "_company_seen_at", None)
+        if seen and seen < now:
+            # 17:48: the guest entry is gone the very step Klaus walks out
+            self._company_seen_at, self._company_left = None, now
+            return True
+        if getattr(self, "_company_left", None):
+            if in_sight or getattr(p, "_encounter_context", None):
+                return True
+            self._company_left = None
+        in_talk = getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None)
+        last = getattr(p, "_last_line_at", None) or getattr(self, "_deferred_since", None) or now
+        if in_talk and now - last < COMPACTION_QUIET:
+            return True
+        return any(now - _compacted_at[n] < SCENE_COMPACTION_GAP
+                   for n in self._scene_partners(now) if n in _compacted_at)
+
+    def _scene_partners(self, now) -> set:
+        """Who the persona talks with now, stepped out of a talk with, or talked with
+        within COMPANY_TALK_WITHIN."""
+        p = self.persona
+        s = p.scratch
+        names = {getattr(s, "chatting_with", None)} | {
+            e[0] for e in getattr(s, "chat", None) or [] if e}
+        away = getattr(p, "_away_talk", None)
+        if away:
+            names |= {away[0]} | {e[0] for e in away[1] or [] if e}
+        chats = getattr(getattr(p, "a_mem", None), "seq_chat", None)
+        if isinstance(chats, list) and chats:
+            last = chats[0]  # newest first
+            created = getattr(last, "created", None)
+            if not created or now - created <= COMPANY_TALK_WITHIN:
+                filling = getattr(last, "filling", None)
+                names |= {getattr(last, "object", None)} | {
+                    e[0] for e in (filling if isinstance(filling, list) else []) if e}
+        return {n for n in names if isinstance(n, str) and n != p.name}
+
+    def _toilet_in_scene(self, now) -> bool:
+        """In the toilet within COMPACTION_QUIET of the talk's last line, with someone
+        of that talk still in the building: the scene is still going."""
+        s = self.persona.scratch
+        address = getattr(s, "act_address", None) or ""
+        if not needs.toilet_trip(getattr(s, "act_description", None) or "", address):
+            return False
+        last = getattr(self.persona, "_last_line_at", None)
+        if not last or now - last >= COMPACTION_QUIET:
+            return False
+        building = address.split(":")[1] if address.count(":") >= 1 else ""
+        here = set(getattr(self.persona, "_in_building", None) or [])
+        for name in self._scene_partners(now):
+            other = getattr(_town.get(name), "scratch", None)
+            where = getattr(other, "act_address", None) or ""
+            if name in here or (building and where.split(":")[1:2] == [building]):
+                return True
+        return False
 
     def _defer_ceiling(self) -> int:
         """Context tokens up to which company defers a compaction: the next call (this
@@ -2363,6 +2443,7 @@ def day_ledger(persona: Persona) -> str:
             for t, x in todays(getattr(s, "money_ledger", None))]
     out += [_short(f"- {t:%H:%M} {x}", LEDGER_LINE_CHARS if "buluş" in x else LEDGER_NEW_CHARS)
             for t, x in todays(_given_today(s))]
+    out += [_short(f"- {t:%H:%M} {x}", LEDGER_NEW_CHARS) for t, x in todays(_orders_today(persona))]
     seen = getattr(persona, "_seen_people", None) or {}
     if getattr(persona, "_seen_day", None) == today:
         people = sorted(seen.items(), key=lambda kv: kv[1]["first"])[-LEDGER_PER_KIND:]
@@ -2371,6 +2452,24 @@ def day_ledger(persona: Persona) -> str:
     out += [_one_line(f"- {t:%H:%M} ate: {x}")
             for t, x in todays(getattr(s, "meals_eaten", None))]
     return "\n".join(out)
+
+
+def _orders_today(persona: Persona) -> list:
+    """(time, line) for each order as the guest said it, on both sides' ledger: run 14,
+    "sütsüz latte" at 09:52 became "her zamanki gibi sütlü" after two compactions.
+    scratch.orders: [(at, owner, text)] on the guest (Persona._note_order)."""
+    from persona.persona import _dative  # persona.persona imports this module
+
+    me = getattr(persona, "name", None)
+    out = [(t, f'{_dative(_first(owner))} siparişin: "{_short(text, 60)}"')
+           for t, owner, text in getattr(persona.scratch, "orders", None) or []]
+    for name, other in _town.items():
+        if name == me:
+            continue
+        for t, owner, text in getattr(getattr(other, "scratch", None), "orders", None) or []:
+            if owner == me:
+                out.append((t, f'{_first(name)} siparişi: "{_short(text, 60)}"'))
+    return sorted(out, key=lambda tx: tx[0])
 
 
 def _given_today(scratch) -> list:
@@ -2673,6 +2772,118 @@ def _errand_text(persona: Persona) -> str:
     if parks:
         out.append(f"Ya da biraz hava al: {parks[0]}'ta kısa bir yürüyüş.")
     return "".join(f"\n- {x}" for x in out)
+
+
+def planned_with(scratch, name, now) -> list[dict]:
+    """Today's plan slots still ahead or under way naming `name` by first name:
+    [{with, task, start, end}]."""
+    if not now or not name:
+        return []
+    first = re.escape(_first(name))
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    now_min, end, out = now.hour * 60 + now.minute, 0, []
+    for item in getattr(scratch, "f_daily_schedule", None) or []:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        task, start = str(item[0]), end
+        end += _to_int(item[1], 0)
+        if end > now_min and re.search(rf"\b{first}", task, re.I):
+            out.append({"with": name, "task": task,
+                        "start": midnight + datetime.timedelta(minutes=start),
+                        "end": midnight + datetime.timedelta(minutes=end)})
+    return out
+
+
+def _asked_today(scratch, name, now) -> bool:
+    """An appointment or an invitation (either way) with `name` today."""
+    today = now.date()
+    if any(a["with"] == name and a["at"].date() == today
+           for a in getattr(scratch, "appointments", None) or []):
+        return True
+    for book in (getattr(scratch, "invites", None), getattr(scratch, "invited_by", None)):
+        inv = (book or {}).get(name)
+        if inv and inv.get("at") and inv["at"].date() == today:
+            return True
+    return False
+
+
+def unasked_plans(scratch, names) -> list[dict]:
+    """The first plan slot with each of `names` that nobody has asked about today."""
+    now = getattr(scratch, "curr_time", None)
+    out = []
+    for name in names or []:
+        if not now or name == getattr(scratch, "name", None) or _asked_today(scratch, name, now):
+            continue
+        out += planned_with(scratch, name, now)[:1]
+    return out
+
+
+def _where_is(name) -> str:
+    """ "kütüphanede", "yurtta, odasında": where `name`'s action is, or ''."""
+    from persona.persona import PLACE_KIND_RE, PLACE_KINDS, _locative, _low, _place_of
+
+    other = getattr(_town.get(name), "scratch", None)
+    address = getattr(other, "act_address", None) or ""
+    parts = address.split(":")
+    arena = parts[2] if len(parts) > 2 else ""
+    kind = PLACE_KIND_RE.search(arena)
+    place = PLACE_KINDS.get(_low(kind.group(1))) if kind else _place_of(address)
+    if not place:
+        return ""
+    own_room = "room" in arena.lower() and _first(name).lower() in arena.lower()
+    return _locative(place) + (", odasında" if own_room else "")
+
+
+def _unasked_plan_lines(persona: Persona) -> list[str]:
+    """ 'Planında "Klaus ve arkadaşlarıyla oyun gecesi" var (17:45); Klaus şu an yurtta,
+    odasında; Klaus'a henüz sormadın.' from UNASKED_AHEAD before, or whenever they are
+    in sight or in the building (run 14: Maria waited alone for a game night she never
+    asked Klaus about, while he sat in the same dorm for 4.5 hours)."""
+    from persona.persona import _dative  # persona.persona imports this module
+
+    s = persona.scratch
+    now = getattr(s, "curr_time", None)
+    if not now:
+        return []
+    sight = set(getattr(persona, "_in_sight", None) or []) | set(
+        getattr(persona, "_in_room", None) or [])
+    building = set(getattr(persona, "_in_building", None) or [])
+    out = []
+    for plan in unasked_plans(s, [n for n in _town if n != persona.name]):
+        who = plan["with"]
+        first = _first(who)
+        if who not in sight | building and now < plan["start"] - UNASKED_AHEAD:
+            continue
+        where = _where_is(who) if who in building else ""
+        if who in sight:
+            where = f"{first} şu an yanında; "
+        elif where:
+            where = f"{first} şu an {where}; "
+        out.append(f'Planında "{_short(plan["task"], 60)}" var ({plan["start"]:%H:%M}); '
+                   f"{where}{_dative(first)} henüz sormadın.")
+    return out
+
+
+def _whereabouts_text(persona: Persona) -> str:
+    """ '\n- Klaus şu an kütüphanede, Maria yurtta, odasında: birine uğrayabilirsin.' for
+    the others awake today elsewhere, or '' (run 14: the empty cafe offered only an
+    errand or a walk, and the cafe stayed empty 12:27-15:22)."""
+    s = persona.scratch
+    now = getattr(s, "curr_time", None)
+    mine = (getattr(s, "act_address", None) or "").split(":")[1:2]
+    parts = []
+    for name in sorted(_town):
+        other = getattr(_town[name], "scratch", None)
+        if name == persona.name or other is None or not now \
+                or getattr(other, "curr_time", None) is None \
+                or other.curr_time.date() != now.date() or needs.is_asleep(other):
+            continue
+        if (getattr(other, "act_address", None) or "").split(":")[1:2] == mine:
+            continue
+        where = _where_is(name)
+        if where:
+            parts.append(f"{_first(name)} şu an {where}")
+    return f"\n- {'; '.join(parts)}: birine uğrayabilirsin." if parts else ""
 
 
 def _evening_lines(persona: Persona) -> list[str]:
