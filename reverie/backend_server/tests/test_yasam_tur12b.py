@@ -167,10 +167,12 @@ class CompactionInScenesTest(MoneyState):
 
     def test_unserved_guest_defers_past_the_old_margin(self):
         maria = wallet(MARIA, "masada oturuyor", at=T0 - 8 * MIN)
-        with mock.patch.object(money, "OWNERS", OWNERS):
+        # tur13a: the ceiling is per call now (MAX - 20K - next prompt - reply, ~173.5K)
+        with mock.patch.object(money, "OWNERS", OWNERS), \
+                mock.patch.dict(cs._persona_usage, clear=True):
             money.update(maria, OWNERS)
             client = cs.UnifiedPersonaClient(owner())
-            self.assertFalse(client._compaction_due(LIMIT + 15_000))
+            self.assertFalse(client._compaction_due(LIMIT + 12_500))
             self.assertTrue(client._compaction_due(cs.MAX_CONTEXT_TOKENS - 20_000))
 
     def test_talk_partner_in_the_room_defers_after_a_quiet_spell(self):

@@ -139,6 +139,12 @@ _PRONOUN_HOURS, _SHORT_HOURS, _HOUR_PLACE_CHARS = {"on", "bir"}, {"iki", "üç",
 # A day part and a place without an hour (run 13: "akşam kampüs bahçesinde biraz
 # vakit geçirir misin?" was never an appointment; the evening never happened)
 DAY_PART_RE = re.compile(r"\b(?P<dpart>akşam|öğlen|öğleyin|sabah)(?:a|ki)?\b", re.I)
+# ... and only with a meeting in it: "Akşam kütüphanede ders çalışacağım" and "Bu akşam
+# markete gitmem lazım" were appointments (inceleme-b12 #4). "-alım/-elim": "çalışalım mı"
+MEET_RE = re.compile(r"\bbuluş|\bgörüş|\bgel|\buğra|vakit geçir|\bbirlikte\b|\bberaber"
+                     r"|\bm[ıiuü]s[ıiuü]n\b|\w{2,}(alım|elim)\b", re.I)
+# "Dün akşam kafede güzeldi": a sentence about yesterday is no appointment
+PAST_DAY_RE = re.compile(r"\bdün(kü)?\b|\byesterday\b", re.I)
 DAY_PART_TIME = {"akşam": (19, 0), "öğlen": (12, 30), "öğleyin": (12, 30), "sabah": (9, 0)}
 PLACE_KINDS = {"kafe": "kafe", "cafe": "kafe", "kütüphane": "kütüphane", "library": "kütüphane",
                "kampüs bahçe": "kampüs bahçesi", "kampüs": "kampüs", "bahçe": "bahçe",
@@ -152,10 +158,16 @@ PLACE_LOCATIVE = {"kafe": "kafede", "kütüphane": "kütüphanede", "kampüs bah
                   "ortak oda": "ortak odada", "park": "parkta", "pub": "pubda", "yurt": "yurtta",
                   "kolej": "kolejde", "market": "markette"}
 # "olur, ama önce Lena'yı arayacağım", "ondan önce bitirirsek olur": a yes on a condition
+# Not -rsa/-rse alone: "Tamam, olursa haber verirsin" and "çorbamı bitirirsem gelirim"
+# were conditions (inceleme-b12 #5); only right after önce/sonra ("önce ödevimi bitirirsem")
 CONDITION_RE = re.compile(
     r"\bama önce\b|\bondan (önce|sonra)\b|\b\w*(dan|den|tan|ten) sonra\b"
-    r"|\b\w+[aeıiuü]rs[ae](k|m|n|nız|niz)?\b", re.I)
+    r"|\b(önce|sonra)(\s+\w+){0,2}?\s+\w+[aeıiuü]rs[ae](k|m|n|nız|niz)?\b", re.I)
 _CONDITION_STOP = {"akşa", "saba", "öğle", "önce", "sonr", "onda", "olur", "tama", "ama"}
+# A finite verb or converb is no condition key: "gelirim" matched any "geliyor"
+_VERB_WORD_RE = re.compile(
+    r"(yor\w*|[ae]c[ae][kğ]\w*|[aeıiuü]rs[ae](k|m|n|nız|niz)?"
+    r"|[aeıiuü]r(ım|im|um|üm|ız|iz|uz|üz|sın|sin|sun|sün|sınız|siniz)|[ıiuü]p)$")
 APPOINTMENT_ANSWER = datetime.timedelta(minutes=10)  # an offer is taken up this soon
 APPOINTMENTS_KEPT = 5
 # A promise that names nothing ("Hemen getireceğim") is kept by handing anything
@@ -176,9 +188,15 @@ _PROMISE_STOP = {"ikra", "geti", "söz", "veri", "edey", "edec", "yapa", "heme",
                  "yok", "ama", "şey", "bunu", "şunu", "onu"}
 
 
+def _low(text):
+    """Lowercase for the word tables: str.lower() makes "İ" "i̇" (i + U+0307), and
+    "İkide" (matched under re.I) raised KeyError and killed the step."""
+    return (text or "").replace("İ", "i").lower()
+
+
 def _things(text, skip=()):
     """Four-letter word starts that name things (Turkish suffixes vary)."""
-    return {w[:4] for w in re.findall(r"\w+", (text or "").lower())
+    return {w[:4] for w in re.findall(r"\w+", _low(text))
             if len(w) >= 3 and w[:4] not in _PROMISE_STOP and w[:4] not in skip}
 
 
@@ -228,8 +246,8 @@ def _place(text, sectors=(), near=0):
         found += [(abs(m.start() - near), sector)
                   for m in re.finditer(rf"\b{re.escape(key)}", text, re.I)]
     if not found:
-        found = [(abs(m.start() - near), PLACE_KINDS[m.group(1).lower()])
-                 for m in PLACE_KIND_RE.finditer(text)]
+        found = [(abs(m.start() - near), PLACE_KINDS[_low(m.group(1))])
+                 for m in PLACE_KIND_RE.finditer(text) if _low(m.group(1)) in PLACE_KINDS]
     return min(found)[1] if found else None
 
 
@@ -242,17 +260,19 @@ def _appointment(text, now, sectors=()):
     """
     if not now or not text or LATER_DAY_RE.search(text):
         return None
+    text = " ".join(s for s in re.findall(r"[^.!?]+[.!?]*", text) if not PAST_DAY_RE.search(s))
     m = next((m for m in APPOINTMENT_RE.finditer(text) if _is_hour(m, text, sectors)), None)
     if not m:
         return _day_part_appointment(text, now, sectors)
     place = _place(text, sectors, m.start())
     if not place:
         return None
-    hour = _HOUR_WORDS[m.group("word").lower()] if m.group("word") else int(m.group("h"))
+    # .get: re.I also folds "I"/"ı", so "ALTIDA" matches "altı" but lowers to "altida"
+    hour = _HOUR_WORDS.get(_low(m.group("word"))) if m.group("word") else int(m.group("h"))
     minute = 30 if m.group("half") else int(m.group("m") or 0)
-    if hour > 23 or minute > 59:
+    if hour is None or hour > 23 or minute > 59:
         return None
-    part = (m.group("part") or "").lower()
+    part = _low(m.group("part"))
     if hour < 12 and part in ("akşam", "öğleden sonra"):
         hour += 12
     elif hour < 12 and part != "sabah" and (hour * 60 + minute < now.hour * 60 + now.minute):
@@ -264,7 +284,7 @@ def _appointment(text, now, sectors=()):
 def _is_hour(m, text, sectors):
     """A word hour that is no pronoun: "onda"/"birde" need saat, buçuk or a day part;
     "ikide"/"üçte"/"dörtte" also count with a place within _HOUR_PLACE_CHARS."""
-    word = (m.group("word") or "").lower()
+    word = _low(m.group("word"))
     if word not in _PRONOUN_HOURS | _SHORT_HOURS or m.group("saat") or m.group("half") \
             or m.group("part"):
         return True
@@ -275,12 +295,14 @@ def _is_hour(m, text, sectors):
 
 
 def _day_part_appointment(text, now, sectors=()):
-    """(when, place) for a day part and a place ("akşam kampüs bahçesinde"), or None."""
+    """(when, place) for a day part, a place and a meeting ("akşam kampüs bahçesinde
+    biraz vakit geçirir misin?"), or None."""
     m = DAY_PART_RE.search(text)
-    place = _place(text, sectors, m.start()) if m else None
-    if not place:
+    place = _place(text, sectors, m.start()) if m and MEET_RE.search(text) else None
+    time = DAY_PART_TIME.get(_low(m.group("dpart"))) if m else None
+    if not place or not time:
         return None
-    hour, minute = DAY_PART_TIME[m.group("dpart").lower()]
+    hour, minute = time
     when = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     return (when, place) if when >= now else None
 
@@ -288,7 +310,7 @@ def _day_part_appointment(text, now, sectors=()):
 def _day_part(text):
     """ "akşam" when `text` names a day part, else None (the ledger says it as said)."""
     m = DAY_PART_RE.search(text or "")
-    return m.group("dpart").lower() if m else None
+    return _low(m.group("dpart")) if m else None
 
 
 def _condition(text):
@@ -302,11 +324,13 @@ def _condition(text):
 def _condition_keys(condition, names=()):
     """Word starts an action doing the condition names: a proper name in it ("Lena"),
     else its content words. names: the two people, who are no condition."""
-    skip = {n.split()[0].lower()[:4] for n in names if n} | _CONDITION_STOP
-    proper = {m.group(0).lower()[:4] for m in re.finditer(r"\b[A-ZÇĞİÖŞÜ][a-zçğıöşü]{2,}",
+    skip = {_low(n.split()[0])[:4] for n in names if n} | _CONDITION_STOP
+    proper = {_low(m.group(0))[:4] for m in re.finditer(r"\b[A-ZÇĞİÖŞÜ][a-zçğıöşü]{2,}",
                                                            condition or "")
               if m.start() > 0 and not condition[:m.start()].rstrip().endswith((".", "!", "?"))}
-    return (proper - skip) or (_things(condition) - skip)
+    content = " ".join(w for w in re.findall(r"\w+", _low(condition))
+                       if not _VERB_WORD_RE.search(w))
+    return (proper - skip) or (_things(content) - skip)
 
 
 def _locative(place):
@@ -323,7 +347,7 @@ def _place_of(address):
     parts = (address or "").split(":")
     sector = parts[1] if len(parts) > 1 else ""
     kind = PLACE_KIND_RE.search(sector)
-    return PLACE_KINDS[kind.group(1).lower()] if kind else sector
+    return PLACE_KINDS.get(_low(kind.group(1)), sector) if kind else sector
 
 
 _VOWELS = "aıoueiöü"
@@ -2051,7 +2075,7 @@ class Persona:
                 continue
             words = (promise.get("to") or "").split()
             first = words[0] if words else ""
-            skip = {first.lower()[:4]} if first else set()
+            skip = {_low(first)[:4]} if first else set()
             things = _things(promise["what"], skip)
             soon = bool(now) and now - promise["at"] <= PROMISE_KEPT_WITHIN
             to_them = bool(first) and re.search(rf"\b{re.escape(first)}", description, re.I)

@@ -47,7 +47,9 @@ SERVE_RE = re.compile(r"getir|uzat|servis|ikram|afiyet|götür|\bserv(e|es|ing)\
 # buyur otur" charged 60 TL. Serving only with something to eat or drink in it; so
 # are the handovers "Bu kahve senin", "İşte kahven", "Al, kurabiyen" and "... tat".
 BUYUR_RE = re.compile(r"\bbuyr?u", re.I)
-HANDOVER_RE = re.compile(r"\w+ senin\b|\bişte\b|\bal\b|\btat\b|\btad(ın|ına bak)\b", re.I)
+# Not a bare "X senin": "Kek senin için pişti Maria" (still in the oven) was served
+HANDOVER_RE = re.compile(r"\b(bu|işte|al)\b[^.!?]*\bsenin\b|\bişte\b|\bal\b|\btat\b"
+                         r"|\btad(ın|ına bak)\b", re.I)
 FOOD_THING_RE = re.compile(
     r"kahve|coffee|çay|\bsu\b|suyu|süt|americano|latte|espresso|kakao|meyve|tost|sandviç"
     r"|yoğurt|çorba|simit|börek|omlet|salata|makarna|kurabiye|kek|pasta|tatlı|yemeğ|yemek"

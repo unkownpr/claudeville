@@ -56,8 +56,11 @@ _FINISHING = (r"\b(" + "|".join(MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WO
               + r")\w*\s+bitir(iyor|meye|erken|mek)")
 # Chewing and sipping verbs. Run 13 missed "kaşıkla yemeye başlıyor", "kekten bir lokma
 # alıyor" and "tostunu ısırıyor": Klaus paid five meals and was fed two and a half.
-_CHEW = (r"\b(yi(yor|yip|yerek)|yerken|atıştır|kahvaltı\w* (yap|ed)|eat|lokma|ısır|kaşıkl"
-         r"|çiğn|yemeye\b(?! (karar|niyet|gid|çık))|yemeğe (başl|devam|koyul))")
+# Only as verbs: "bir lokma bile yemedi", "kaşıkları yıkıyor", "ısırgan çayı" and
+# "çiğnenmiş sakız" fed people (inceleme-b12 #2).
+_CHEW = (r"\b(yi(yor|yip|yerek)|yerken|atıştır|kahvaltı\w* (yap|ed)|eat"
+         r"|lokma(?!\w*\s+(bile\s+)?ye?me)|ısır(ıyor|ıp|arak|ık al)|kaşıkl(ıyor|ayıp|ayarak)"
+         r"|çiğn(iyor|eyip|eyerek)|yemeye\b(?! (karar|niyet|gid|çık))|yemeğe (başl|devam|koyul))")
 _SIP = r"\b(iç(iyor|ip|erek)|yudum|drink|sip(s|ping)?\b)"
 _CHEWING_RE = re.compile(_CHEW, re.I)
 _SIPPING_RE = re.compile(_SIP, re.I)
@@ -66,8 +69,9 @@ _SIPPING_RE = re.compile(_SIP, re.I)
 # dinleniyor" 62->27, "akşam yemeğini sipariş ediyor" 90->51.
 EATING_NOW_RE = re.compile(rf"{_CHEW}|{_SIP}|\btadın|{_FINISHING}|\bhaving\b", re.I)
 # Made, served, bought, ordered, waited for or thought about is not eaten
-# ("Maria için tost hazırlıyor"), unless a chewing or sipping verb says it is:
-# "tost hazırlıyor, ayakta yiyor" and "sandviçini yiyor ve Isabella'yı bekliyor" are.
+# ("Maria için tost hazırlıyor"), unless a chewing verb says it is: "tost hazırlıyor,
+# ayakta yiyor" and "sandviçini yiyor ve Isabella'yı bekliyor" are. With only a
+# sipping verb it is the drink ("kahve içip akşam yemeğini bekliyor").
 NOT_EATING_RE = re.compile(
     r"hazırlıyor|pişiriyor|servis|getiriyor|veriyor|satıyor|alıyor|sipariş (ed|ver)iyor"
     r"|\bbekl|düşün|\bizl", re.I)
@@ -153,8 +157,9 @@ def hunger_kind(action):
     text = (action or "").lower()
     if not EATING_NOW_RE.search(text):
         return None
-    if NOT_EATING_RE.search(text) and not (_CHEWING_RE.search(text) or _SIPPING_RE.search(text)):
-        return None
+    if NOT_EATING_RE.search(text) and not _CHEWING_RE.search(text):
+        # "kahvesini yudumlayarak sandviçini bekliyor": the coffee, not the sandwich
+        return "drink" if _SIPPING_RE.search(text) else None
     if matches(MEAL_WORDS, text) or matches(FOOD_WORDS, text):
         return "meal"
     if matches(SNACK_WORDS, text):

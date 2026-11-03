@@ -131,6 +131,13 @@ LEDGER_NEW_CHARS = 100
 # it compacts at once.
 COMPACTION_QUIET = datetime.timedelta(minutes=5)
 COMPACTION_DEFER_TOKENS = MAX_CONTEXT_TOKENS - 20_000 - COMPACTION_TOKEN_LIMIT
+# context_tokens is the last call's prompt: the next call adds the next step prompt
+# and this reply, so the ceiling is per call (inceleme-b12 #6): MAX - 20K - the next
+# prompt (~ the last one, prompt_chars // 4) - COMPACTION_REPLY_TOKENS. Unknown size
+# (first call of a session): COMPACTION_PROMPT_TOKENS (step prompts measured
+# 3.8-8.6K chars, 2026-11-03).
+COMPACTION_REPLY_TOKENS = 4_000
+COMPACTION_PROMPT_TOKENS = 2_500
 # ... and while someone of a talk this recent is still in the room (or a guest sits
 # in the owner's place), up to the same ceiling
 COMPANY_TALK_WITHIN = datetime.timedelta(hours=1)
@@ -1566,15 +1573,14 @@ class UnifiedPersonaClient:
         room, a guest unserved or just served) unless walking or in the toilet.
 
         Isabella was compacted at 12:29 and 12:47 inside the day's one real
-        scene. Past COMPACTION_DEFER_TOKENS over the limit nothing waits.
+        scene. Past _defer_ceiling() nothing waits.
         """
         if context_tokens < COMPACTION_TOKEN_LIMIT:
             self._deferred_since = None
             return False
         s = getattr(self.persona, "scratch", None)
         now = getattr(s, "curr_time", None)
-        if now and context_tokens < COMPACTION_TOKEN_LIMIT + COMPACTION_DEFER_TOKENS \
-                and not self._between_places():
+        if now and context_tokens < self._defer_ceiling() and not self._between_places():
             since = getattr(self, "_deferred_since", None) or now
             company = self._company_stays()
             in_talk = getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None)
@@ -1587,6 +1593,14 @@ class UnifiedPersonaClient:
                 return False
         self._deferred_since = None
         return True
+
+    def _defer_ceiling(self) -> int:
+        """Context tokens up to which company defers a compaction: the next call (this
+        context + the next step prompt + the reply) stays 20K under the window."""
+        chars = _to_int((_persona_usage.get(self.persona_name) or {}).get("prompt_chars"), 0)
+        prompt = chars // 4 if chars > 0 else COMPACTION_PROMPT_TOKENS
+        return min(COMPACTION_TOKEN_LIMIT + COMPACTION_DEFER_TOKENS,
+                   MAX_CONTEXT_TOKENS - 20_000 - prompt - COMPACTION_REPLY_TOKENS)
 
     def _between_places(self) -> bool:
         """Walking or in the toilet: the moment to compact, company or not."""
