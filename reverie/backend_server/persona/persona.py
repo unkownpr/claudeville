@@ -106,10 +106,35 @@ INVITE_THANKS_RE = re.compile(
 YOU_RE = re.compile(r"\b(sen|seni|sana|siz|sizi|size|davetlisin|davetlisiniz|you)\b", re.I)
 # The invitee's answer is read from their own lines this soon after the invitation
 INVITE_ANSWER_LINES = 2
-DECLINE_RE = re.compile(r"\b(gelemem|olmaz|maalesef|hayır|can't|cannot)", re.I)
+DECLINE_RE = re.compile(r"\b(gelemem|gelemeyece(ğim|ğiz)|olmaz|maalesef|hayır|can't|cannot)",
+                        re.I)
 MAYBE_RE = re.compile(r"\b(belki|bakarız|bakalım|emin değilim|söz veremem|maybe)", re.I)
+# "Yarın geleceğim" was "henüz cevap vermedi" (run 11: a false anticipation at 16:49)
 ACCEPT_RE = re.compile(r"\b(tamam|olur|gelirim|uğrarım|tabii|tabi|memnuniyetle|kesinlikle"
-                       r"|seve seve|elbette|kabul ed(iyorum|erim)|sure|okay|of course)", re.I)
+                       r"|seve seve|elbette|kabul ed(iyorum|erim)|gelece(ğim|ğiz)\b"
+                       r"|orada olurum|oradayım|sure|okay|of course)", re.I)
+# A question is never a promise: "Sırtına bir yastık da getireyim mi?" was filed as one
+QUESTION_RE = re.compile(r"\?\s*$|\bm[ıiuü](y[ıiuü]m|s[ıiuü]n|y[ıiuü]z|s[ıiuü]n[ıiuü]z)?\b",
+                         re.I)
+# "Şimdi yurda gidip yatağa uzanacağım" (17:02): the evening plan of the others is not
+# shown for him (Isabella made him toast at 19:13 and was let down)
+BED_RE = re.compile(r"yatağa (gir|uzan|gid)\w*(ce[ğk]|ca[ğk])|yatacağım|uyuyacağım"
+                    r"|uyumaya gid\w*|erken yat\w*|\bgo(ing)? to bed\b", re.I)
+# "Beşte Hobbs'ta" agreed at 15:54 was lost when they crossed in the street at 17:06.
+# An hour said in Turkish with the locative (beşte, altıda, saat 17:00'de, beş buçukta),
+# and a place: a sector name of the town or a kind of place.
+_HOUR_WORDS = {"on bir": 11, "on iki": 12, "bir": 1, "iki": 2, "üç": 3, "dört": 4, "beş": 5,
+               "altı": 6, "yedi": 7, "sekiz": 8, "dokuz": 9, "on": 10}
+_DAY_PART = r"(?:(?P<part>sabah|öğleden sonra|akşam)\s+)?(?:saat\s+)?"
+APPOINTMENT_RE = re.compile(
+    rf"\b{_DAY_PART}(?:(?P<word>{'|'.join(_HOUR_WORDS)})(?P<half>\s+buçuk)?[dt][ae]\b"
+    r"|(?P<h>\d{1,2})(?:[:.](?P<m>\d{2}))?'?[dt][ae]\b)", re.I)
+PLACE_KINDS = {"kafe": "kafe", "cafe": "kafe", "kütüphane": "kütüphane", "library": "kütüphane",
+               "park": "park", "pub": "pub", "bar": "pub", "yurt": "yurt", "dorm": "yurt",
+               "kolej": "kolej", "college": "kolej", "market": "market"}
+PLACE_KIND_RE = re.compile(r"\b(" + "|".join(PLACE_KINDS) + ")", re.I)
+APPOINTMENT_ANSWER = datetime.timedelta(minutes=10)  # an offer is taken up this soon
+APPOINTMENTS_KEPT = 5
 # A promise that names nothing ("Hemen getireceğim") is kept by handing anything
 # to that person this soon.
 PROMISE_KEPT_WITHIN = datetime.timedelta(minutes=15)
@@ -158,6 +183,54 @@ def _answer(text):
     return None
 
 
+def _promises(text):
+    """A sentence of `text` promises something and does not ask."""
+    return any(PROMISE_RE.search(s) and not QUESTION_RE.search(s)
+               for s in re.findall(r"[^.!?]+[.!?]*", text or ""))
+
+
+def _place(text, sectors=(), near=0):
+    """The town sector (else the kind of place) named in `text` nearest to `near`, or None.
+
+    "Rose and Crown'a bu akşam gitmem. Yemeğimi beşte Hobbs'ta yiyeceğim": Hobbs.
+    """
+    found = []
+    for sector in sectors:
+        words = [w for w in sector.split() if w.lower() != "the"]
+        key = words[0] if words and len(words[0]) >= 4 else sector
+        found += [(abs(m.start() - near), sector)
+                  for m in re.finditer(rf"\b{re.escape(key)}", text, re.I)]
+    if not found:
+        found = [(abs(m.start() - near), PLACE_KINDS[m.group(1).lower()])
+                 for m in PLACE_KIND_RE.finditer(text)]
+    return min(found)[1] if found else None
+
+
+def _appointment(text, now, sectors=()):
+    """(when, place) for "beşte Hobbs'ta" said at `now`, today and still ahead, or None.
+
+    An hour without "sabah" is the next one on the clock after now ("beşte" at
+    15:54 is 17:00); "akşam" / "öğleden sonra" is always after noon.
+    """
+    if not now or not text or LATER_DAY_RE.search(text):
+        return None
+    m = APPOINTMENT_RE.search(text)
+    place = _place(text, sectors, m.start()) if m else None
+    if not m or not place:
+        return None
+    hour = _HOUR_WORDS[m.group("word").lower()] if m.group("word") else int(m.group("h"))
+    minute = 30 if m.group("half") else int(m.group("m") or 0)
+    if hour > 23 or minute > 59:
+        return None
+    part = (m.group("part") or "").lower()
+    if hour < 12 and part in ("akşam", "öğleden sonra"):
+        hour += 12
+    elif hour < 12 and part != "sabah" and (hour * 60 + minute < now.hour * 60 + now.minute):
+        hour += 12
+    when = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return (when, place) if when >= now else None
+
+
 _VOWELS = "aıoueiöü"
 
 
@@ -196,6 +269,7 @@ from persona.prompt_template.claude_structure import (
     WAITING_RE,
     StepResponse,
     UnifiedPersonaClient,
+    appointments_due,
 )
 
 
@@ -551,7 +625,8 @@ class Persona:
                     (name, act) for name, act in current_nearby - self._acknowledged_nearby
                     if not self._met_today(name, act)
                 }
-                if new_people:
+                # The one we have an appointment with is no one to walk past (17:06)
+                if new_people or self._appointment_passing_by(nearby_personas):
                     # New person detected - stop and let LLM decide
                     self._was_walking = True
                     self.scratch.planned_path = []
@@ -766,6 +841,16 @@ class Persona:
             return False
         self._wait_checked = s.act_start_time
         return True
+
+    def _appointment_passing_by(self, nearby_personas):
+        """The partner of an appointment due soon comes into sight on a walk: once each."""
+        names = {name for name, *_ in nearby_personas or []}
+        for appointment in appointments_due(self.scratch):
+            if appointment["with"] in names and not appointment["passed"]:
+                appointment["passed"] = True
+                self._appointment_passing = appointment
+                return appointment
+        return None
 
     def _seen_people_today(self):
         today = self.scratch.curr_time.date() if self.scratch.curr_time else None
@@ -1623,6 +1708,12 @@ class Persona:
                 inv["reply"] = " ".join(text.split())[:60]
                 answering.add(who)
         s.invited_by = invited_by
+        for who in names:
+            self._note_appointment(text, self.name, who)
+        bed = next((x.strip() for x in re.findall(r"[^.!?]+[.!?]*", text) if BED_RE.search(x)),
+                   None)
+        if bed:
+            s.said_bed = (now, " ".join(bed.split()))
         if HAND_OVER_RE.search(text):
             self._keep_promises(text, names, HAND_OVER_RE)
         invited = [w for w in names if w not in answering and _invites(text, w)]
@@ -1635,12 +1726,18 @@ class Persona:
             s.invites = invites
         elif INVITE_WORD_RE.search(text) or INVITE_YOU_RE.search(text):
             pass  # about an invitation, not a promise ("Davetin için sağ ol, getiririm")
-        elif (PROMISE_RE.search(text) and not LATER_DAY_RE.search(text)
+        elif (_promises(text) and not LATER_DAY_RE.search(text)
               and not (MAYBE_RE.search(text) or DECLINE_RE.search(text)
                        or NOT_PROMISE_RE.search(text))):
-            promise = {"what": " ".join(text.split())[:80], "to": names[0] if names else None,
+            to = names[0] if names else None
+            kept = getattr(s, "promises", None) or []
+            # One open promise a person: the cookies were promised again and again
+            if any(not p["done"] and p.get("to") == to and p["at"].date() == now.date()
+                   for p in kept):
+                return
+            promise = {"what": " ".join(text.split())[:80], "to": to,
                        "at": now, "done": False, "reminded": False}
-            s.promises = ((getattr(s, "promises", None) or []) + [promise])[-10:]
+            s.promises = (kept + [promise])[-10:]
 
     def _hear_social(self, entries):
         """Invitations to us, and answers to our invitations, in lines we just heard."""
@@ -1662,7 +1759,11 @@ class Persona:
                 inv["heard"] = inv.get("heard", 0) + 1
                 if who == speaker:
                     inv["answer"] = _answer(text)
+                    # What they said, for the day's ledger ("Yarın geleceğim")
+                    inv["reply"], inv["replied_at"] = " ".join(text.split()), now
                     answering = True
+            if not to or self.name in to:
+                self._note_appointment(text, speaker, speaker)
             if (not to or self.name in to) and THANKS_RE.search(text):
                 self._keep_promises(text, [speaker], THANKS_RE)
             if not answering and (not to or self.name in to) and _invites(text, self.name):
@@ -1692,7 +1793,48 @@ class Persona:
             soon = bool(now) and now - promise["at"] <= PROMISE_KEPT_WITHIN
             to_them = bool(first) and re.search(rf"\b{re.escape(first)}", description, re.I)
             if things & _things(description, skip) or (soon and (to_them or not things)):
-                promise["done"] = True
+                promise["done"], promise["done_at"] = True, now  # the ledger's "gave"
+
+    def _note_appointment(self, text, speaker, other):
+        """A time and place said by one of us and taken up by the other: an appointment.
+
+        `speaker` said `text`; `other` is the one we would meet. An offer
+        ("beşte Hobbs'ta... istersen") waits APPOINTMENT_ANSWER for the other to
+        name it too or agree; an agreeing line that names it is one by itself.
+        scratch.appointments: [{at, place, with, made, met, passed}].
+        """
+        s = self.scratch
+        now = s.curr_time
+        if not now or not other or other == self.name:
+            return
+        tree = getattr(getattr(self, "s_mem", None), "tree", None) or {}
+        sectors = [sector for world in tree.values() if isinstance(world, dict)
+                   for sector in world if sector]
+        found = _appointment(text, now, sectors)
+        offers = getattr(s, "appointment_offers", None) or {}
+        offer = offers.get(other)
+        if offer and now - offer["made"] > APPOINTMENT_ANSWER:
+            del offers[other]
+            offer = None
+        if DECLINE_RE.search(text) or MAYBE_RE.search(text):
+            offers.pop(other, None)
+        elif offer and offer["by"] != speaker and (found or ACCEPT_RE.search(text)):
+            when, place = found or (offer["at"], offer["place"])
+            offers.pop(other, None)
+            self._add_appointment(when, place, other)
+        elif found and ACCEPT_RE.search(text) and "?" not in text:
+            self._add_appointment(*found, other)
+        elif found:
+            offers[other] = {"at": found[0], "place": found[1], "by": speaker, "made": now}
+        s.appointment_offers = offers
+
+    def _add_appointment(self, when, place, other):
+        s = self.scratch
+        kept = [a for a in getattr(s, "appointments", None) or []
+                if a["at"].date() == when.date() and a["with"] != other]
+        kept.append({"at": when, "place": place, "with": other, "made": s.curr_time,
+                     "met": False, "passed": False})
+        s.appointments = kept[-APPOINTMENTS_KEPT:]
 
     def _stepped_out(self, name, maze=None, personas=None) -> bool:
         """`name` has gone to the toilet next door (same building): a line can wait."""

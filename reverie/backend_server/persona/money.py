@@ -183,6 +183,34 @@ def served(scratch, text, to=None, owners=None):
                     "hunger", text.lower())
                 entry["served"] = {"what": "coffee" if coffee else "a meal",
                                    "gift": bool(GIFT_RE.search(text))}
+                _note_serving(scratch, guest, entry, text)
+
+
+def _note_serving(owner, guest, entry, text):
+    """A serving for both sides' day ledger: owner.servings [(at, guest, text, gift)],
+    guest.served_by [(at, owner, text)]. A compaction made Isabella serve twice."""
+    now = getattr(owner, "curr_time", None)
+    if not now:
+        return
+    text = " ".join(str(text).split())
+    entry["served"]["at"] = now
+    owner.servings = ((getattr(owner, "servings", None) or [])
+                      + [(now, guest, text, entry["served"]["gift"])])[-LEDGER_MAX:]
+    who = entry.get("who")
+    if who is not None:
+        who.served_by = ((getattr(who, "served_by", None) or [])
+                         + [(now, owner.name, text)])[-LEDGER_MAX:]
+
+
+def guests_here(scratch, owners=None):
+    """{guest: their entry} in the owned place this owner is standing in, served or not."""
+    owners = OWNERS if owners is None else owners
+    address = getattr(scratch, "act_address", None) or ""
+    out = {}
+    for place, owner in owners.items():
+        if owner == scratch.name and place in address:
+            out.update(_guests.get(place) or {})
+    return out
 
 
 def declined(scratch, text, to=None, owners=None):
