@@ -65,14 +65,15 @@ class InnerLifeTest(FreshMinds):
         p = make_persona(KLAUS)
         m = emotions.mind(p)
         with mock.patch.object(m, "feel", wraps=m.feel) as fed:
-            emotions.feel(p, [item(summary="makale bitmedi")])
+            # (an event without a target is not deduped by event: see tur6 #7)
+            emotions.feel(p, [item(target=ISA, summary="Isabella yorgun görünüyor")])
             p.scratch.curr_time += 20 * MIN
-            emotions.feel(p, [item(summary="makale hâlâ bitmedi, yarın da yetişmez")])
+            emotions.feel(p, [item(target=ISA, summary="Isabella hâlâ çok yorgun")])
             self.assertEqual(fed.call_count, 1)
             emotions.feel(p, [item(target=MARIA, summary="Maria üzgün görünüyor")])
             self.assertEqual(fed.call_count, 2)  # another target is another thing
             p.scratch.curr_time += 61 * MIN
-            emotions.feel(p, [item(summary="makale yine bitmedi")])
+            emotions.feel(p, [item(target=ISA, summary="Isabella yine yorgun")])
             self.assertEqual(fed.call_count, 3)
 
     def test_heard_small_talk_moves_the_mood_a_little(self):
@@ -196,19 +197,7 @@ class TalkTempoTest(FreshMinds):
             p.scratch.conversation_group_id = group.id
         return server, group, people
 
-    def test_group_cap_hushes_everyone_for_the_rest_of_the_minute(self):
-        server, group, people = self.three()
-        speakers = (ISA, MARIA, KLAUS)
-        for k in range(6):
-            group.add_line(speakers[k % 3], f"satır {k}", T0 + 10 * k * SEC)
-        server.curr_time = T0 + 50 * SEC
-        for p in people:
-            p.scratch.curr_time = server.curr_time
-        with mock.patch.object(reverie.cli, "print_info"):
-            server._synchronize_conversations()
-        for p in people:
-            self.assertFalse(p._has_unheard_dialogue([], {}), p.name)
-            self.assertEqual(p._hush_until, T0 + 60 * SEC)
+    # (the group cap was removed in tur6 #11: LINE_GAP alone paces a talk)
 
     def test_lone_question_stays_open_five_minutes(self):
         isa, maria = make_persona(ISA, (1, 1)), make_persona(MARIA, (4, 1))  # not side by side
@@ -604,6 +593,12 @@ class GoodbyeTest(FreshMinds):
         with mock.patch.object(reverie.cli, "print_info"):
             server._synchronize_conversations()
         self.assertIsNone(klaus.scratch.chatting_with)
+        # Maria gets one step to hear it (tur6 #2), then the talk closes
+        server.curr_time = T0 + 20 * SEC
+        for p in (klaus, maria):
+            p.scratch.curr_time = server.curr_time
+        with mock.patch.object(reverie.cli, "print_info"):
+            server._synchronize_conversations()
         self.assertNotIn(group.id, server.active_conversations)
         filling = maria.a_mem.add_chat.call_args.kwargs["filling"]
         self.assertIn("Görüşürüz Maria, iyi çalışmalar!", [line[1] for line in filling])

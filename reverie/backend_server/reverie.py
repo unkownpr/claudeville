@@ -47,8 +47,6 @@ TALK_ACT_RE = re.compile(r"konuş|sohbet|dinl|anlat|söyl|cevap|selam|talk|chat|
 ERRAND_RE = re.compile(
     r"hazırl|getir|pişir|ısıt|servis|doldur|demle|kızart|paketl|kes(iyor|ip)|koy(uyor|up)"
     r"|prepar|bring|serv|cook|pour|mak(e|es|ing)\b", re.I)
-# A group talk gets at most this many lines per sim-minute; then everyone waits.
-GROUP_LINES_PER_MIN = 6
 # A lone line (a question) waits this long for an answer before the talk ends.
 UNANSWERED_OPEN = datetime.timedelta(minutes=5)
 # Two people side by side (same room, <= SIDE_BY_SIDE tiles, nobody walking)
@@ -104,6 +102,8 @@ class ConversationGroup:
     line_times: list = field(default_factory=list)  # when each chat line was added
     everyone: set = field(default_factory=set)  # all who ever took part
     nudged: bool = False  # "still sitting with ..." was said once
+    said_goodbye: set = field(default_factory=set)  # left with a goodbye; not pulled back in
+    stored: int = 0  # lines already written to conversations.jsonl
 
     def __post_init__(self):
         self.everyone |= set(self.participants)
@@ -138,14 +138,12 @@ class ConversationGroup:
                 added += 1
         return added
 
-    def lines_since(self, since: datetime.datetime) -> list:
-        """Times of the lines added at or after `since`."""
-        return [t for t in self.line_times if t and t >= since]
-
-    def record(self, ended_at=None) -> dict:
-        """The whole talk as one record (one per group, not one copy per pair)."""
+    def record(self, ended_at=None, start=0) -> dict:
+        """The talk from line `start` on as one record (one per group, not one
+        copy per pair; a talk still open at a save continues in a later record
+        with the same id)."""
         lines = []
-        for entry, t in zip(self.chat, self.line_times + [None] * len(self.chat)):
+        for entry, t in zip(self.chat[start:], self.line_times[start:]):
             lines.append({"t": str(t) if t else None, "speaker": entry[0],
                           "to": entry[2] if len(entry) > 2 else None, "text": entry[1]})
         return {"id": self.id, "participants": sorted(self.everyone),
@@ -1146,6 +1144,7 @@ class ReverieServer:
                 group = self.active_conversations.get(group_id)
                 if group:
                     group.add_participant(name)
+                    group.said_goodbye.discard(name)  # back of their own accord
                     persona_to_group[name] = group_id
                     # Update persona's group reference
                     self.personas[name].scratch.conversation_group_id = group_id
@@ -1176,7 +1175,7 @@ class ReverieServer:
                     self.personas[name].scratch.chatting_with_buffer.keys()
                 )
 
-            for target in all_targets:
+            for target in all_targets - group.said_goodbye:
                 if target in self.personas and target not in group.participants:
                     target_tile = self.personas_tile.get(target)
                     if can_converse(my_tile, target_tile):
@@ -1234,8 +1233,6 @@ class ReverieServer:
                                 self.curr_time + datetime.timedelta(minutes=5)
                             )
 
-            self._hush_if_busy(group)
-
             # Debug output
             cli.print_info(
                 f"  Conversation group [{group.id}]: "
@@ -1243,7 +1240,8 @@ class ReverieServer:
             )
 
         # Step 4b: whoever said goodbye leaves the talk now (their line is in
-        # the group already) and is free to walk off
+        # the group already) and is free to walk off. A talk action ("Maria ile
+        # sohbet ediyor") ends with it, else they sat "talking" alone.
         leavers = set()
         for name, persona in self.personas.items():
             if not getattr(persona, "_leaving_talk", False):
@@ -1252,15 +1250,20 @@ class ReverieServer:
             leavers.add(name)
             group = self.active_conversations.get(persona.scratch.conversation_group_id or "")
             self._end_and_store_conversation(persona)
+            persona.end_talk_action()
             persona.scratch.conversation_group_id = None
             if group:
                 group.remove_participant(name)
+                group.said_goodbye.add(name)
 
         # Step 5: Handle one-sided conversations (A talks to B, B hasn't responded)
         # Validate proximity before delivering - LLM may hallucinate nearby personas
         for name, (partner, chat_lines) in active_chatters.items():
             if partner not in self.personas or name in leavers or partner in leavers:
                 continue
+            own = self.active_conversations.get(persona_to_group.get(name, ""))
+            if own and partner in own.said_goodbye:
+                continue  # answering a goodbye does not pull the leaver back
 
             persona_a = self.personas[name]
             persona_b = self.personas[partner]
@@ -1360,13 +1363,22 @@ class ReverieServer:
                 self.personas[participant].scratch.conversation_group_id = None
                 group.remove_participant(participant)
 
-            # Clean up single-participant groups (everyone else left)
+            # Clean up single-participant groups (everyone else left). A line
+            # the one left has not had a turn after (a goodbye said this step)
+            # waits one step: they never heard "Görüşürüz" nor said "güle güle".
             if len(group.participants) < 2:
+                last = group.chat[-1][0] if group.chat else None
+                if (len(group.participants) == 1 and self.curr_time
+                        and group.last_activity == self.curr_time
+                        and last not in group.participants):
+                    continue
+                said_bye = last in group.said_goodbye
                 ended_groups.append(group_id)
                 for participant in list(group.participants):
                     if participant in self.personas:
                         self._end_and_store_conversation(
                             self.personas[participant],
+                            "they said goodbye" if said_bye else
                             "they stopped talking with you and turned to something else",
                         )
                         self.personas[participant].scratch.conversation_group_id = None
@@ -1408,14 +1420,20 @@ class ReverieServer:
             if group_id in self.active_conversations:
                 self._store_group(self.active_conversations.pop(group_id))
 
-    def _store_group(self, group):
-        """Append the finished talk, once, to <run>/conversations.jsonl."""
-        if not group.chat or not getattr(self, "sim_code", None):
+    def _store_group(self, group, ended=True):
+        """Append the talk's lines not written yet to <run>/conversations.jsonl.
+
+        ended=False: a talk still open at a save (a run that stops mid-talk
+        lost it); later lines follow in another record with the same id.
+        """
+        if len(group.chat) <= group.stored or not getattr(self, "sim_code", None):
             return
         try:
             with open(f"{fs_storage_runs}/{self.sim_code}/conversations.jsonl", "a",
                       encoding="utf-8") as f:
-                f.write(json.dumps(group.record(self.curr_time), ensure_ascii=False) + "\n")
+                rec = group.record(self.curr_time if ended else None, start=group.stored)
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            group.stored = len(group.chat)
         except OSError as e:  # side record only; never break the step
             cli.print_error(f"Could not write conversation record: {e}")
 
@@ -1464,24 +1482,6 @@ class ReverieServer:
                          "for a few minutes. Say something, or get up and go on with your day.")
             persona._notes = notes
             persona._nudge_talk = True
-
-    def _hush_if_busy(self, group):
-        """GROUP_LINES_PER_MIN lines in the last minute: nobody answers until it passes."""
-        if not self.curr_time:
-            return
-        window = datetime.timedelta(minutes=1)
-        recent = group.lines_since(self.curr_time - window)
-        if len(recent) < GROUP_LINES_PER_MIN:
-            return
-        until = sorted(recent)[-GROUP_LINES_PER_MIN] + window
-        for name in group.participants:
-            persona = self.personas.get(name)
-            if persona is None:
-                continue
-            persona._hush_until = until
-            s = persona.scratch
-            if s.chatting_end_time and s.chatting_end_time < until + LINE_KEEPS_TALK:
-                s.chatting_end_time = until + LINE_KEEPS_TALK
 
     def _errand_in(self, group) -> bool:
         """Someone in the talk is doing something for another participant now."""
@@ -1609,6 +1609,10 @@ class ReverieServer:
         """Write meta and persona state (must hold _step_lock)."""
         # <sim_folder> points to the current simulation folder.
         sim_folder = f"{fs_storage}/{self.sim_code}"
+
+        # Talks still open: the run may stop here
+        for group in getattr(self, "active_conversations", {}).values():
+            self._store_group(group, ended=False)
 
         # Save Reverie meta information.
         reverie_meta = dict()

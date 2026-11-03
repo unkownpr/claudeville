@@ -754,8 +754,12 @@ You can hear this conversation. If socially appropriate, you may join by:
 
     is_social_activity = any(kw in action_lower for kw in social_activity_keywords)
     is_service_activity = any(kw in action_lower for kw in service_activity_keywords)
+    # Said once per waiting action and never over someone who just came in
+    # (the customer got "nothing has come of it" instead of the NEARBY block)
     waited = 0
-    if WAITING_RE.search(action_lower) and scratch.act_start_time and scratch.curr_time:
+    if (WAITING_RE.search(action_lower) and scratch.act_start_time and scratch.curr_time
+            and not nearby_personas
+            and getattr(persona, "_wait_told", None) != scratch.act_start_time):
         waited = int((scratch.curr_time - scratch.act_start_time).total_seconds() // 60)
 
     if getattr(persona, "_was_walking", False) and getattr(scratch, "on_site", True) is False:
@@ -767,6 +771,7 @@ set "continuing": true (you can still greet someone in passing with "social").
 Give a new action only if something here really changes your plan, and then write the
 reason in "thoughts"."""
     elif waited >= WAIT_CHECK_MIN:
+        persona._wait_told = scratch.act_start_time
         decision_guidance = f"""
 === REALITY CHECK ===
 You have been waiting for {waited} minutes and nothing has come of it.

@@ -134,7 +134,9 @@ def _felt_lately(persona, item):
     keys = []
     if summary:
         keys.append(("said", target, summary))
-    if event:
+    if event and target:
+        # Without a target the event alone says too little: "worry: the cafe
+        # is empty" then "worry: the rent" are two things
         keys.append(("event", target, event))
     if event in ONCE_A_DAY and target:
         keys.append(("day", target, event, when.date()))
@@ -406,10 +408,17 @@ UNEXPLAINED_MOOD = datetime.timedelta(hours=2)
 
 
 def _note_mood(persona, label):
-    """Remember since when the persona has been in this mood (persona._mood_seen)."""
+    """Remember since when the persona has been in this mood (persona._mood_seen).
+
+    Sleep and a new day start the clock again: an evening mood was asked
+    about first thing in the morning ("you have not named why").
+    """
+    s = persona.scratch
+    now = s.curr_time
     seen = getattr(persona, "_mood_seen", None)
-    if not seen or seen[0] != label:
-        persona._mood_seen = (label, persona.scratch.curr_time)
+    if (not seen or seen[0] != label or needs.is_asleep(s)
+            or (seen[1] and now and seen[1].date() != now.date())):
+        persona._mood_seen = (label, now)
 
 
 def _unexplained_mood(persona):

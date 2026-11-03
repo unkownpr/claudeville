@@ -20,7 +20,8 @@ GIFT_RE = re.compile(r"ikram|hediye|bedava|on the house|for free", re.I)
 
 # Getting ready for work, checking things or walking there is not paid work
 # (Maria's Twitch wage ran while she set up, walked and went to the toilet).
-NOT_WORK_RE = re.compile(r"hazırl|ayar|kontrol|yürü|gidiyor", re.I)
+# Word starts only: "bilgisayarın başına oturup yayına başlıyor" is work, not "ayar".
+NOT_WORK_RE = re.compile(r"\b(hazırl|ayar|kontrol|yürü|gidiyor)", re.I)
 LEDGER_MAX = 30  # payments kept for the day's ledger (compaction)
 
 OWNERS: dict[str, str] = {}  # place name -> owner, filled by ReverieServer

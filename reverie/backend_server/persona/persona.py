@@ -75,7 +75,19 @@ ASKS_RE = re.compile(r"\?|\b(davet|gelir|gelsen|gelebilir|uğra)", re.I)
 LINE_GAP = datetime.timedelta(seconds=20)
 # An action that goes to someone ("Klaus'un masasına yaklaşıp...") walks up to
 # them even without a line; the owner otherwise stood still at the counter.
-GOES_TO_RE = re.compile(r"yaklaş|yanına|masasına|doğru|approach|walk(s|ing)? (over|up)", re.I)
+# The name must govern the word: at most two words in between and no clause
+# end ("Klaus'a el sallayıp kendi masasına oturuyor" walked her to Klaus).
+GOES_TO_TR = r"(yaklaş|yanına|masasına|doğru)"
+GOES_TO_EN = r"(approach\w*|walk(s|ing)? (over|up)( to)?)"
+_WORD = r"(?![^\s,;.]*(ıp|ip|up|üp|arak|erek)\b)[^\s,;.]+"  # not "-ıp/-arak": a clause ends
+
+
+def _goes_to(name, description):
+    """Does the action go to `name` (first name enough)?"""
+    n = re.escape(name.split()[0])
+    return bool(
+        re.search(rf"\b{n}[^\s,;.]*(\s+{_WORD}){{0,2}}\s+{GOES_TO_TR}", description, re.I)
+        or re.search(rf"\b{GOES_TO_EN}\s+({_WORD}\s+){{0,2}}{n}\b", description, re.I))
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
@@ -349,8 +361,9 @@ class Persona:
             tuple or None: If skipping, return (next_tile, emoji, description).
                           If not skipping, return None.
         """
-        # Asked mid-walk, the prompt says "keep walking" by default
-        self._was_walking = bool(self.scratch.planned_path)
+        # Stopped mid-walk by someone new or by a line, the prompt says "keep
+        # walking" by default; an urgent need or a visitor's message is no such stop
+        self._was_walking = False
 
         # Never skip on new day - need fresh planning
         if new_day:
@@ -386,6 +399,7 @@ class Persona:
         if self.scratch.act_path_set and self.scratch.planned_path:
             # Check if anyone nearby has said something we should respond to
             if self._has_unheard_dialogue(nearby_personas, personas):
+                self._was_walking = True
                 # Clear the old path so LLM's new decision can set a new destination
                 # (a walk up to the one we are talking to goes on while we answer)
                 up = getattr(self, "_walking_up", None)
@@ -406,6 +420,7 @@ class Persona:
                 }
                 if new_people:
                     # New person detected - stop and let LLM decide
+                    self._was_walking = True
                     self.scratch.planned_path = []
                     self.scratch.act_path_set = False
                     return None
@@ -542,8 +557,11 @@ class Persona:
 
         "tuvalete gidip ihtiyacını gideriyor" was asked "decide what you do
         here" at the toilet door and went to dinner; the bladder never emptied.
-        The action becomes the clause after the walk for as long as the need
-        takes to go (needs.RELIEF); then the persona decides again.
+        The action becomes the clause after the walk. The toilet and a meal
+        last as long as the need takes to go (needs.RELIEF), never longer than
+        the action itself; then the persona decides again. Sleep keeps the
+        length the persona gave it: a 15-min nap became 210 min, and a night's
+        sleep ended at 04:20 once fatigue was gone.
         """
         s = self.scratch
         if s.planned_path or s.chatting_with or not is_travel(s.act_description or ""):
@@ -554,8 +572,12 @@ class Persona:
         if maze is not None and not self._at_destination(s.act_address or "", maze):
             return False
         need, clause = found
+        if need not in ("bladder", "hunger"):
+            s.act_description = clause
+            return True
         level = (getattr(s, "needs", None) or {}).get(need, 0.0)
         minutes = max(1, -int(-level // needs.RELIEF[need]))  # ceil
+        minutes = min(minutes, s.act_duration or minutes)
         s.act_description = clause
         s.act_start_time = s.curr_time
         s.act_duration = minutes
@@ -729,15 +751,18 @@ class Persona:
 
     def conversation_ended(self, partner, lines, reason):
         """Someone else ended our conversation: notice it and stop 'talking'."""
-        s = self.scratch
-        notes = getattr(self, "_notes", None) or []
+        notes =getattr(self, "_notes", None) or []
         notes.append(f"Your conversation with {partner} is over: {reason}.")
         self._notes = notes
         last = lines[-1] if lines else None
         if last and last[0] == self.name and ASKS_RE.search(str(last[1])):
             emotions.unanswered(self, partner, last[1])
+        self.end_talk_action()
+
+    def end_talk_action(self):
+        """The action was the talk itself ("Maria ile konuşuyor"): it is over."""
+        s = self.scratch
         if getattr(self, "_chat_action", None) == s.act_start_time and s.act_start_time:
-            # The action was the talk itself ("Maria ile konuşuyor"): it is over
             s.act_duration = int((s.curr_time - s.act_start_time).total_seconds() // 60)
 
     def _hear_new_lines(self):
@@ -771,12 +796,10 @@ class Persona:
             nearby_personas: List of (name, activity) tuples for currently nearby personas
             personas: Dict of all personas
         """
-        # Not yet: our own last line still takes its time, or the group has
-        # talked enough for this minute (set by ReverieServer)
+        # Not yet: our own last line still takes its time
         now = self.scratch.curr_time
         spoke = getattr(self, "_last_spoke_at", None)
-        hush = getattr(self, "_hush_until", None)
-        if now and ((spoke and now - spoke < LINE_GAP) or (hush and now < hush)):
+        if now and spoke and now - spoke < LINE_GAP:
             return False
 
         # Get our current chat
@@ -1357,21 +1380,24 @@ class Persona:
         the speaker as leaving (ReverieServer ends their part of the talk).
         """
         self._last_spoke_at = self.scratch.curr_time
-        # "İyi akşamlar" opening a talk is a greeting, not a goodbye
-        answered = any(e and e[0] != self.name for e in self.scratch.chat or [])
-        if answered and emotions.FAREWELL_RE.search(text or ""):
-            self._leaving_talk = True
         if isinstance(to, (list, tuple, set)):
             to = ", ".join(t for t in to if t)
+        # "İyi akşamlar" opening a talk is a greeting, not a goodbye: only those
+        # who have spoken in this talk can be said goodbye to ("İyi günler
+        # Klaus, hoş geldin!" in Isabella's talk with Maria ended that talk)
+        speakers = {e[0] for e in self.scratch.chat or [] if e and e[0] != self.name}
+        addressees = [t.strip() for t in (to or "").split(",") if t.strip()]
+        answered = all(a in speakers for a in addressees) if addressees else bool(speakers)
+        if answered and emotions.FAREWELL_RE.search(text or ""):
+            self._leaving_talk = True
         return [self.name, text, to] if to else [self.name, text]
 
     def _named_nearby(self, description, nearby_personas, personas):
         """Someone in sight the action goes to by name, out of talking distance, or None."""
-        if not description or not (GOES_TO_RE.search(description) or is_travel(description)):
+        if not description:
             return None
         for name, *_ in nearby_personas or []:
-            first = name.split()[0]
-            if (name in (personas or {}) and re.search(rf"\b{re.escape(first)}", description)
+            if (name in (personas or {}) and _goes_to(name, description)
                     and self._far_from(name, personas)):
                 return self._may_approach(name)
         return None
