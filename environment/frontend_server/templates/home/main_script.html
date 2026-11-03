@@ -514,6 +514,7 @@
 	function seatFacing(x, y, name, dx, dy) {
 		const blocked = SEAT_DIRS.filter(([, ox, oy]) => blockedAt(x + ox, y + oy));
 		if (SEAT_BACK_TO_WALL.test(name)) return blocked.length ? OPPOSITE[blocked[0][0]] : "d";
+		if (name === "piano") return "u";  // keyboard is drawn above the bench
 		const wall = ([, ox, oy]) => (oy
 			? blockedAt(x - 1, y + oy) && blockedAt(x + 1, y + oy)
 			: blockedAt(x + ox, y - 1) && blockedAt(x + ox, y + 1));
