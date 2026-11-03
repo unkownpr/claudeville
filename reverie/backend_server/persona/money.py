@@ -86,8 +86,11 @@ FOOD_THING_RE = re.compile(
 # A negated part hands nothing over: run 20, "Dolapta biraz peynir ve ekmek var, onu al, ama
 # kurabiye kalıplarına dokunma" billed Maria 20 TL for the cookie. "yok", "değil", "sakın"
 # and an order not to ("dokunma", "yeme", "dokunmayın") as the part's last word. Only that
-# part: "Kahven hazır, soğuk değil" still serves the coffee.
-NEGATED_RE = re.compile(r"\b(?:yok(?:tu|muş)?|değil\w*|sakın)\b"
+# part: "Kahven hazır, soğuk değil" still serves the coffee. Not an idiom ("Sorun yok buyur
+# kahven", "Dert değil") nor an opening word ("Yok Klaus bu kahve senin"), inceleme-b26 #6;
+# an order not to stays one there ("Sakın kurabiyeye dokunma").
+NEGATED_RE = re.compile(r"(?<=\s)(?<!sorun\s)(?<!dert\s)(?<!problem\s)(?<!mesele\s)"
+                        r"(?<!önemli\s)(?<!zahmet\s)(?:yok(?:tu|muş)?|değil\w*|sakın)\b"
                         r"|\w{3,}m[ae](?:y[ıi]n(?:ız|iz)?)?$", re.I)
 _NEG_PART_RE = re.compile(r"\s*[,;]\s*|\s+(?:ama|ancak|fakat|ve)\s+", re.I)
 # Leave to take it oneself is not handing it over: "Dolapta biraz peynir ve ekmek var, onu
@@ -121,7 +124,8 @@ QUESTION_WORD_RE = re.compile(r"\bm[ıiuü](s[ıiuü]n|y[ıiuü]m|s[ıiuü]n[ıi
 # owner's own action hands it over ("... masasına götürüyor").
 READY_HERE_RE = re.compile(r"\bhazır\b", re.I)
 NOT_SERVED_YET_RE = re.compile(
-    r"\?|[ae]y[iı]m\b|[ae]c[ae](ğ|k)|[ıiuü]yorum\b|(mek|mak) için|sipariş|soru|menü|menu"
+    # Not "sorun" (a problem): "Sorun yok buyur kahven" served nothing (inceleme-b26 #6)
+    r"\?|[ae]y[iı]m\b|[ae]c[ae](ğ|k)|[ıiuü]yorum\b|(mek|mak) için|sipariş|soru(?!n\b)|menü|menu"
     r"|\botur(un|sana)?\b|\bgeç(in)?\b|tuvalet|banyo|olunca|olduğunda|birazdan"
     # "Maria, kek hazır, şimdi gelir." and "kahveni galiba hiç getirememişim" (run 13)
     r"|\bşimdi\b|\bhemen\b|\bgel(ir|iyor)\b|getirem|getirmem|getirmedi"
@@ -288,9 +292,11 @@ def _things(text):
     drink), else "a snack" and/or "coffee"/"a drink", else ["water"]; [] if nothing.
 
     A meal word of time is none ("akşam yemeğine kadar ... atıştırmalık alıyor", run 20),
-    and the thing taken or eaten wins over a meal word elsewhere (needs.object_kind)."""
+    and the thing taken or eaten wins over a meal word elsewhere (needs.object_kind). Not
+    in a handover: there the owner's own "alıp" is no eating ("Buyur Maria, tostun ve
+    kahven; kurabiyeyi de alıp götürebilirsin" lost the toast, inceleme-b26 #1)."""
     low = untimed((text or "").lower())
-    obj = object_kind(low)
+    obj = None if BUYUR_RE.search(low) or SERVE_RE.search(low) else object_kind(low)
     if obj == "meal" or (obj is None and _matches(MEAL_WORDS + FOOD_WORDS, low)):
         return ["a meal"]
     things = [w for w in ("a snack" if _matches(SNACK_WORDS, low) else None, _drink(low)) if w]
@@ -922,6 +928,9 @@ def _taken_on_the_way(scratch, guest, action):
         guest["served"] = {"what": what, "gift": False, "counter": True,
                            "at": getattr(scratch, "curr_time", None)}
     guest.pop("blocked", None)
+    # One leave to take it is one take: kept, every later eating caption of the visit was
+    # a take and a bill, nothing served (inceleme-b26 #2)
+    guest.pop("permit", None)
 
 
 def _buying(action):
@@ -965,6 +974,7 @@ def _pay(scratch, action, owners):
         return  # brought from home: their own, not billed
     if guest is not None and _counter_take(action, kind, guest):
         # "tezgâhtan bir kurabiye alıyor": bought at the counter, then eaten
+        guest.pop("permit", None)  # the leave to take it is spent (_taken_on_the_way)
         what = _named(action)
         kind = kind or (_kind_of(what) if what else None)
         away = bool(kind) and _owner_away(owner, place)

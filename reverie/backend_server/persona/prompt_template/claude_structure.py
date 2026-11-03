@@ -907,8 +907,8 @@ def build_step_prompt(
     urges = emotions.urge_lines(persona, present={n for n, *_ in nearby_personas or []})
     if urges:
         feel_str += "\nUrges:\n" + "\n".join(f"- {u}" for u in urges)
-    on_mind = [x for x in (_toilet_line(persona), emotions.moment_line(persona),
-                           _shopped_here(scratch))
+    moment = emotions.moment_line(persona)  # asks for a feeling: _feel_now adds none
+    on_mind = [x for x in (_toilet_line(persona), moment, _shopped_here(scratch))
                + tuple(_promise_lines(scratch)) + tuple(_appointment_lines(persona))
                + tuple(_unasked_plan_lines(persona)) + tuple(_evening_lines(persona))
                + tuple(_told_lines(persona, {n for n, *_ in nearby_personas or []}
@@ -1274,7 +1274,7 @@ Time remaining: {int(remaining)} minutes
 Unless something important changed, use "continuing": true to keep doing what you're doing.
 Only set "continuing": false with a new action if you have a compelling reason to change."""
 
-    feel_now = _feel_now(persona, conversation_context)
+    feel_now = _feel_now(persona, conversation_context, moment_asked=bool(moment))
     feel_now_section = f"\n\n=== FEELINGS NOW ===\n{feel_now}" if feel_now else ""
 
     # The address is where the action happens; standing in the corridor
@@ -1339,27 +1339,38 @@ Respond with JSON only."""
 _FEEL_ASK = "\"feelings\"e kısa bir satır yaz; aynısını daha önce yazdıysan yazma."
 
 
-def _feel_now(persona, conversation_context) -> str:
+def _feel_now(persona, conversation_context, moment_asked=False) -> str:
     """A Turkish line asking for one feeling: the step after a talk ended (once per talk
-    end) or a line just said to the persona (once per line), else ''. Run 20: Klaus filed
-    one feeling in 16 hours over three scenes (the party invitation, Maria at his bed)."""
+    end) or the first line said to the persona in a talk (once per talk), else ''. Run 20:
+    Klaus filed one feeling in 16 hours over three scenes (the party invitation, Maria at
+    his bed). Once per line asked on nearly every reply step of a talk (inceleme-b26 #3).
+
+    moment_asked: this step's ON YOUR MIND already asks for a feeling (emotions.moment_line,
+    the scene that just ended): that one is kept, this one is spent and not added."""
     s = persona.scratch
+    in_talk = getattr(s, "conversation_group_id", None) or getattr(s, "chatting_with", None)
+    if not in_talk:
+        persona._feel_talk = None  # the next talk asks again
     now = getattr(s, "curr_time", None)
     last = getattr(persona, "_last_line_at", None)
     if not now or not last or now - last > COMPACTION_QUIET \
             or getattr(persona, "_feel_asked", None) == last or needs.is_asleep(s):
         return ""
-    in_talk = getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None)
-    speaker = conversation_context[-1][0] if conversation_context else None
+    entry = conversation_context[-1] if conversation_context else None
+    speaker = entry[0] if entry else None
+    to = entry[2] if entry and len(entry) > 2 else None
     if not in_talk:
         text = f"Az önce bir konuşma bitti. Bu sahne sende ne bıraktı? {_FEEL_ASK}"
-    elif speaker and speaker != s.name:
+    elif speaker and speaker != s.name and (not to or s.name in str(to)) \
+            and getattr(persona, "_feel_talk", None) != in_talk:
+        # Said to someone else in a group is not "sana doğrudan"
         text = (f"{_first(speaker)} az önce sana doğrudan bir şey söyledi. Bu sende ne "
                 f"bıraktı? {_FEEL_ASK}")
+        persona._feel_talk = in_talk
     else:
         return ""
     persona._feel_asked = last
-    return text
+    return "" if moment_asked else text
 
 
 def _slim(prompt: str, sector: str, arena: str) -> str:
