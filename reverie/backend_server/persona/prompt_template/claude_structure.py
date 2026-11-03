@@ -917,6 +917,9 @@ def build_step_prompt(
         if first:  # the body is no feeling, what an hour of it does to you may be
             emotions.note_moment(persona, "bir saattir çok açsın; açlığın kendisi duygu değil "
                                           "ama seni sinirli, sabırsız ya da dalgın yapabilir")
+    no_coffee = needs.night_coffee_line(scratch)
+    if no_coffee:
+        body_str += f". {no_coffee}"  # late and worn out: the body, not the plan (hakem-24 #1)
     money.update(scratch)
     stream = money.stream_event(scratch)
     if stream:
@@ -1590,11 +1593,32 @@ def wake_jitter(name: str, date_str: str) -> int:
     return zlib.crc32(f"{name}|{date_str}".encode()) % span - WAKE_JITTER_MIN
 
 
-def fit_day(schedule, wake_up_hour: int, jitter: int = 0) -> list[tuple[str, int]]:
+# "Klaus Mueller goes to bed around 11pm, awakes up around 7am"
+BED_HOUR_RE = re.compile(r"goes to bed around (\d{1,2})\s*(am|pm)?", re.I)
+
+
+def bed_hour(scratch):
+    """The hour one goes to bed: temperament's sleep_hours, else the lifestyle's, else None."""
+    hours = (getattr(scratch, "temperament", None) or {}).get("sleep_hours")
+    if hours:
+        return int(hours[0]) % 24
+    m = BED_HOUR_RE.search(getattr(scratch, "lifestyle", None) or "")
+    if not m:
+        return None
+    hour = int(m.group(1)) % 12
+    return hour + 12 if (m.group(2) or "pm").lower() == "pm" else hour
+
+
+def fit_day(schedule, wake_up_hour: int, jitter: int = 0,
+            bed_hour: int | None = None) -> list[tuple[str, int]]:
     """Sleep until the wake hour, then the rest of the plan stretched to 1440 min.
 
     The plan said "wake 9:00" but its first block was 420 min of sleep, so
     Maria woke at 07:00 and talked as if she had got up at nine.
+
+    bed_hour: a trailing sleep is what is left after it, and the waking blocks fill
+    the day up to it, never past it (hakem-kosu25 #1: scaled with the rest, Klaus's
+    "uyuyor" 347 sent him to bed at 17:58). A bed hour after midnight: awake to 24:00.
     """
     items = [(str(a), max(0, int(d))) for a, d in schedule]
     wake = max(0, min(23 * 60, wake_up_hour * 60 + jitter))
@@ -1609,17 +1633,25 @@ def fit_day(schedule, wake_up_hour: int, jitter: int = 0) -> list[tuple[str, int
     else:
         sleep, rest = items[idx][0], items[idx + 1:]
     left = 1440 - wake
-    total = sum(d for _, d in rest)
     out = head + [(sleep, wake - start)]
+    night = []
+    if bed_hour is not None and len(rest) > 1 \
+            and needs._relieving("fatigue", rest[-1][0].lower()):
+        bed = bed_hour * 60 + (1440 if bed_hour * 60 <= wake else 0)
+        if bed > wake:
+            bed = min(bed, 1440)
+            night = [(rest[-1][0], 1440 - bed)] if bed < 1440 else []
+            rest, left = rest[:-1], bed - wake
+    total = sum(d for _, d in rest)
     if not rest or total <= 0:
-        return out + ([("uyanık", left)] if left else [])
+        return out + ([("uyanık", left)] if left else []) + night
     done, acc = 0, 0
     for activity, duration in rest:
         acc += duration
         end = round(acc * left / total)
         out.append((activity, end - done))
         done = end
-    return out
+    return out + night
 
 
 # ============================================================================
@@ -2490,7 +2522,8 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
 
         if not result.parse_errors:
             result.schedule = fit_day(result.schedule, result.wake_up_hour,
-                                      wake_jitter(self.persona_name, date_str))
+                                      wake_jitter(self.persona_name, date_str),
+                                      bed_hour(getattr(self.persona, "scratch", None)))
 
         # Debug output
         self._print_day_plan_result(result)
@@ -2997,7 +3030,9 @@ def _given_today(scratch) -> list:
     out = []
     for t, guest, text, gift in getattr(scratch, "servings", None) or []:
         paid = "" if gift else _paid_after(scratch, guest, t)
-        tail = " (ikram)" if gift else (f" ({paid} ödedi)" if paid else "")
+        # Who offered it: " (ikram)" was read as the guest's begging, "Sandviçi yine bedava
+        # isteme bu sefer" (hakem-kosu24 #8); a serving's treat is always the owner's own
+        tail = " (ikram — sen teklif ettin)" if gift else (f" ({paid} ödedi)" if paid else "")
         out.append((t, f'{_dative(_first(guest))} servis ettin: "{_short(text, 45)}"{tail}'))
     for t, owner, text in getattr(scratch, "served_by", None) or []:
         out.append((t, f'{_first(owner)} sana servis etti: "{_short(text, 50)}"'))
@@ -3134,12 +3169,13 @@ def _shopped_here(scratch) -> str:
     action = (getattr(scratch, "act_description", None) or "").lower()
     if not now or not (money.SHOP_RE.search(sector) or money._matches(money.BUY_WORDS, action)):
         return ""
-    for when, venue, what in reversed(getattr(scratch, "purchases", None) or []):
+    for when, venue, what, *unbilled in reversed(getattr(scratch, "purchases", None) or []):
         if when and when.date() == now.date() and venue and venue == sector:
             if now - when < SHOPPED_QUIET:
                 return ""
+            price = "" if unbilled else f"{money.PURCHASE_PRICE} TL "
             return (f"Not: bugün zaten alışveriş yaptın — {when:%H:%M}, {venue}, "
-                    f"{money.PURCHASE_PRICE} TL (\"{_short(what, 60)}\"). Aynı şeyleri yeniden alma.")
+                    f"{price}(\"{_short(what, 60)}\"). Aynı şeyleri yeniden alma.")
     return ""
 
 
@@ -3532,6 +3568,14 @@ def _unasked_plan_lines(persona: Persona) -> list[str]:
 # to and waited out; the only words were "bu akşam pub'a gidelim mi?" / "bu akşam bakarım".
 # Said when they meet, once in UNBOOKED_AGAIN; a hedge is no yes and is asked again.
 UNBOOKED_AGAIN = datetime.timedelta(minutes=30)
+# The same plan with the same person is said this many times a day at most
+UNBOOKED_TIMES = 2
+# Being together: "buluşup", "bira içip", "oyun gecesi"; a place named counts too
+# (_meets). A word to them only ("davet etmek", "mesaj atmak") is no meeting.
+MEET_RE = re.compile(r"buluş|görüş|takıl|vakit geçir|\boyun|oyna|izle|\bbira\b|yemek ye"
+                     r"|kahve iç|yürüyüş|\bgez|sohbet|geveze", re.I)
+ONLY_WORD_RE = re.compile(r"davet|mesaj|haber ver|haberdar|duyur|söyle|anlat|hatırlat|çağır"
+                          r"|\bsor(mak|up|arak)\b|ara(mak|yıp|yarak)\b", re.I)
 HEDGE_RE = re.compile(r"\b(bakar[ıi]m|bakarız|bakalım|düşünürüm|düşüneceğim|düşünürüz|belki"
                       r"|emin değilim|söz veremem|maybe)", re.I)
 
@@ -3585,19 +3629,27 @@ def _unbooked_plan_lines(persona: Persona) -> list[str]:
     here = (set(getattr(persona, "_in_sight", None) or [])
             | set(getattr(persona, "_in_room", None) or []) | {s.chatting_with}) - {None, s.name}
     told = getattr(persona, "_unbooked_told", None) or {}
+    times = getattr(persona, "_unbooked_times", None) or {}
+    times = {k: n for k, n in times.items() if k[2] == now.date()}
     out = []
     for name in sorted(here):
-        if name not in _town or _booked(s, name, now) \
+        if name not in _town or _booked(s, name, now) or _called_off(s, name, now) \
                 or (told.get(name) and now - told[name] < UNBOOKED_AGAIN):
             continue
         hedge = _hedged_reply(s, name, now)
+        # A slot not begun yet (inceleme-b30 #1: at 18:30, both in the pub, for the slot
+        # 17:51-19:37 "plan saatinden (17:51) önce bir kez daha sor")
         items = [(p["task"], p["start"]) for p in planned_with(s, name, now)
-                 if hedge or _asked_for(s, name, now, p["start"])]
+                 if p["start"] > now and (hedge or _asked_for(s, name, now, p["start"]))]
         items += [(g, None) for g in (getattr(s, "daily_req", None) or [])[:6]
                   if _together_in(g, name) and not _already_done(s, g)]
+        items = [(task, start) for task, start in items
+                 if _meets(persona, task, name)
+                 and times.get((name, task, now.date()), 0) < UNBOOKED_TIMES]
         if not items:
             continue
         task, start = items[0]
+        times[(name, task, now.date())] = times.get((name, task, now.date()), 0) + 1
         first = _first(name)
         place = _plan_place(persona, task)
         what = place or f'"{_short(task, 60)}"'
@@ -3608,8 +3660,34 @@ def _unbooked_plan_lines(persona: Persona) -> list[str]:
                      "daha sor.")
         told[name] = now
         out.append(line)
-    persona._unbooked_told = told
+    persona._unbooked_told, persona._unbooked_times = told, times
     return out
+
+
+def _meets(persona, task, name) -> bool:
+    """`task` is being somewhere with `name`: together with them (_together_in, or
+    "birlikte"/"beraber"), a meeting word or a place it names, and not only a word to
+    them ("Klaus ve Maria'yı partiye davet etmek", inceleme-b30 #1); not when one is in
+    that place already (20:00 in the pub, the nudge every 30 min all evening)."""
+    if not (_together_in(task, name) or re.search(r"\b(birlikte|beraber)\b", str(task), re.I)):
+        return False
+    place = _plan_place(persona, task)
+    if place and place in (getattr(persona.scratch, "act_address", None) or ""):
+        return False
+    meet = MEET_RE.search(str(task))
+    return bool(meet or (place and not ONLY_WORD_RE.search(str(task))))
+
+
+def _called_off(scratch, name, now) -> bool:
+    """Today `name` said no to our invitation, we to theirs, or an hour with them was
+    called off (inceleme-b30 #2: "reddetti" and "ona sor ya da vazgeç" in one prompt)."""
+    for book in (getattr(scratch, "invites", None), getattr(scratch, "invited_by", None)):
+        inv = (book or {}).get(name) or {}
+        if inv.get("answer") == "reddetti" and inv.get("at") and inv["at"].date() == now.date():
+            return True
+    return any(a.get("with") == name and a.get("cancelled") and a.get("at")
+               and a["at"].date() == now.date()
+               for a in getattr(scratch, "appointments", None) or [])
 
 
 def _whereabouts_text(persona: Persona) -> str:
@@ -4010,6 +4088,21 @@ def _already_eaten(scratch, task, start_min) -> str:
     return ""
 
 
+# A piece of work finished ("ödevini bitirip", "makalesinin ikinci bölümünü bitirip"):
+# its own word is enough, the rest of the task need not be named again (_already_done)
+FINISH_THING_RE = re.compile(r"ödev|\bsorular|makale|bölüm|homework|assignment|essay"
+                             r"|\blist", re.I)
+# Not still at it: "kuantum ödevini bitirmeye devam ediyor", "bitirmek için çalışıyor"
+FINISH_VERB_RE = re.compile(r"bitir(?!me(?:y[ei]|ğe|si\b|k için))"
+                            r"|tamamla(?!ma(?:y[ıa]|ğa|sı\b|k için))|\bfinish|\bcomplet", re.I)
+# One's own line saying it is done: "Ödevi bitirdim", "Bitti!", "Listeyi bitirdim". Not
+# "bitirmem lazım", "bitirdin mi?", "bitirince".
+SAID_DONE_RE = re.compile(r"(?<!neredeyse )(?<!az kaldı )(?<!yarısı )"
+                          r"\b(bitirdim|bitirebildim|tamamladım|hallettim|bitti)\b(?![^.!?]*\?)",
+                          re.I)
+SAID_DONE_KEPT = 10
+
+
 # One-off chores a plan repeats: (thing, the doing verbs). Matched with the verb, so
 # "kek hamurunu fırına veriyor" is not "kek hamurunu hazırlıyor"; recurring work
 # (serving, reading, studying) is not here.
@@ -4024,9 +4117,16 @@ DONE_CHORES = (
     # Run 23: the Sofia message written at 16:18 and again at 19:16 (hakem #8)
     (re.compile(r"mesaj|message|mektup|e-?posta", re.I),
      re.compile(r"yaz(ıyor|ıp|mak|ar)\b|gönder(iyor|ip|mek)|\bwrit|\bsend", re.I)),
+    # Run 24: the party list written at 06:55, 09:56, 10:00, 12:06, 14:20 (hakem #7)
+    (re.compile(r"\blist", re.I),
+     re.compile(r"yaz(ıyor|ıp|mak|ar)\b|yap(ıyor|ıp|mak|ar)\b|hazırl(?!an)|çıkar|kağıda geçir"
+                r"|oluştur|\bwrit|\bmak(e|ing)", re.I)),
+    # ... and the homework finished at 11:39 and again at 13:47
+    (FINISH_THING_RE, FINISH_VERB_RE),
 )
+# Looking it over is no doing it again: "kurabiye listesini gözden geçiriyor"
 _NOT_DONE_RE = re.compile(r"düşün|planl|hayal|kontrol|\bbak(ıyor|ıp|arak)|konuş|anlat|bahs"
-                          r"|\bbekl|\bthink|\bplan", re.I)
+                          r"|\bbekl|\bthink|\bplan|gözden geçir|göz at|yarıda bırak", re.I)
 _WORD_RE = re.compile(r"\w{4,}")
 _STOP = {"için", "sonra", "biraz", "daha", "yeni", "tekrar", "bütün", "bugün"}
 
@@ -4112,6 +4212,9 @@ def note_told(scratch, text, names) -> None:
             + [getattr(scratch, "name", "")] + places
             for part in re.split(r"[\s:']+", str(n)) if part}
     _count_said(scratch, text, town, now)
+    if SAID_DONE_RE.search(text):
+        kept = [x for x in getattr(scratch, "said_done", None) or [] if x[0].date() == now.date()]
+        scratch.said_done = (kept + [(now, " ".join(text.split()))])[-SAID_DONE_KEPT:]
     if not names or not goals:
         return
     # A goal word's first TOLD_STEM letters: five made "girişte" the essay's "giriş"
@@ -4211,10 +4314,32 @@ def _already_done(scratch, task) -> str:
             if not when or when == current or when.date() != now.date() or when > now \
                     or not (thing.search(what) and verb.search(what)) or _NOT_DONE_RE.search(what):
                 continue
-            got = _objects(what, thing, verb)
-            if not want or not got or want & got:
+            if _same_work(task, what, thing, verb, want):
+                return f" (bugün {_at_clock(when)} yaptın)"
+        if verb is not FINISH_VERB_RE and thing.pattern != r"\blist":
+            continue
+        # Said done in one's own line (note_told): "Bitti! Kuantum sonunda teslim oldu."
+        for when, line in getattr(scratch, "said_done", None) or []:
+            if when and when.date() == now.date() and when <= now \
+                    and _same_work(task, line, thing, verb, want, said=True):
                 return f" (bugün {_at_clock(when)} yaptın)"
     return ""
+
+
+def _same_work(task, what, thing, verb, want, said=False) -> bool:
+    """`what` (an action, or a line saying it is done) is the task's chore: the other words
+    overlap, or for a finished piece of work its own word is the task's ("ödevini bitirip"
+    for "Fizik ödevindeki kuantum soruları bitirmek"). A line names the thing ("Listeyi
+    bitirdim"), or for a piece of work the task's other words ("Bitti! Kuantum ..."): not
+    "Kurabiyeler bitti" for the cookie list."""
+    got = _objects(what, thing, verb, SAID_DONE_RE)
+    mine = {m.group(0).lower()[:4] for m in thing.finditer(str(task))}
+    same_thing = bool(mine & {m.group(0).lower()[:4] for m in thing.finditer(what)})
+    if said:
+        return same_thing or (verb is FINISH_VERB_RE and bool(want and got and want & got))
+    if want and got and want & got:
+        return True
+    return (verb is FINISH_VERB_RE and same_thing) or not want or not got
 
 
 def _already_bought(scratch, task) -> str:
@@ -4227,7 +4352,7 @@ def _already_bought(scratch, task) -> str:
     wanted = {ERRAND_THINGS[m.group(1).lower()] for m in ERRAND_RE.finditer(str(task))}
     if not now or not wanted or not BUY_TASK_RE.search(str(task)):
         return ""
-    for when, _venue, what in reversed(getattr(scratch, "purchases", None) or []):
+    for when, _venue, what, *_ in reversed(getattr(scratch, "purchases", None) or []):
         got = {ERRAND_THINGS[m.group(1).lower()] for m in ERRAND_RE.finditer(what or "")}
         if when and when.date() == now.date() and (wanted & got or not got):
             return f" (zaten aldın, saat {when:%H:%M})"

@@ -857,15 +857,22 @@ def urgent(scratch):
 
 EXHAUSTED = 90
 EXHAUSTED_EVERY_MIN = 120
+# Run 24 (hakem #1): Klaus crossed 90 at 21:20, the next nudge was due at 23:20, and he
+# ended the run at 99.98 awake. Past this the nudge comes every EXHAUSTED_DEEP_EVERY_MIN.
+EXHAUSTED_DEEP = 95
+EXHAUSTED_DEEP_EVERY_MIN = 30
 
 
 def _exhausted(scratch, action):
-    """Fatigue >= EXHAUSTED while awake and no such nudge for 2 h (stamps exhausted_at)."""
+    """Fatigue >= EXHAUSTED while awake and no such nudge for 2 h, 30 min past
+    EXHAUSTED_DEEP (stamps exhausted_at)."""
     now = scratch.curr_time
-    if scratch.needs.get("fatigue", 0) < EXHAUSTED or is_asleep(scratch, action):
+    fatigue = scratch.needs.get("fatigue", 0)
+    if fatigue < EXHAUSTED or is_asleep(scratch, action):
         return False
+    every = EXHAUSTED_DEEP_EVERY_MIN if fatigue >= EXHAUSTED_DEEP else EXHAUSTED_EVERY_MIN
     last = getattr(scratch, "exhausted_at", None)
-    if last and (now - last).total_seconds() < EXHAUSTED_EVERY_MIN * 60:
+    if last and (now - last).total_seconds() < every * 60:
         return False
     scratch.exhausted_at = now
     return True
@@ -878,7 +885,29 @@ def bed_line(scratch):
     # Run 19: told only to sleep, Isabella went to bed at hunger 72 without dinner
     hungry = (getattr(scratch, "needs", None) or {}).get("hunger", 0.0) >= LEVELS[1]
     eat = " Karnın da aç: yatmadan önce bir şeyler ye." if hungry else ""
-    return f"Çok yorgunsun, gözlerin kapanıyor; uyuman gerek.{eat}{where}"
+    coffee = night_coffee_line(scratch)
+    return f"Çok yorgunsun, gözlerin kapanıyor; uyuman gerek.{eat}{where}" \
+        + (f" {coffee}" if coffee else "")
+
+
+# Run 24 (hakem #1): at fatigue 94 at 22:04 Klaus brewed himself a coffee to stay up
+CAFFEINE_RE = re.compile(r"kahve(?!rengi)|coffee|espresso|kafein|caffein|enerji içeceğ"
+                         r"|energy drink", re.I)
+HANDING_RE = re.compile(r"götür|getir|uzat|servis|ikram|\bserv", re.I)  # one's own cup only
+
+
+def night_coffee_line(scratch):
+    """From LATE_EVENING_HOUR to EARLY_MORNING_HOUR, awake at fatigue >= EXHAUSTED, the body
+    turns coffee down: a Turkish line for the prompt, more so with one in hand; else ''."""
+    now = getattr(scratch, "curr_time", None)
+    action = getattr(scratch, "act_description", None) or ""
+    if not now or (getattr(scratch, "needs", None) or {}).get("fatigue", 0) < EXHAUSTED \
+            or EARLY_MORNING_HOUR <= now.hour < LATE_EVENING_HOUR or is_asleep(scratch, action):
+        return ""
+    if CAFFEINE_RE.search(action) and not HANDING_RE.search(action):
+        return ("Bedenin bu kahveyi istemiyor: gözlerin kapanıyor; kahve değil yatak. "
+                "Bu saatte kahve yapma, içme.")
+    return "Gözlerin kapanıyor; kahve değil yatak: bu saatte kahve bedenine iyi gelmez."
 
 
 if __name__ == "__main__":

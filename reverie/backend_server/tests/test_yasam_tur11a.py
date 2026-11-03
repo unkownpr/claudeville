@@ -150,6 +150,8 @@ class ExhaustionTest(FreshMinds):
 
     def test_exhaustion_urges_every_two_hours(self):
         s = self.scratch(T0)
+        # Below EXHAUSTED_DEEP: from 95 it is every 30 min (hakem-kosu24 #1)
+        s.needs["fatigue"] = 92.0
         s.needs_alerted.add("fatigue")  # the 85 crossing already fired
         self.assertTrue(needs.urgent(s))
         s.curr_time = T0 + 60 * MIN
