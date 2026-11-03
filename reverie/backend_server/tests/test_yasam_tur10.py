@@ -95,7 +95,7 @@ class BuyurIsNoServiceTest(MoneyState):
         money.update(g, OWNERS)
         money.served(wallet(ISA, "", COUNTER), "Buyur Maria, çayın hazır", MARIA, OWNERS)
         step(g, "masada oturuyor")
-        self.assertEqual(g.money, 500 - money.MEAL_PRICE)
+        self.assertEqual(g.money, 500 - money.DRINK_PRICE)  # a drink alone (tur11a #3)
 
 
 # --------------------------------------------------------------------------- 3. promises

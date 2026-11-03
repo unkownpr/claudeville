@@ -169,7 +169,7 @@ class TurkishWordsTest(unittest.TestCase):
         self.assertEqual(self.meal(AFTERNOON, owners), 100)
         self.assertEqual(self.meal("kahverengi deftere not alıyor", owners), 100)
         self.assertNotIn("Isabella", money._pending_income)
-        self.assertEqual(self.meal("kahvesini içiyor", owners), 40)
+        self.assertEqual(self.meal("kahvesini içiyor", owners), 100 - money.DRINK_PRICE)
         self.assertEqual(self.meal("öğle yemeği yiyor", owners), 40)
 
     def test_insomnia_does_not_compact_context(self):

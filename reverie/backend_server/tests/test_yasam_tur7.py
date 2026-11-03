@@ -375,8 +375,8 @@ class LongActivityTest(FreshMinds):
         lines = [line for _, line in emotions._drive_urges(p)]
         self.assertTrue(any("how do you feel" in x for x in lines), lines)
 
-    def test_stream_event_every_ninety_minutes(self):
-        p = streamer(60)
+    def test_stream_event_first_after_thirty_minutes(self):
+        p = streamer(20)
         self.assertFalse(money.stream_event_due(p.scratch))
         p = streamer(95)
         self.assertTrue(money.stream_event_due(p.scratch))

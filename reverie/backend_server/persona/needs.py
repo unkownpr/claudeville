@@ -38,11 +38,29 @@ NOT_TOILET_RE = re.compile(
     r"|\bbrush|\bhazırlan|\bmakyaj|\btar(ıyor|ayıp|ayarak)\b|\btemizl|\bsüpür|\bbekl"
     r"|\bclean|\bwait", re.I)
 TOILET_ACTION = "tuvaleti kullanıyor"  # what a walk to a toilet becomes on arrival
-# A dish on its own counts too ("yoğurt ve meyve"), unless it is being made,
-# served or bought for someone ("Maria için tost hazırlıyor").
+# Hunger goes only while something is being eaten or drunk now. A meal word
+# alone fed people: "kahvaltı saatini bekliyor" 41->0, "yemeğinden sonra
+# dinleniyor" 62->27, "akşam yemeğini sipariş ediyor" 90->51.
+EATING_NOW_RE = re.compile(
+    r"\b(yi(yor|yip|yerek)|yerken|iç(iyor|ip|erek)|yudumlu|atıştır|tadın|kahvaltı\w* (yap|ed)"
+    r"|bitir|eat|drink|sip(s|ping)?\b|having)", re.I)
+_CHEWING_RE = re.compile(r"\b(yi(yor|yip|yerek)|yerken|atıştır|kahvaltı\w* (yap|ed)|eat)", re.I)
+_SIPPING_RE = re.compile(r"\b(iç(iyor|ip|erek)|yudumlu|drink|sip(s|ping)?\b)", re.I)
+MEAL_WORDS = ("breakfast", "lunch", "dinner", "meal", "yemek", "yemeğ", "kahvalt")
+# A dish on its own counts too ("yoğurt ve meyve").
 FOOD_WORDS = ("tost", "yoğurt", "sandviç", "çorba", "simit", "börek", "omlet", "salata",
               "makarna", "meyve")
-NOT_EATING_RE = re.compile(r"hazırl|pişir|servis|getir|veriyor|satıyor|alıyor|sipariş", re.I)
+SNACK_WORDS = ("snack", "atıştır", "kurabiye", r"kek\b", "bisküvi", "çikolata", "cips",
+               "kraker", "tatlı")
+DRINK_WORDS = ("coffee", "kahve(?!rengi)", "çay", "süt", "tea", "milk", r"su\b", "suyu",
+               "americano", "latte", "espresso", "kakao", "ayran", "juice", "limonata")
+# Made, served, bought, ordered, waited for or thought about is not eaten
+# ("Maria için tost hazırlıyor"); "hazırlayıp yiyor" and "getirdiği tostu yiyor" are.
+NOT_EATING_RE = re.compile(
+    r"hazırlıyor|pişiriyor|servis|getiriyor|veriyor|satıyor|alıyor|sipariş (ed|ver)iyor"
+    r"|\bbekl|düşün|\bizl", re.I)
+# A drink alone or a snack takes the edge off; a meal takes it all (points per sitting)
+HUNGER_CAP = {"drink": 10, "snack": 25}
 FEELINGS = {
     # Tier 1 is background: worded so it does not read as a task
     "hunger": ("a little peckish, nothing that can't wait", "hungry", "starving"),
@@ -58,13 +76,15 @@ CRITICAL = LEVELS[-1]
 DEFAULT = {"hunger": 20.0, "fatigue": 10.0, "bladder": 10.0}
 
 # An action that is itself a walk ("Hobbs Cafe'ye yürüyor", "kütüphaneye
-# dönüyor"). Not a walk for exercise ("yürüyüş yapıyor") and not tossing in bed
-# ("dönüp duruyor").
+# dönüyor"). Not a walk for exercise ("yürüyüş yapıyor"), not tossing in bed
+# ("dönüp duruyor") and not sitting down at a desk or going live ("bilgisayarının
+# başına geçip yayını açıyor" was a walk: no wage and no stream for 153 minutes).
 TRAVEL_RE = re.compile(
     r"\b(walk(s|ing)? (to|toward|towards|home|back|over|into|across)\b|going to|goes to"
     r"|heading|head(s)? (to|toward|home|back)|on (his|her|their|my|the) way)"
     r"|\byürü(yor|yerek|yüp)\b|\bgid(iyor|ip|erken)\b|\bdön(üyor|üp|erken)\b(?! dur)"
-    r"|\bgeç(iyor|ip|erken)\b|\bçık(ıyor|ıp|arken)\b|\bvar(ıyor|ıp)\b|yola çık|\byolda\b",
+    r"|(?<!başına )(?<!yayına )\bgeç(iyor|ip|erken)\b|\bçık(ıyor|ıp|arken)\b|\bvar(ıyor|ıp)\b"
+    r"|yola çık|\byolda\b",
     re.I,
 )
 # Only the first clause says what is happening now: "kahvaltı yapıyor, sonra
@@ -96,12 +116,49 @@ def is_travel(description):
     return bool(TRAVEL_RE.search(now))
 
 
+def hunger_kind(action):
+    """"meal", "snack" or "drink" being eaten or drunk now, else None."""
+    text = (action or "").lower()
+    if not EATING_NOW_RE.search(text) or NOT_EATING_RE.search(text):
+        return None
+    if matches(MEAL_WORDS, text) or matches(FOOD_WORDS, text):
+        return "meal"
+    if matches(SNACK_WORDS, text):
+        return "snack"
+    if _CHEWING_RE.search(text):
+        return "meal"  # "bir şeyler yiyor"
+    if _SIPPING_RE.search(text) or matches(DRINK_WORDS, text):
+        return "drink"
+    return None  # "makalesini bitiriyor", "having a meeting"
+
+
 def _relieving(need, action):
+    """The action relieves the need. Hunger: a meal or a snack (a drink: see hunger_kind)."""
+    if need == "hunger":
+        return hunger_kind(action) in ("meal", "snack")
     if need == "bladder" and not TOILET_RE.search(action) and NOT_TOILET_RE.search(action):
         return False
-    if matches(RELIEF_WORDS[need], action):
-        return True
-    return need == "hunger" and matches(FOOD_WORDS, action) and not NOT_EATING_RE.search(action)
+    return matches(RELIEF_WORDS[need], action)
+
+
+def after_walk(description):
+    """What is done on arrival: the clause after the walk ("" if none or another walk).
+
+    "Hobbs Cafe'ye gidip oturma yerine geçip tost ve kahve ile öğle yemeği yiyor":
+    every walk verb in -ip is skipped, not only the first.
+    """
+    text = description or ""
+    walk = TRAVEL_RE.search(_LATER_RE.split(text, maxsplit=1)[0])
+    if not walk:
+        return ""
+    later = text[walk.end():]
+    while True:
+        more = TRAVEL_RE.search(_LATER_RE.split(later, maxsplit=1)[0])
+        if not more or not more.group().endswith("p"):
+            break
+        later = later[more.end():]
+    later = _AFTER_WALK_RE.sub("", later, count=1).strip(" ,;.")
+    return "" if not later or is_travel(later) else later
 
 
 def relief_after_walk(description):
@@ -113,11 +170,8 @@ def relief_after_walk(description):
     toilet, which the destination already names.
     """
     text = description or ""
-    walk = TRAVEL_RE.search(_LATER_RE.split(text, maxsplit=1)[0])
-    if not walk:
-        return None
-    later = _AFTER_WALK_RE.sub("", text[walk.end():], count=1).strip(" ,;.")
-    if not later or is_travel(later):
+    later = after_walk(text)
+    if not later:
         return None
     low, whole = later.lower(), text.lower()
     for need in RELIEF_WORDS:
@@ -173,16 +227,40 @@ def update(scratch):
         asleep = here and is_asleep(scratch, action)
         held = _held(scratch)
         for need, level in scratch.needs.items():
-            if here and (need == held or (
-                    asleep if need == "fatigue" else _relieving(need, action))):
-                level -= RELIEF[need] * minutes
-                if need == "hunger" and minutes > 0:
-                    _note_meal(scratch)
+            relief = 0.0
+            if not here:
+                pass
+            elif need == "hunger":
+                kind = hunger_kind(action) or (
+                    (hunger_kind(scratch.relief_hold[2]) or "meal") if held == "hunger" else None)
+                if kind:
+                    relief = _fed(scratch, kind, RELIEF[need] * minutes)
+                    if relief and kind != "drink":
+                        _note_meal(scratch)
+            elif need == held or (asleep if need == "fatigue" else _relieving(need, action)):
+                relief = RELIEF[need] * minutes
+            if relief:
+                level -= relief
             else:
                 # The body slows down during sleep, so nobody wakes up starving.
                 level += RISE[need] * minutes / (3 if asleep else 1)
             scratch.needs[need] = min(100.0, max(0.0, level))
     scratch.needs_time = scratch.curr_time
+
+
+def _fed(scratch, kind, amount):
+    """Hunger relief this step; a drink or a snack is capped per sitting (HUNGER_CAP).
+
+    Coffee alone took Klaus from 62 to 27; it now takes the edge off only.
+    """
+    now = scratch.curr_time
+    prev = getattr(scratch, "hunger_relief", None)
+    so_far = prev[1] if prev and (now - prev[0]).total_seconds() <= MEAL_GAP_MIN * 60 else 0.0
+    cap = HUNGER_CAP.get(kind)
+    if cap is not None:
+        amount = max(0.0, min(amount, cap - so_far))
+    scratch.hunger_relief = (now, so_far + amount)  # still sipping keeps the sitting open
+    return amount
 
 
 def _note_meal(scratch):
@@ -258,7 +336,11 @@ def is_night_sleep(scratch, description, minutes):
 
 
 def urgent(scratch):
-    """True once when a need turns critical and the persona is not handling it."""
+    """True once when a need turns critical and the persona is not handling it.
+
+    Exhaustion (EXHAUSTED) asks again every EXHAUSTED_EVERY_MIN: one nudge at 85
+    and Klaus sat at fatigue 90-100 for his last five hours awake.
+    """
     action = (scratch.act_description or "").lower()
     held = _held(scratch)
     hit = False
@@ -269,7 +351,30 @@ def urgent(scratch):
                 is_asleep(scratch, action) if need == "fatigue" else _relieving(need, action)):
             scratch.needs_alerted.add(need)
             hit = True
-    return hit
+    return _exhausted(scratch, action) or hit
+
+
+EXHAUSTED = 90
+EXHAUSTED_EVERY_MIN = 120
+
+
+def _exhausted(scratch, action):
+    """Fatigue >= EXHAUSTED while awake and no such nudge for 2 h (stamps exhausted_at)."""
+    now = scratch.curr_time
+    if scratch.needs.get("fatigue", 0) < EXHAUSTED or is_asleep(scratch, action):
+        return False
+    last = getattr(scratch, "exhausted_at", None)
+    if last and (now - last).total_seconds() < EXHAUSTED_EVERY_MIN * 60:
+        return False
+    scratch.exhausted_at = now
+    return True
+
+
+def bed_line(scratch):
+    """Turkish nudge naming where the bed is (living_area without the world)."""
+    home = ", ".join((getattr(scratch, "living_area", None) or "").split(":")[1:])
+    where = f" Yatağın şurada: {home}." if home else ""
+    return f"Çok yorgunsun, gözlerin kapanıyor; uyuman gerek.{where}"
 
 
 if __name__ == "__main__":

@@ -1318,6 +1318,13 @@ class ReverieServer:
                     f"  {name} tried to talk to {partner} but they're not nearby or "
                     f"in another room (distance: {_tile_distance(tile_a, tile_b):.0f} tiles) - ignoring"
                 )
+                # The speaker is told next step: Maria's 09:59 line to Klaus walking
+                # out was dropped and she brought it up six hours later
+                b = persona_b.scratch
+                why = "dışarı çıkıyordu" if b.planned_path or needs.is_travel(
+                    b.act_description or "") else "uzaktaydı"
+                notes = getattr(persona_a, "_notes", None) or []
+                persona_a._notes = notes + [f"{partner.split()[0]} seni duymadı, {why}."]
                 # Clear A's conversation state since target isn't reachable
                 persona_a.scratch.chatting_with = None
                 persona_a.scratch.chat = None

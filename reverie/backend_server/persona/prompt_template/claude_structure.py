@@ -721,6 +721,11 @@ yourself - you do not know this person unless they tell you who they are.
         nearby_lines.append(
             "  (They are already here in your place: waiting for them to come makes no "
             "sense. Go over, ask what they would like and serve it.)")
+    # Klaus came for dinner and got coffee; the "unserved" note had closed on it
+    for guest, came_for, drink in money.only_drinks(scratch):
+        if guest in in_room:
+            nearby_lines.append(
+                f"- {guest} {came_for} için geldi, şimdiye kadar yalnız {drink} aldı.")
     nearby_str = "\n".join(nearby_lines) if nearby_lines else "(no one within talking range)"
 
     # Add "in sight" section if there are distant personas

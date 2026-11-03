@@ -363,6 +363,9 @@ class Persona:
 
         if new_day:
             await self._handle_new_day(new_day)
+            sleep = self._sleep_till_wake_up(maze, personas)
+            if sleep:
+                return (*sleep, True)
 
         # Build conversation context if we're in a conversation
         conversation_context = None
@@ -376,6 +379,7 @@ class Persona:
         # Add encounter context if set by sequential initiative system
         if hasattr(self, "_encounter_context") and self._encounter_context:
             perceptions = perceptions + [self._encounter_context]
+        arrived = (getattr(self, "_arrival_context", None) or "").startswith("You have arrived")
         if getattr(self, "_arrival_context", None):
             perceptions = perceptions + [self._arrival_context]
             self._arrival_context = None
@@ -416,6 +420,8 @@ class Persona:
         result = self._process_step_response(
             step_response, maze, personas, nearby_personas
         )
+        if arrived and (step_response.continuing or not step_response.action):
+            result = self._arrived_doing(result)
 
         visitors = {who for who, _ in self.scratch.player_heard}
         if self.scratch.player_heard:
@@ -457,6 +463,13 @@ class Persona:
         up = getattr(self, "_walking_up", None)
         target = getattr(self, "_approaching", None) or (
             up if up and up == self.scratch.chatting_with else None)
+        # Labelled by where the path goes: walking out of the room, Klaus was
+        # "Maria'nın yanına yürüyor" because she was still his chat partner
+        path = self.scratch.planned_path
+        end = tuple(path[-1]) if path else tuple(next_tile) if next_tile is not None else None
+        to_person = getattr(self, "_walk_to_person", None)
+        if target and to_person and to_person != (target, end):
+            target = None
         if target:
             label = f"{_genitive(target.split()[0])} yanına yürüyor"
         else:
@@ -504,6 +517,9 @@ class Persona:
         present = {name for name, *_ in nearby_personas or []}
         if (needs.urgent(self.scratch) or emotions.new_urges(self, present=present)
                 or self.scratch.player_inbox or money.stream_event_due(self.scratch)):
+            if getattr(self.scratch, "exhausted_at", None) == self.scratch.curr_time:
+                self._notes = (getattr(self, "_notes", None) or []) + [
+                    needs.bed_line(self.scratch)]
             self.scratch.planned_path = []
             self.scratch.act_path_set = False
             return None
@@ -716,6 +732,59 @@ class Persona:
             )
         return True
 
+    def _arrived_doing(self, result):
+        """After "you have arrived", "(no action)" or continuing: do what the walk was for.
+
+        Maria sat 18 minutes in the cafe under "Hobbs Cafe'ye gidip... yiyor" and
+        was never a guest: the walk label stayed, she was never on site.
+        """
+        s = self.scratch
+        later = needs.after_walk(s.act_description)
+        if not later or not is_travel(s.act_description or ""):
+            return result
+        s.act_description = later
+        s.on_site = True
+        tile = result[0] if result and result[0] is not None else s.curr_tile
+        return (tile, s.act_pronunciatio or "💭", f"{later} @ {s.act_address or ''}")
+
+    def _sleep_till_wake_up(self, maze, personas):
+        """A new day in the sleep hours, before the wake-up hour: sleep on, unasked.
+
+        At 05:00 everyone was asked for an action; Klaus (fatigue 10) chose
+        "uykusu kaçmış" and was up from 05:00. Not when a need is critical, and
+        not for someone who is awake at midnight.
+        """
+        s = self.scratch
+        now = s.curr_time
+        wake = now.replace(hour=getattr(s, "wake_up_hour", 7) or 0, minute=0, second=0,
+                           microsecond=0)
+        if wake <= now or not needs.in_sleep_hours(s):
+            return None
+        if s.act_description and not needs.is_asleep(s):
+            return None
+        needs.update(s)
+        if any(level >= needs.CRITICAL for level in (s.needs or {}).values()):
+            return None
+        address = s.act_address if s.act_description and s.act_address else (
+            f"{s.living_area}:bed" if s.living_area else s.act_address or "")
+        description = "yatakta uyuyor"
+        s.add_new_action(
+            action_address=address,
+            action_duration=int((wake - now).total_seconds() // 60),
+            action_description=description,
+            action_pronunciatio="😴",
+            action_event=(self.name, "is", "sleeping"),
+            chatting_with=None,
+            chat=None,
+            chatting_with_buffer=None,
+            chatting_end_time=None,
+            act_obj_description=None,
+            act_obj_pronunciatio=None,
+            act_obj_event=(None, None, None),
+        )
+        tile = self._resolve_location_to_tile(address, maze, personas) if address else None
+        return (tile or s.curr_tile, "😴", f"{description} @ {address}")
+
     def _hold_relief_on_arrival(self, maze=None) -> bool:
         """At the end of a walk that names a relief, do it there without asking.
 
@@ -745,6 +814,8 @@ class Persona:
             s.act_description = clause
             return True
         level = (getattr(s, "needs", None) or {}).get(need, 0.0)
+        if need == "hunger":  # a snack only takes the edge off (needs.HUNGER_CAP)
+            level = min(level, needs.HUNGER_CAP.get(needs.hunger_kind(clause), level))
         # As long as the need takes to go, not the walk's act_duration: Maria's
         # toilet was cut to 2 minutes by the next action
         minutes = max(1, -int(-level // needs.RELIEF[need]))  # ceil
@@ -914,6 +985,7 @@ class Persona:
         if path and len(path) > 1:
             self.scratch.planned_path = path[1:]
             self.scratch.act_path_set = True
+            self._walk_to_person = (target, tuple(path[-1]))  # see _walking_label
             return path[1]
         return self.scratch.curr_tile
 
@@ -1593,6 +1665,7 @@ class Persona:
             to = ", ".join(t for t in to if t)
         self._note_own_line(text or "", to or self.scratch.chatting_with)
         money.served(self.scratch, text or "", to or self.scratch.chatting_with)
+        money.ordered(self.scratch, text or "", to or self.scratch.chatting_with)
         money.declined(self.scratch, text or "", to or self.scratch.chatting_with)
         # "İyi akşamlar" opening a talk is a greeting, not a goodbye: only those
         # who have spoken in this talk can be said goodbye to ("İyi günler
