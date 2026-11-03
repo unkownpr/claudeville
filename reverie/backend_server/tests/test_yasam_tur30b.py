@@ -409,6 +409,7 @@ class PoliteNoIsNoWoundTest(Town):
     def owner(self):
         isa = make_persona(ISA)
         isa.scratch.job = {"owns": ["Hobbs Cafe"]}
+        isa.scratch.act_address = CAFE  # only in her place (inceleme-b30 #6)
         return isa
 
     def felt(self, p, heard_at, line, felt_at, event, summary, speaker=KLAUS, target=KLAUS):
@@ -422,16 +423,16 @@ class PoliteNoIsNoWoundTest(Town):
         return fed.call_count, [str(c.args[0]) for c in cli.print_info.call_args_list]
 
     def test_run_23_declines_are_dropped_with_a_log(self):
-        cases = [  # feelings.log 26, 39, 25 and the lines before them
+        # feelings.log 26, 39 and the lines before them. Feeling 25 (the party, "Pub'a
+        # gelip gelmeyeceğime bu akşam bakarım") is no service: it counts now
+        # (inceleme-b30 #6, tests/test_yasam_tur31b.PoliteNoOnlyToServiceTest)
+        cases = [
             (at(12, 35), "Kahve yok, Isabella. Bugün zaten fazla kafein aldım, sen de bana "
              "öğütleme artık.", at(12, 35) + 5 * SEC, "rebuff",
              "Klaus kahvemi reddetti; yardım etmek istemem karşılıksız kaldı"),
             (at(16, 46), "Kurabiye yok, akşam yemeğine yer bırakayım. Ama suyun için "
              "teşekkürler.", at(16, 50) + 3 * SEC, "disappointment",
              "Klaus kurabiyeyi geri çevirince ikram edip kabul görmemek küçük bir sızı"),
-            (at(12, 34), "Isabella, yarın için düşüneceğim dedim, o kadar. Pub'a gelip "
-             "gelmeyeceğime bu akşam bakarım.", at(12, 34) + 4 * SEC, "rejection",
-             "Klaus partiye kesin gelmedi, sadece düşüneceğini söyledi"),
         ]
         for heard_at, line, felt_at, event, summary in cases:
             count, logged = self.felt(self.owner(), heard_at, line, felt_at, event, summary)
