@@ -107,6 +107,35 @@ COMPACTION_DEFER_TOKENS = 12_000
 SHOPPED_QUIET = datetime.timedelta(minutes=10)
 # What a compaction replays: the summary (capped), the day's ledger, the last 3 talks
 SUMMARY_MAX_CHARS = 6000
+# The date in Turkish in every prompt: on 13 February Isabella said the party on
+# 14 February was "not tomorrow" (the TIME line is English and has no "tomorrow").
+TR_MONTHS = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos",
+             "Eylül", "Ekim", "Kasım", "Aralık")
+TR_WEEKDAYS = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
+EN_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august",
+             "september", "october", "november", "december")
+_TR_DATE_RE = re.compile(r"\b(\d{1,2})\s+(" + "|".join(TR_MONTHS) + ")", re.I)
+_EN_DATE_RE = re.compile(r"\b(" + "|".join(EN_MONTHS) + r")\s+(\d{1,2})(?:st|nd|rd|th)?\b",
+                         re.I)
+# A live talk pushes the next plan slot back this many minutes, once per slot
+# (Maria left Klaus at 18:56 for her stream slot)
+TALK_SLOT_DELAY = 15
+# From this hour each persona sees once what the others plan for the evening:
+# plans are made in parallel, and the shared evening lasted 90 seconds.
+EVENING_FROM_HOUR = 17
+_town: dict[str, Any] = {}  # name -> persona, each persona that had a step prompt
+# Things on a list or in a goal that a shop sells; an empty cafe offers the
+# errand (after "don't go to the pub" nobody left the cafe-dorm-college triangle)
+ERRAND_THINGS = {"balon": "balon", "balloon": "balon", "süs": "süs", "dekor": "süs",
+                 "decoration": "süs", "kurdele": "kurdele", "malzeme": "malzeme",
+                 "material": "malzeme", "supplies": "malzeme"}
+ERRAND_RE = re.compile("(" + "|".join(ERRAND_THINGS) + ")", re.I)
+# _day_visitors: at most this many visits a person; a payment this close to a
+# visit belongs to it, and a visit seen this recently is still on
+VISITS_SHOWN = 4
+VISIT_SLACK = datetime.timedelta(minutes=1)
+# Today's material for the night's dream: ledger lines and feelings
+DREAM_LEDGER_LINES, DREAM_FEELINGS = 8, 4
 
 # Track last printed action per persona (to avoid duplicate output)
 # Format: {persona_name: action_description}
@@ -565,11 +594,13 @@ def build_step_prompt(
     This is the main prompt sent each simulation step (when needed).
     """
     scratch = persona.scratch
+    _town[persona.name] = persona
 
     # Current time
     time_str = "unknown"
     if scratch.curr_time:
         time_str = scratch.curr_time.strftime("%A %B %d, %H:%M")
+    date_str = date_line(scratch)
 
     # Current location - extract sector and arena for clarity
     location = scratch.act_address or "unknown"
@@ -607,7 +638,7 @@ def build_step_prompt(
     if urges:
         feel_str += "\nUrges:\n" + "\n".join(f"- {u}" for u in urges)
     on_mind = [x for x in (emotions.moment_line(persona), _shopped_here(scratch))
-               + tuple(_promise_lines(scratch)) if x]
+               + tuple(_promise_lines(scratch)) + tuple(_evening_lines(persona)) if x]
     mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
                     if on_mind else "")
     today = today_so_far(persona)
@@ -680,6 +711,7 @@ yourself - you do not know this person unless they tell you who they are.
     location_str = "\n".join(location_lines) if location_lines else "(none available)"
 
     # Format schedule (remaining items for today)
+    _defer_slot_for_talk(scratch)
     schedule_str = _format_remaining_schedule(scratch)
     goals = getattr(scratch, "daily_req", None) or []
     if goals:
@@ -808,7 +840,7 @@ reason in "thoughts"."""
 === REALITY CHECK ===
 You have been waiting for {waited} minutes and nothing has come of it.
 Do something else now: an errand, a walk, something from your goals or your own life.
-Waiting longer is only right if someone has said they are coming."""
+Waiting longer is only right if someone has said they are coming.{_errand_text(persona)}"""
     elif not nearby_personas and not getattr(persona, "_in_room", None) and (
             is_social_activity or is_service_activity):
         # Nobody's here but the activity usually involves people (and nobody in
@@ -831,9 +863,9 @@ You're working but there are NO CUSTOMERS or people around right now.
 - {_day_visitors(persona)}
 - It's quiet. Acknowledge the reality - don't pretend it's busy
 - Your thoughts should reflect the actual slow/quiet situation
-- Consider: organizing, cleaning, taking a break, reading, etc.
+- Consider: organizing, cleaning, taking a break, reading, an errand or a short walk{_errand_text(persona)}
 - Smallville is small: the people you know are all there is. Don't go looking for
-  made-up regulars or customers elsewhere (a pub, the street)."""
+  made-up regulars or customers who aren't there."""
     elif nearby_personas:
         decision_guidance = """
 === DECISION ===
@@ -859,6 +891,7 @@ Only set "continuing": false with a new action if you have a compelling reason t
         where = f"on the way to {where} (not there yet)"
 
     return f"""TIME: {time_str}
+DATE: {date_str}
 CURRENT LOCATION: {where}
 CURRENT ACTIVITY: {current_action}{action_context}
 YOUR BODY: you feel {body_str}
@@ -951,6 +984,7 @@ Current focus: {currently}
 
 === TODAY ===
 Today is {date_str}. Plan your day.
+{date_line(scratch)}
 
 Based on your lifestyle and personality, decide:
 1. What time do you wake up? (Consider: are you an early bird or night owl?)
@@ -1492,15 +1526,11 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         if getattr(self, "_dream_night", None) == night:
             return
         self._dream_night = night
-        dream, _ = await self._send_prompt(
-            "You have fallen asleep. Describe the dream you are having in 2-4 "
-            "sentences, first person, in Turkish, plain text, no JSON. Dreams are strange: "
-            "weave today's people, places, worries and how your body felt into "
-            "something surreal. Tomorrow you will remember it only vaguely."
-        )
+        dream, _ = await self._send_prompt(dream_prompt(self.persona))
         dream = dream.strip()
         if not dream:
             return
+        self.persona._last_dream = dream
         when = self.persona.scratch.curr_time
         path = _dreams_path()
         if path:
@@ -2148,8 +2178,12 @@ def today_so_far(persona: Persona) -> str:
         if inv["at"].date() == today:
             items.append((inv["at"], f"davet ettin: {_first(who)} — "
                                      f"{inv['answer'] or 'henüz cevap vermedi'} (tekrar davet etme)"))
+    # Once per talk: shown every step, Maria accepted the same invitation three times
+    talk = getattr(s, "conversation_group_id", None) or getattr(s, "chatting_with", None) or ""
     for who, inv in (getattr(s, "invited_by", None) or {}).items():
-        if inv["at"].date() == today:
+        shown = inv.setdefault("shown", [])
+        if inv["at"].date() == today and talk not in shown:
+            shown.append(talk)
             reply = f"'{inv['reply'][:40]}' dedin" if inv.get("reply") else "henüz cevap vermedin"
             items.append((inv["at"], f"{_first(who)} seni davet etti — {reply}"))
     items.sort(key=lambda tx: tx[0])
@@ -2198,22 +2232,222 @@ def _promise_lines(scratch) -> list[str]:
 
 
 def _day_visitors(persona: Persona) -> str:
-    """Who came by today, from the people seen and the till ('Bugün Maria ve Klaus geldi')."""
+    """Who came by today and when, from the visits seen and the till, in the past.
+
+    "Bugün Maria geldi (son 16:40)" was read at 17:03 as Maria coming back
+    ("Maria kafeye geri geldi") while she was streaming in the dorm.
+    """
     s = persona.scratch
     now = s.curr_time
-    came = {}
+    came = {}  # name -> [[start, end], ...]
     if now and getattr(persona, "_seen_day", None) == now.date():
         for name, seen in (getattr(persona, "_seen_people", None) or {}).items():
-            came[name] = seen["last"]
+            came[name] = [list(v) for v in seen.get("visits") or [[seen["first"], seen["last"]]]]
     for t, text in getattr(s, "money_ledger", None) or []:
         paid = re.match(r"(.+?) paid you ", text or "")
-        if paid and t and now and t.date() == now.date():
-            came[paid.group(1)] = max(came.get(paid.group(1), t), t)
+        if not (paid and t and now and t.date() == now.date()):
+            continue
+        spans = came.setdefault(paid.group(1), [])
+        if not any(a - VISIT_SLACK <= t <= b + VISIT_SLACK for a, b in spans):
+            spans.append([t, t])
     if not came:
         return "Bugün henüz kimse gelmedi."
-    names = [_first(n) for n in sorted(came, key=came.get)]
-    who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " ve " + names[-1]
-    return f"Bugün {who} geldi (son {max(came.values()):%H:%M}); o zamandan beri yeni kimse yok."
+    parts, here = [], []
+    for name in sorted(came, key=lambda n: min(a for a, _ in came[n])):
+        spans = sorted(came[name])[-VISITS_SHOWN:]
+        shown = [f"{a:%H:%M}–{b:%H:%M}" if f"{a:%H:%M}" != f"{b:%H:%M}" else f"{a:%H:%M}"
+                 for a, b in spans]
+        if now - spans[-1][1] < VISIT_SLACK:  # seen this step: the visit is still on
+            shown[-1] = f"{spans[-1][0]:%H:%M}–şimdi"
+            here.append(_first(name))
+        parts.append(f"{_first(name)} ({', '.join(shown)})")
+    tail = f"şu an burada: {', '.join(here)}." if here else "hepsi gitti, şu an burada kimse yok."
+    return f"Bugün gelenler: {', '.join(parts)}; {tail}"
+
+
+def _errand_text(persona: Persona) -> str:
+    """Prompt lines ('\n- ...') for an errand from the persona's list and a walk, or ''.
+
+    Shops and parks come from the persona's spatial memory; no errand once
+    something was bought today.
+    """
+    s = persona.scratch
+    tree = getattr(getattr(persona, "s_mem", None), "tree", None) or {}
+    sectors = {sector: arenas for world in tree.values() if isinstance(world, dict)
+               for sector, arenas in world.items() if sector}
+    wants = " ".join(str(x) for x in [getattr(s, "currently", None) or ""]
+                     + list(getattr(s, "daily_req", None) or []))
+    things = []
+    for m in ERRAND_RE.finditer(wants):
+        thing = ERRAND_THINGS[m.group(1).lower()]
+        if thing not in things:
+            things.append(thing)
+    now = s.curr_time
+    bought = any(when and now and when.date() == now.date()
+                 for when, *_ in getattr(s, "purchases", None) or [])
+    shops = [sector for sector in sectors if money.SHOP_RE.search(sector)]
+    parks = [sector for sector, arenas in sectors.items()
+             if isinstance(arenas, dict) and any(a.lower() == "park" for a in arenas)]
+    out = []
+    if things and shops and not bought:
+        out.append(f"Listende {', '.join(things)} var ve bugün henüz almadın: "
+                   f"{' ya da '.join(shops[:2])} satıyor. Burası sessizken gidip alabilirsin.")
+    if parks:
+        out.append(f"Ya da biraz hava al: {parks[0]}'ta kısa bir yürüyüş.")
+    return "".join(f"\n- {x}" for x in out)
+
+
+def _evening_lines(persona: Persona) -> list[str]:
+    """Once a day from EVENING_FROM_HOUR: what the others plan for the evening."""
+    now = persona.scratch.curr_time
+    if (not now or now.hour < EVENING_FROM_HOUR
+            or getattr(persona, "_evening_told", None) == now.date()):
+        return []
+    out = []
+    for name in sorted(_town):
+        other = getattr(_town[name], "scratch", None)
+        if name == persona.name or not other or not other.curr_time \
+                or other.curr_time.date() != now.date():
+            continue
+        slots = _evening_slots(other, now)
+        if slots:
+            out.append(f"Bu akşam {_first(name)}: " + "; ".join(slots))
+    if out:
+        persona._evening_told = now.date()
+        out.append("İstersen birinin akşam planına katılabilirsin; önce ona sor.")
+    return out
+
+
+def _evening_slots(scratch, now, limit: int = 2) -> list[str]:
+    """'19:00–21:00 <activity>' for the plan's evening slots still ahead (not sleep)."""
+    now_min = now.hour * 60 + now.minute
+    out, end = [], 0
+    for item in getattr(scratch, "f_daily_schedule", None) or []:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        task, start = str(item[0]), end
+        end += item[1]
+        if (now_min <= start < 23 * 60 and start >= EVENING_FROM_HOUR * 60
+                and not needs._relieving("fatigue", task.lower())):
+            out.append(f"{_clock(start)}–{_clock(end)} {task}")
+    return out[:limit]
+
+
+def _defer_slot_for_talk(scratch) -> None:
+    """In a live talk, the slot ending within TALK_SLOT_DELAY runs that much longer.
+
+    The next slot is shortened by as much (the day stays 1440 minutes); once per slot.
+    """
+    schedule = getattr(scratch, "f_daily_schedule", None)
+    now = scratch.curr_time
+    if not (scratch.chatting_with and schedule and now):
+        return
+    now_min, end = now.hour * 60 + now.minute, 0
+    for i, item in enumerate(schedule):
+        end += item[1]
+        if end <= now_min:
+            continue
+        nxt = schedule[i + 1] if i + 1 < len(schedule) else None
+        if (end - now_min <= TALK_SLOT_DELAY and nxt and nxt[1] > TALK_SLOT_DELAY
+                and getattr(scratch, "_slot_deferred", None) != (now.date(), end)):
+            schedule[i] = [item[0], item[1] + TALK_SLOT_DELAY]
+            schedule[i + 1] = [nxt[0], nxt[1] - TALK_SLOT_DELAY]
+            scratch._slot_deferred = (now.date(), end + TALK_SLOT_DELAY)
+        return
+
+
+def relative_day(day: datetime.date, today: datetime.date) -> str:
+    """'bugün', 'yarın', 'dün', '3 gün sonra' or '2 gün önce'."""
+    n = (day - today).days
+    named = {0: "bugün", 1: "yarın", -1: "dün"}
+    return named.get(n) or (f"{n} gün sonra" if n > 0 else f"{-n} gün önce")
+
+
+def dates_in(text: str, year: int) -> list[datetime.date]:
+    """Dates named in text ('14 Şubat', 'February 14th'), in order, once each."""
+    months = [m.lower() for m in TR_MONTHS]
+    found = []
+    for m in _TR_DATE_RE.finditer(text or ""):
+        found.append((m.start(), months.index(m.group(2).lower()) + 1, int(m.group(1))))
+    for m in _EN_DATE_RE.finditer(text or ""):
+        found.append((m.start(), EN_MONTHS.index(m.group(1).lower()) + 1, int(m.group(2))))
+    out = []
+    for _, month, day in sorted(found):
+        try:
+            date = datetime.date(year, month, day)
+        except ValueError:
+            continue
+        if date not in out:
+            out.append(date)
+    return out
+
+
+def _tr_date(day: datetime.date, year: bool = False) -> str:
+    return (f"{day.day} {TR_MONTHS[day.month - 1]}" + (f" {day.year}" if year else "")
+            + f" {TR_WEEKDAYS[day.weekday()]}")
+
+
+def date_line(scratch) -> str:
+    """'Bugün 13 Şubat 2023 Pazartesi; yarın 14 Şubat Salı.' and the plans' dates read
+    against today ('14 Şubat = yarın')."""
+    now = getattr(scratch, "curr_time", None)
+    if not now:
+        return "unknown"
+    today = now.date()
+    line = f"Bugün {_tr_date(today, year=True)}; yarın {_tr_date(today + datetime.timedelta(days=1))}."
+    wants = " ".join(str(x) for x in [getattr(scratch, "currently", None) or ""]
+                     + list(getattr(scratch, "daily_req", None) or []))
+    named = [d for d in dates_in(wants, today.year) if d != today][:3]
+    if named:
+        line += " Planlarında geçen: " + ", ".join(
+            f"{d.day} {TR_MONTHS[d.month - 1]} = {relative_day(d, today)}" for d in named) + "."
+    return line
+
+
+def _last_dream(persona: Persona) -> str:
+    """The persona's previous dream: this run's last one, else the last in dreams.log."""
+    kept = getattr(persona, "_last_dream", None)
+    if kept:
+        return kept
+    path = _dreams_path()
+    if not path or not os.path.exists(path):
+        return ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    mark, last = f"] {persona.scratch.name}: ", ""
+    for block in text.split("\n\n"):
+        if mark in block:
+            last = block.split(mark, 1)[1].strip()
+    return last
+
+
+def dream_prompt(persona: Persona) -> str:
+    """The falling-asleep prompt: today's talks, money and feelings, not the last dream.
+
+    Night dreams were near-copies of the 05:00 ones (the compaction summary
+    carries the morning dream into the day).
+    """
+    prompt = ("You have fallen asleep. Describe the dream you are having in 2-4 "
+              "sentences, first person, in Turkish, plain text, no JSON. Dreams are strange: "
+              "weave today's people, places, worries and how your body felt into "
+              "something surreal. Tomorrow you will remember it only vaguely.")
+    day = [x for x in day_ledger(persona).splitlines() if not x.startswith("- saw ")]
+    day = day[-DREAM_LEDGER_LINES:]
+    now = persona.scratch.curr_time
+    day += [_short(f"- {t:%H:%M} felt: {x}", LEDGER_LINE_CHARS)
+            for t, x in (getattr(persona, "_day_feelings", None) or [])[-DREAM_FEELINGS:]
+            if now and t.date() == now.date()]
+    if day:
+        prompt += ("\n\nSome of what happened today:\n" + "\n".join(day)
+                   + "\nAt least two of these things turn up in the dream, changed.")
+    last = _last_dream(persona)
+    if last:
+        prompt += (f"\n\nYour last dream was: \"{_short(last, 300)}\"\nThis is a new "
+                   "night: do not repeat that dream, its scenes or its images.")
+    return prompt
 
 
 def _last_talks(persona: Persona, count: int = 3, lines: int = 4) -> str:

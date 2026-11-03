@@ -82,10 +82,18 @@ GOES_TO_EN = r"(approach\w*|walk(s|ing)? (over|up)( to)?)"
 _WORD = r"(?![^\s,;.]*(ıp|ip|up|üp|arak|erek)\b)[^\s,;.]+"  # not "-ıp/-arak": a clause ends
 
 
+# _note_seen: out of sight longer than this, the next sighting is a new visit
+# ("Bugün Maria geldi (son 16:40)" read as her coming back at 17:03)
+VISIT_GAP = datetime.timedelta(minutes=10)
+VISITS_KEPT = 4
+
+
 # Own lines that promise something or invite someone: the dessert promised at
 # 11:17 was mentioned ten times and never served; Klaus was invited again at
 # 16:40 after "Tamam, uğrarım" at 11:18. "Söz, yarın uğrarım" is no errand for today.
 PROMISE_RE = re.compile(r"ikram|getirey|getiririm|getireceğim|söz veriyorum|\bpromise", re.I)
+# "söz vermeden" (without promising) and "sözde" (supposedly) were filed as promises
+NOT_PROMISE_RE = re.compile(r"söz verme(den|m|yorum|yeceğim)|söz veremem|\bsözde\b", re.I)
 LATER_DAY_RE = re.compile(r"\b(yarın|haftaya|ertesi gün|tomorrow|next week)", re.I)
 # "gelir misin" invites whoever is spoken to; "davet" only names an invitation,
 # which may be thanks for one ("Davet için teşekkürler") or someone else's
@@ -108,6 +116,11 @@ PROMISE_KEPT_WITHIN = datetime.timedelta(minutes=15)
 # An action that hands something over keeps a promise that names the same thing
 GIVE_RE = re.compile(r"getir|ver(iyor|ip|erek)|ikram|servis|uzat|götür|bırak(ıyor|ıp)"
                      r"|bring|give|serv", re.I)
+# A line handing the thing over ("İşte kutun", "Buyur, kurabiyeler") or the one
+# promised thanking for it keeps the promise: the cookie box was never "done".
+HAND_OVER_RE = re.compile(r"\b(işte|buyur|buyrun|al bakalım|here you go|here's|here is)\b",
+                          re.I)
+THANKS_RE = re.compile(r"teşekkür|sağ ?ol|eline sağlık|\bthank", re.I)
 # Words of a promise that are not the thing promised
 _PROMISE_STOP = {"ikra", "geti", "söz", "veri", "edey", "edec", "yapa", "heme", "sonr", "şimd",
                  "bira", "için", "sana", "bana", "seni", "beni", "kesi", "tama", "ayır", "bugü",
@@ -681,6 +694,12 @@ class Persona:
         for name, activity, *_ in nearby_personas or []:
             entry = seen.setdefault(name, {"first": now, "last": now, "activity": None})
             entry["last"] = now
+            # Each stretch in sight; unseen longer than VISIT_GAP starts a new one
+            visits = entry.setdefault("visits", [])
+            if visits and now - visits[-1][1] <= VISIT_GAP:
+                visits[-1][1] = now
+            else:
+                entry["visits"] = (visits + [[now, now]])[-VISITS_KEPT:]
             if acknowledged:
                 entry["activity"] = activity
 
@@ -1499,6 +1518,8 @@ class Persona:
                 inv["reply"] = " ".join(text.split())[:60]
                 answering.add(who)
         s.invited_by = invited_by
+        if HAND_OVER_RE.search(text):
+            self._keep_promises(text, names, HAND_OVER_RE)
         invited = [w for w in names if w not in answering and _invites(text, w)]
         if invited:
             invites = getattr(s, "invites", None) or {}
@@ -1510,7 +1531,8 @@ class Persona:
         elif INVITE_WORD_RE.search(text) or INVITE_YOU_RE.search(text):
             pass  # about an invitation, not a promise ("Davetin için sağ ol, getiririm")
         elif (PROMISE_RE.search(text) and not LATER_DAY_RE.search(text)
-              and not (MAYBE_RE.search(text) or DECLINE_RE.search(text))):
+              and not (MAYBE_RE.search(text) or DECLINE_RE.search(text)
+                       or NOT_PROMISE_RE.search(text))):
             promise = {"what": " ".join(text.split())[:80], "to": names[0] if names else None,
                        "at": now, "done": False, "reminded": False}
             s.promises = ((getattr(s, "promises", None) or []) + [promise])[-10:]
@@ -1536,23 +1558,27 @@ class Persona:
                 if who == speaker:
                     inv["answer"] = _answer(text)
                     answering = True
+            if (not to or self.name in to) and THANKS_RE.search(text):
+                self._keep_promises(text, [speaker], THANKS_RE)
             if not answering and (not to or self.name in to) and _invites(text, self.name):
                 old = invited_by.get(speaker)
                 if not old or old["at"].date() != now.date():
                     invited_by[speaker] = {"at": now, "line": text, "reply": None}
         s.invites, s.invited_by = invites, invited_by
 
-    def _keep_promises(self, description):
+    def _keep_promises(self, description, to=None, pattern=GIVE_RE):
         """An action handing over what a promise named keeps that promise.
 
         Within PROMISE_KEPT_WITHIN, handing anything to the one promised keeps
         it too: "Hemen getireceğim" names no thing, "Bu benden ikram" another.
+        to: only promises made to these people (a line handing it over, or
+        their thanks for it); pattern: what the text must say.
         """
-        if not GIVE_RE.search(description or ""):
+        if not pattern.search(description or ""):
             return
         now = self.scratch.curr_time
         for promise in getattr(self.scratch, "promises", None) or []:
-            if promise["done"]:
+            if promise["done"] or (to and promise.get("to") not in to):
                 continue
             to = (promise.get("to") or "").split()
             first = to[0] if to else ""
