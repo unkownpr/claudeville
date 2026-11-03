@@ -121,6 +121,10 @@ _LATER_RE = re.compile(r",|;|\b(?:sonra|ardından|then)\b", re.I)
 # belongs to what follows ("... sonra kütüphaneye dönmek için yola çıkıyor").
 _FINITE_RE = re.compile(r"\w(yor|yorlar)\b|\w\wing\b", re.I)
 NIGHT_SLEEP_MIN = 180  # minutes; shorter lying down in the day is a nap
+# Falling asleep late in the evening is the night, before one's sleep hours too: run 17,
+# Maria (01-09) "yatağına uzanıp uykuya dalıyor" at 22:47 for 120 min had no dream
+FALLS_ASLEEP_RE = re.compile(r"uykuya dal|uyuyakal|yatağ(a|ına)\s+(uzanıp|girip)\s+uyu", re.I)
+LATE_EVENING_HOUR, EARLY_MORNING_HOUR = 21, 5
 # Eyes closed in bed (in the sleep hours) is sleep; with a phone or a book it is not.
 # "yatağına uzanıp" counted as awake and Klaus lay in bed for 1.5 h without resting.
 RESTING_RE = re.compile(
@@ -535,9 +539,11 @@ def is_night_sleep(scratch, description, minutes):
     """Going to bed for the night, not a nap: long, or in the usual sleep hours."""
     if not is_asleep(scratch, description or ""):
         return False
-    if (minutes or 0) >= NIGHT_SLEEP_MIN:
+    if (minutes or 0) >= NIGHT_SLEEP_MIN or in_sleep_hours(scratch):
         return True
-    return in_sleep_hours(scratch)
+    hour = scratch.curr_time.hour if scratch.curr_time else 12
+    return bool(FALLS_ASLEEP_RE.search(description or "")) and (
+        hour >= LATE_EVENING_HOUR or hour < EARLY_MORNING_HOUR)
 
 
 def urgent(scratch):

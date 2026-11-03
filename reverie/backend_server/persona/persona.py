@@ -35,6 +35,9 @@ WALK_UP_RANGE = 2
 # A planned path that has not moved for this many steps (10 s each) is planned again,
 # or dropped: run 16, Maria stood 17:00-17:21 on [76,26] under a path nobody walked
 PATH_STUCK_STEPS = 3
+# The decision after a goodbye keeps the walk out this long (run 17: 2 minutes after
+# "İyi akşamlar" the next slot sat Klaus back down, _kept_departure)
+DEPARTURE_KEPT = datetime.timedelta(minutes=10)
 
 # Objects that personas should stand ON (sit/lie down)
 # For all other objects, personas should stand NEXT TO them
@@ -115,6 +118,12 @@ INVITE_ANSWER_LINES = 2
 DECLINE_RE = re.compile(r"\b(gelemem|gelemeyece(ğim|ğiz)|olmaz|maalesef|hayır|can't|cannot)",
                         re.I)
 MAYBE_RE = re.compile(r"\b(belki|bakarız|bakalım|emin değilim|söz veremem|maybe)", re.I)
+# Run 17, 18:57: "Bu gece oyun yok, belki yarın" called the game off; Maria's and
+# Isabella's evening plans stayed on and Isabella felt "Maria gelmedi" at 19:50
+CANCEL_RE = re.compile(
+    r"\b(oyun|buluşma|plan|parti|film|maç)\w*\s+(\w+\s+)?(yok|iptal)\b"
+    r"|\biptal (et|ed|oldu)\w*|\bgelemeyece(ğim|ğiz)\b|\bertele(yelim|dim|mek zorunda)", re.I)
+TODAY_RE = re.compile(r"\bbu (gece|akşam)|\bbugün", re.I)
 # "Yarın geleceğim" was "henüz cevap vermedi" (run 11: a false anticipation at 16:49)
 ACCEPT_RE = re.compile(r"\b(tamam|olur|gelirim|uğrarım|tabii|tabi|memnuniyetle|kesinlikle"
                        r"|seve seve|elbette|kabul ed(iyorum|erim)|gelece(ğim|ğiz)\b"
@@ -152,6 +161,9 @@ DAY_PART_TIME = {"akşam": (19, 0), "öğlen": (12, 30), "öğleyin": (12, 30), 
 PLACE_KINDS = {"kafe": "kafe", "cafe": "kafe", "kütüphane": "kütüphane", "library": "kütüphane",
                "kampüs bahçe": "kampüs bahçesi", "kampüs": "kampüs", "bahçe": "bahçe",
                "ortak oda": "ortak oda", "park": "park", "pub": "pub", "bar": "pub",
+               # Run 17: "Akşam yedide ortak salonda" and "Sekizde kapıda beni bekle" were
+               # agreed and never appointments (no place word); a door only "at the door"
+               "ortak salon": "ortak oda", "kapıda": "kapı", "kapısında": "kapı",
                "yurt": "yurt", "dorm": "yurt", "kolej": "kolej", "college": "kolej",
                "market": "market"}
 PLACE_KIND_RE = re.compile(r"\b(" + "|".join(PLACE_KINDS) + ")", re.I)
@@ -159,7 +171,7 @@ PLACE_KIND_RE = re.compile(r"\b(" + "|".join(PLACE_KINDS) + ")", re.I)
 PLACE_LOCATIVE = {"kafe": "kafede", "kütüphane": "kütüphanede", "kampüs bahçesi":
                   "kampüs bahçesinde", "kampüs": "kampüste", "bahçe": "bahçede",
                   "ortak oda": "ortak odada", "park": "parkta", "pub": "pubda", "yurt": "yurtta",
-                  "kolej": "kolejde", "market": "markette"}
+                  "kolej": "kolejde", "market": "markette", "kapı": "kapıda"}
 # "olur, ama önce Lena'yı arayacağım", "ondan önce bitirirsek olur": a yes on a condition
 # Not -rsa/-rse alone: "Tamam, olursa haber verirsin" and "çorbamı bitirirsem gelirim"
 # were conditions (inceleme-b12 #5); only right after önce/sonra ("önce ödevimi bitirirsem")
@@ -195,6 +207,15 @@ def _low(text):
     """Lowercase for the word tables: str.lower() makes "İ" "i̇" (i + U+0307), and
     "İkide" (matched under re.I) raised KeyError and killed the step."""
     return (text or "").replace("İ", "i").lower()
+
+
+def _first_name(name):
+    return str(name or "").split()[0] if name else "?"
+
+
+def _short_line(text, limit=60):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 def _things(text, skip=()):
@@ -387,12 +408,14 @@ from persona.needs import is_travel  # an action that is itself a walk
 from persona.memory_structures.scratch import Scratch
 from persona.memory_structures.spatial_memory import MemoryTree
 from persona.prompt_template.claude_structure import (
+    APPOINTMENT_LATE,
     WAIT_CHECK_MIN,
     WAITING_RE,
     StepResponse,
     UnifiedPersonaClient,
     _town,
     appointments_due,
+    in_talk_with,
     note_told,
     open_evening,
     planned_with,
@@ -402,14 +425,19 @@ from persona.prompt_template.claude_structure import COMPANY_TALK_WITHIN
 
 
 # "Klaus'un odasına gidip", "Klaus'a uğrayıp": a walk to someone named, wherever they are
-SEEKS_TR = r"(gid|git|uğra|odasına|kapısın|yanına|yaklaş|doğru|bul)"
+# Run 17, 16:38: "ortak salona geçip Maria'yı arıyor" sat on the sofa 10 tiles from her
+SEEKS_TR = r"(gid|git|uğra|odasına|kapısın|yanına|yaklaş|doğru|bul|ar(ıyor|ayıp|amaya))"
+# "Maria'yı telefonla arıyor" is a call, not a walk
+PHONE_RE = re.compile(r"telefon|mesaj|\bphone\b", re.I)
 
 
 def _seeks(name, description):
-    """Does the action go looking for `name` (to them, their room or their door)?"""
+    """Does the action go looking for `name` (to them, their room or their door)?
+    "Maria'yı, ortak salonda arıyor": the words before the verb may follow a comma."""
     n = re.escape(name.split()[0])
     return _goes_to(name, description) or bool(
-        re.search(rf"\b{n}[^\s,;.]*(\s+[^\s,;.]+){{0,2}}?\s+{SEEKS_TR}", description, re.I))
+        re.search(rf"\b{n}[^\s,;.]*((\s+[^\s,;.]+){{0,2}}?\s+|,?(\s+{_WORD}){{0,2}}?,?\s+)"
+                  rf"{SEEKS_TR}", description, re.I))
 
 
 def _seen_activity(nearby_personas):
@@ -699,7 +727,37 @@ class Persona:
             finally:
                 s.chatting_with = partner
             result = (tile, result[1], result[2])
+        if getattr(self, "_leaving_talk", False):
+            self._note_departure(maze)
         return result
+
+    def _note_departure(self, maze):
+        """The walk out of a talk just set: the next decision keeps its destination."""
+        s = self.scratch
+        if getattr(self, "_stepping_away", False) or not hasattr(maze, "access_tile") \
+                or not s.curr_tile or not s.act_address:
+            return
+        self._departure = (s.act_address, s.act_start_time, self._room(maze, s.curr_tile),
+                           s.curr_time)
+
+    def _kept_departure(self, act_address, toilet, social, maze):
+        """The address of a decision right after a goodbye (the departure's action still
+        current, still in the room it was said in): where the walk out was going, unless
+        the decision goes elsewhere itself, to the toilet or into a new talk.
+
+        Run 17: 18:11 Klaus said "İyi akşamlar" walking home; 18:13 the Lena slot's
+        "kafedeki oturma yerinde telefonu alıp ..." turned him round for 17 more minutes.
+        The slot's task starts where he was going."""
+        dep, self._departure = getattr(self, "_departure", None), None
+        s = self.scratch
+        if not dep or toilet or social.conversation_line or not hasattr(maze, "access_tile"):
+            return act_address
+        address, started, room, said_at = dep
+        if s.act_start_time != started or not s.curr_time or not s.curr_tile \
+                or s.curr_time - said_at > DEPARTURE_KEPT \
+                or self._room(maze, s.curr_tile) != room or self._leaves_room(act_address, maze):
+            return act_address
+        return address
 
     def _unstick_path(self, maze, personas):
         """A planned path that has not moved for PATH_STUCK_STEPS steps: plan it again
@@ -1254,6 +1312,11 @@ class Persona:
             f"You have walked up to {target}; they can hear you now." if hears else
             f"You got to where {target} was, but they are not within earshot."
         )
+        if hears and in_talk_with(self.scratch, target) \
+                and target in {guest for guest, _ in money.unserved(self.scratch)}:
+            # Run 17, 09:45: the walk-up to a guest five lines into the talk, "Hoş geldin"
+            self._arrival_context += (f" {_first_name(target)} ile zaten konuşuyorsunuz, "
+                                      "selamlaştınız; siparişini henüz sormadın.")
         question = getattr(self, "_seek_question", None)
         self._seek_question = None
         if hears and question and question[0] == target:
@@ -1901,6 +1964,7 @@ class Persona:
         toilet = needs.toilet_trip(action.description, act_address)
         if toilet:
             act_address = self._nearest_toilet(act_address, maze)
+        act_address = self._kept_departure(act_address, toilet, social, maze)
         self._keep_promises(action.description)
 
         # Validate social target is actually within earshot (seeing someone 8
@@ -2067,6 +2131,7 @@ class Persona:
             self.scratch.chatting_with = None
             next_tile = self._resolve_location_to_tile(act_address, maze, personas)
             self.scratch.chatting_with = chatting_with
+            self._note_departure(maze)
         elif chatting_with:
             self._chat_action = self.scratch.act_start_time  # this action is the talk
             # Whoever starts a talk from across the room walks up next to the
@@ -2149,6 +2214,8 @@ class Persona:
                 answering.add(who)
         s.invited_by = invited_by
         for who in names:
+            if self._cancel_appointment(text, who):
+                self._tell_cancelled(who, text)
             self._note_appointment(text, self.name, who)
         note_told(s, text, names)
         bed = next((x.strip() for x in re.findall(r"[^.!?]+[.!?]*", text) if BED_RE.search(x)),
@@ -2204,6 +2271,7 @@ class Persona:
                     inv["reply"], inv["replied_at"] = " ".join(text.split()), now
                     answering = True
             if not to or self.name in to:
+                self._cancel_appointment(text, speaker)
                 self._note_appointment(text, speaker, speaker)
             if (not to or self.name in to) and THANKS_RE.search(text):
                 self._keep_promises(text, [speaker], THANKS_RE)
@@ -2320,6 +2388,60 @@ class Persona:
                      "cond_keys": _condition_keys(condition, (self.name, other))
                      if condition else set(), "cond_seen": None, "cond_met": None})
         s.appointments = kept[-APPOINTMENTS_KEPT:]
+
+    def _cancel_appointment(self, text, other):
+        """A line calling off today's meeting with `other` ("Bu gece oyun yok, belki
+        yarın"): it is cancelled (still asked: _asked_for). The cancelled one, or None.
+        Not a question ("oyun yok mu?"), not a sentence only about another day."""
+        s = self.scratch
+        now = s.curr_time
+        if not now or not other or not text:
+            return None
+        said = [x for x in re.findall(r"[^.!?]+[.!?]*", text)
+                if CANCEL_RE.search(x) and not QUESTION_RE.search(x)
+                and (TODAY_RE.search(x) or not LATER_DAY_RE.search(x[:CANCEL_RE.search(x).start()]))]
+        if not said:
+            return None
+        found = None
+        for a in getattr(s, "appointments", None) or []:
+            if a["with"] == other and not a.get("cancelled") and a["at"].date() == now.date() \
+                    and now <= a["at"] + APPOINTMENT_LATE:
+                a["cancelled"], a["cancelled_at"] = True, now
+                a["cancel_line"] = " ".join(said[0].split())
+                found = a
+        return found
+
+    def _tell_cancelled(self, other, text):
+        """Once per cancellation: someone else with a meeting today with either of us
+        hears of it, with their own meeting (run 17: Isabella's 20:00 door with Maria;
+        Maria never told her the game was off)."""
+        now = self.scratch.curr_time
+        cancelled = [a for a in getattr(self.scratch, "appointments", None) or []
+                     if a.get("cancelled_at") == now and a["with"] == other]
+        if not cancelled:
+            return
+        a = cancelled[0]
+        line = _short_line(a.get("cancel_line") or text)
+        for name, third in _town.items():
+            if name in (self.name, other) or getattr(third, "scratch", None) is None:
+                continue
+            own = [b for b in getattr(third.scratch, "appointments", None) or []
+                   if b["with"] in (self.name, other) and not b.get("cancelled")
+                   and b["at"].date() == now.date() and now <= b["at"] + APPOINTMENT_LATE]
+            if not own:
+                continue
+            b = min(own, key=lambda x: x["at"])
+            partner = _first_name(b["with"])
+            pair = _first_name(other if b["with"] == self.name else self.name)
+            note = (f"{_genitive(partner)} {pair} ile {a['at']:%H:%M} buluşması iptal oldu "
+                    f"({_first_name(self.name)}: \"{line}\"). Senin {partner} ile saat "
+                    f"{b['at']:%H:%M} {_locative(b['place'])} randevun var.")
+            told = getattr(third, "_cancel_told", None) or set()
+            key = (self.name, other, a["at"])
+            if key in told:
+                continue
+            third._cancel_told = told | {key}
+            third._notes = (getattr(third, "_notes", None) or []) + [note]
 
     def _check_conditions(self):
         """Our own condition on an appointment ("Lena'yı arayacağım") is met once an
@@ -2495,6 +2617,8 @@ class Persona:
         # Someone our plan has an unasked slot with, in the building out of sight: "Klaus'un
         # odasına gidip oyun gecesini soruyor" (run 14: Maria never crossed the corridor)
         here = [n for n in getattr(self, "_in_building", None) or [] if n in (personas or {})]
+        if PHONE_RE.search(description):
+            return None  # a call is no walk
         for plan in unasked_plans(self.scratch, here):
             name = plan["with"]
             if _seeks(name, description) and self._far_from(name, personas):
@@ -2503,6 +2627,11 @@ class Persona:
                     self._seek_question = (name, str(plan["task"]))
                     return name
                 return None
+        # Anyone else the action looks for in the building: to them, not to the room the
+        # action names (run 17: Klaus on the sofa, Maria in the kitchen 10 tiles away)
+        for name in here:
+            if _seeks(name, description) and self._far_from(name, personas):
+                return self._may_approach(name)
         return None
 
     def _is_occupiable_object(self, object_name):
