@@ -96,6 +96,11 @@ def feel(persona, feelings, present=(), visitors=()):
         except (TypeError, ValueError):
             continue
         _log_feeling(persona, item)
+        try:
+            valence = float(item.get("valence") or 0)
+        except (TypeError, ValueError):
+            valence = 0.0
+        persona._last_felt = (persona.scratch.curr_time, valence)
         if kept:
             # limbic stamps last_seen for any target; missing someone must not
             rel["last_seen"], rel["interactions"] = kept
@@ -107,25 +112,39 @@ def feel(persona, feelings, present=(), visitors=()):
 
 
 REPEAT_WINDOW = datetime.timedelta(minutes=60)
+# Felt at most once a day about the same person: the till wrote four
+# "X paid, after the empty room" successes for Isabella in one day.
+ONCE_A_DAY = ("success", "praise")
 
 
 def _felt_lately(persona, item):
-    """The same feeling (same words) within the hour is not a new event.
+    """The same feeling within the hour is not a new event: same words, or the
+    same event about the same target. success/praise about someone: once a day.
 
     After a compaction Klaus filed "Maria kahvemi getirdi..." again eleven
-    minutes later, and limbic counted the kindness twice.
+    minutes later, and limbic counted the kindness twice. The dedupe lives
+    here, not in the prompt: told "only once", the model stopped feeling.
     """
-    summary = " ".join(str(item.get("summary") or "").lower().split())
     when = persona.scratch.curr_time
-    if not summary or not when:
+    if not when:
         return False
-    key = (str(item.get("target") or ""), summary)
+    target = str(item.get("target") or "")
+    summary = " ".join(str(item.get("summary") or "").lower().split())
+    event = str(item.get("event") or "").lower().strip()
+    keys = []
+    if summary:
+        keys.append(("said", target, summary))
+    if event:
+        keys.append(("event", target, event))
+    if event in ONCE_A_DAY and target:
+        keys.append(("day", target, event, when.date()))
     recent = {k: t for k, t in getattr(persona, "_felt_recent", {}).items()
-              if when - t < REPEAT_WINDOW}
+              if (k[3] == when.date() if k[0] == "day" else when - t < REPEAT_WINDOW)}
     persona._felt_recent = recent
-    if key in recent:
+    if any(k in recent for k in keys):
         return True
-    recent[key] = when
+    for k in keys:
+        recent[k] = when
     return False
 
 
@@ -155,9 +174,33 @@ def hear(persona, lines):
     for speaker, text in lines:
         if not speaker or speaker == persona.scratch.name or not text:
             continue
-        m.observe(str(text), speaker=speaker, now=now, channel="in person")
+        felt = m.observe(str(text), speaker=speaker, now=now, channel="in person")
+        _nudge_mood(m, felt)
         if not m.state.relationships[speaker].get("reachable"):
             m.set_relationship(speaker, reachable=True)
+
+
+# A plain line heard moves the mood this much per unit of valence (at most
+# HEARD_MOOD_MAX per line). limbic lets small talk only pull the mood back to
+# baseline, so a whole day of talk left Isabella "sakin" in every snapshot.
+HEARD_MOOD_GAIN = 0.4
+HEARD_MOOD_MAX = 0.05
+
+
+def _nudge_mood(m, felt):
+    """Let mundane heard lines lift (or lower) the mood a little."""
+    for result in felt or []:
+        if not isinstance(result, dict):
+            continue
+        effects = (result.get("effects") or {})
+        if not effects.get("mundane"):
+            continue  # a real emotion already moved the mood
+        try:
+            valence = float((result.get("appraisal") or {}).get("valence") or 0)
+        except (TypeError, ValueError):
+            continue
+        delta = max(-HEARD_MOOD_MAX, min(HEARD_MOOD_MAX, HEARD_MOOD_GAIN * valence))
+        m.state.mood["p"] = max(-1.0, min(1.0, m.state.mood["p"] + delta))
 
 
 # Drives limbic only voices once they are strong (social > 0.6 is a day and a
@@ -206,6 +249,9 @@ def _drive_urges(persona, present=()):
             out.append((f"tell@{s.curr_time.date()}@{name}",
                         f"{name} is here. You have not brought this up with them yet: "
                         f"{goal}"))
+    unexplained = _unexplained_mood(persona)
+    if unexplained:
+        out.append(unexplained)
     if mind(persona).state.drives.get("social", 0.0) >= LONELY_AT:
         out.append(("lonely", "You have hardly talked to anyone for hours; you would "
                               "like some company."))
@@ -347,4 +393,38 @@ def acted_on(persona, target):
 def mood(persona):
     """Short Turkish mood label for the UI, e.g. '😊 neşeli'."""
     label = mind(persona).tick(_now(persona))["label"]
+    _note_mood(persona, label)
     return f"{MOOD_EMOJI.get(label, '')} {TR_MOOD.get(label, label)}".strip()
+
+
+# Moods that are not the calm everyday ones: held this long with no feeling of
+# the same sign behind them, the persona is asked once what is behind it
+# (Klaus was "keyifsiz" a third of the day and named nothing).
+MOOD_SIGN = {"anguished": -1, "depressed": -1, "sad": -1, "glum": -1,
+             "cheerful": 1, "happy": 1, "elated": 1}
+UNEXPLAINED_MOOD = datetime.timedelta(hours=2)
+
+
+def _note_mood(persona, label):
+    """Remember since when the persona has been in this mood (persona._mood_seen)."""
+    seen = getattr(persona, "_mood_seen", None)
+    if not seen or seen[0] != label:
+        persona._mood_seen = (label, persona.scratch.curr_time)
+
+
+def _unexplained_mood(persona):
+    """(key, line) when a non-calm mood has lasted UNEXPLAINED_MOOD with no matching feeling."""
+    seen = getattr(persona, "_mood_seen", None)
+    now = persona.scratch.curr_time
+    if not seen or not seen[1] or not now or not MOOD_SIGN.get(seen[0]):
+        return None
+    label, since = seen
+    if now - since < UNEXPLAINED_MOOD:
+        return None
+    felt = getattr(persona, "_last_felt", None)
+    if felt and felt[0] and now - felt[0] < UNEXPLAINED_MOOD and (
+            (felt[1] > 0) - (felt[1] < 0)) == MOOD_SIGN[label]:
+        return None
+    return (f"mood@{since}",
+            f"You have felt {TR_MOOD.get(label, label)} for a couple of hours and have not "
+            "named why. If something is behind it, add one feeling about it.")

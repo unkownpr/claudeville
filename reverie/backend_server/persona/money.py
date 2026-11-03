@@ -18,8 +18,27 @@ SHOP_RE = re.compile(r"market|store|shop|pharmacy|supply|bakery|mağaza|dükkan"
 # "Isabella'nın ikram ettiği tost": a treat costs the guest nothing
 GIFT_RE = re.compile(r"ikram|hediye|bedava|on the house|for free", re.I)
 
+# Getting ready for work, checking things or walking there is not paid work
+# (Maria's Twitch wage ran while she set up, walked and went to the toilet).
+NOT_WORK_RE = re.compile(r"hazırl|ayar|kontrol|yürü|gidiyor", re.I)
+LEDGER_MAX = 30  # payments kept for the day's ledger (compaction)
+
 OWNERS: dict[str, str] = {}  # place name -> owner, filled by ReverieServer
 _pending_income: dict[str, list] = {}  # owner name -> [(payer, TL, place)] not yet credited
+
+
+def _working(scratch, job, action):
+    """Doing the paid job right now: its words, on site, not on the way or setting up."""
+    return bool(job.get("words") and _matches(job["words"], action) and _on_site(scratch)
+                and not is_travel(action) and not NOT_WORK_RE.search(action))
+
+
+def _ledger(scratch, text):
+    """One machine-known payment for the day's ledger (scratch.money_ledger)."""
+    now = getattr(scratch, "curr_time", None)
+    if now:
+        kept = getattr(scratch, "money_ledger", None) or []
+        scratch.money_ledger = (kept + [(now, text)])[-LEDGER_MAX:]
 
 
 def update(scratch, owners=None):
@@ -29,7 +48,7 @@ def update(scratch, owners=None):
     if scratch.curr_time and scratch.money_time:
         minutes = (scratch.curr_time - scratch.money_time).total_seconds() / 60
         action = (scratch.act_description or "").lower()
-        if job.get("words") and _matches(job["words"], action):
+        if _working(scratch, job, action):
             scratch.money += job.get("wage_per_hour", 0) * minutes / 60
         days = (scratch.curr_time.date() - scratch.money_time.date()).days
         scratch.money += days * (job.get("daily_income", 0) - job.get("rent_per_day", 0))
@@ -39,9 +58,23 @@ def update(scratch, owners=None):
     income = _pending_income.pop(scratch.name, [])
     if income:
         scratch.money += sum(amount for _, amount, _ in income)
-        # "60 TL more in the till, no idea from where" became a worry
-        scratch.money_note = "; ".join(
-            f"{payer} paid you {amount} TL at {place}" for payer, amount, place in income)
+        notes = []
+        for payer, amount, place in income:
+            _ledger(scratch, f"{payer} paid you {amount} TL at {place}")
+            notes.append(_income_note(scratch, payer, amount, place))
+        # "60 TL more in the till, no idea from where" became a worry; naming
+        # every payer every time became four "X paid" feelings a day
+        scratch.money_note = "; ".join(notes)
+
+
+def _income_note(scratch, payer, amount, place):
+    """Who paid, the first time each payer pays that day; later just the till."""
+    day = scratch.curr_time.date() if scratch.curr_time else None
+    named = getattr(scratch, "money_payers_named", None) or set()
+    if (day, payer) in named:
+        return f"the till is up {amount} TL"
+    scratch.money_payers_named = {k for k in named if k[0] == day} | {(day, payer)}
+    return f"{payer} paid you {amount} TL at {place}"
 
 
 def _price(action, address):
@@ -98,6 +131,7 @@ def _pay(scratch, action, owners):
         else "a meal")
     # "you now have 440 TL" right after paying read as good news ("relief")
     scratch.money_spent = f"you just paid {price} TL for {what} at {visit[0] if visit else 'the place'}"
+    _ledger(scratch, scratch.money_spent.replace("you just paid", "you paid"))
     for place, owner in owners.items():
         if place in address and owner != scratch.name:
             _pending_income.setdefault(owner, []).append((scratch.name, price, place))
@@ -130,7 +164,8 @@ def describe(scratch):
     else:
         text = "you have enough for now"
     scratch.money_note = scratch.money_spent = None
-    if rent:
+    if rent and scratch.money < rent * 3:
+        # Isabella with 1590 TL was reminded of rent every step and recited it
         text += f"; {rent} TL rent and bills are due every night"
     if scratch.money < 0:
         text += ". You are in debt and it scares you"

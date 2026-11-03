@@ -87,6 +87,14 @@ SLEEP_COMPACTION_MIN_TOKENS = 50000  # Don't compact on sleep if under 50K token
 # Debug verbosity (0=silent, 1=summary, 2=decisions, 3=full prompts)
 DEBUG_VERBOSITY = 1
 
+# "bekliyor" for this long gets a reality check (Isabella waited 155 min a day
+# for customers a three-person town cannot supply).
+WAITING_RE = re.compile(r"\bbekl(iyor|eyerek|eyip)|\bwait(s|ing)\b", re.I)
+WAIT_CHECK_MIN = 20
+# The day's ledger after a compaction: lines per kind, characters per line.
+LEDGER_PER_KIND = 8
+LEDGER_LINE_CHARS = 120
+
 # Track last printed action per persona (to avoid duplicate output)
 # Format: {persona_name: action_description}
 _last_printed_action: dict[str, str] = {}
@@ -323,10 +331,15 @@ def build_initial_prompt(
     memory_section = ""
     if compaction_summary:
         people = _people_here(present)
+        ledger = day_ledger(persona)
+        ledger_section = f"""
+=== WHAT CERTAINLY HAPPENED TODAY (trust this over your memories) ===
+{ledger}
+""" if ledger else ""
         memory_section = f"""
 === YOUR MEMORIES ===
 {compaction_summary}
-
+{ledger_section}
 === RIGHT NOW ===
 You wrote these memories a little while ago; what is around you now counts more.
 {f"People with you right now: {people}." if people else "Nobody else is with you right now."}
@@ -409,9 +422,11 @@ you miss someone, you are bored, a worry about tomorrow, pride in your work),
 add an entry to "feelings", also while you are continuing an activity.
 Hunger, tiredness, needing the bathroom or a stiff back are body states,
 not feelings: your body already tells you about them, so do not write them down.
-Write a feeling only when something really moved you and only once for the same
-thing; many quiet moments move nothing, and then the list stays empty. While
-asleep nothing is felt. Never invent a feeling you do not have.
+A new activity, a conversation, a surprise, a setback or a small success usually
+moves something in you; one short entry for it is normal. Do not write the same
+thing again once you have written it. Money is not a feeling unless it changes
+something for you. While asleep nothing is felt. Never invent a feeling you do
+not have.
 {{"event": "praise", "summary": "<why, in your own Turkish words>", "valence": 0.6,
   "intensity": 0.5, "relevance": 0.7, "agency": "other", "target": "<their name or null>"}}
 - event: one word (praise, insult, success, failure, loss, worry, joke, rejection...)
@@ -645,11 +660,12 @@ yourself - you do not know this person unless they tell you who they are.
     convo_section = ""
     positioning_guidance = ""
     if conversation_context:
+        # Lines are [speaker, line] or [speaker, line, addressee]
         convo_lines = "\n".join(
-            f"{speaker}: {line}" for speaker, line in conversation_context
+            f"{entry[0]}: {entry[1]}" for entry in conversation_context
         )
         # Count unique speakers and check if we spoke last
-        speakers = set(spk for spk, _ in conversation_context)
+        speakers = set(entry[0] for entry in conversation_context)
         last_speaker = conversation_context[-1][0] if conversation_context else None
         is_group = len(speakers) > 2
 
@@ -693,7 +709,7 @@ Your location should generally stay the same during conversation unless moving c
         for conv in nearby_conversations[:2]:  # Limit to 2 conversations
             participants = ", ".join(conv.get("participants", []))
             chat_preview = conv.get("chat", [])[-3:]  # Last 3 lines
-            chat_lines = "\n    ".join(f"{s}: {line}" for s, line in chat_preview)
+            chat_lines = "\n    ".join(f"{e[0]}: {e[1]}" for e in chat_preview)
             convo_strs.append(f"  {participants}:\n    {chat_lines}")
 
         if convo_strs:
@@ -738,8 +754,25 @@ You can hear this conversation. If socially appropriate, you may join by:
 
     is_social_activity = any(kw in action_lower for kw in social_activity_keywords)
     is_service_activity = any(kw in action_lower for kw in service_activity_keywords)
+    waited = 0
+    if WAITING_RE.search(action_lower) and scratch.act_start_time and scratch.curr_time:
+        waited = int((scratch.curr_time - scratch.act_start_time).total_seconds() // 60)
 
-    if not nearby_personas and (is_social_activity or is_service_activity):
+    if getattr(persona, "_was_walking", False) and getattr(scratch, "on_site", True) is False:
+        # Asked mid-walk, Klaus turned back to the sofa twice ("this room won't let me go")
+        decision_guidance = f"""
+=== DECISION ===
+You are on your way to {current_sector} > {current_arena}. By default keep walking:
+set "continuing": true (you can still greet someone in passing with "social").
+Give a new action only if something here really changes your plan, and then write the
+reason in "thoughts"."""
+    elif waited >= WAIT_CHECK_MIN:
+        decision_guidance = f"""
+=== REALITY CHECK ===
+You have been waiting for {waited} minutes and nothing has come of it.
+Do something else now: an errand, a walk, something from your goals or your own life.
+Waiting longer is only right if someone has said they are coming."""
+    elif not nearby_personas and (is_social_activity or is_service_activity):
         # Nobody's here but the activity usually involves people
         if is_social_activity:
             decision_guidance = """
@@ -824,8 +857,9 @@ DURATION:
 - Medium: meal (15-30min), shower (5-10min), getting dressed (5-10min)
 - Long: work session (60-180min), socializing (30-60min), sleeping (360-480min)
 
-FEELINGS: only if this moment really moved you (also while continuing), add it to
-"feelings" as in the FEELINGS section. Your body is not a feeling.
+FEELINGS: if this moment moved something in you (a new activity, a talk, a surprise,
+a setback), add one short entry to "feelings" as in the FEELINGS section, also while
+continuing; not the same thing twice. Your body is not a feeling.
 
 Respond with JSON only."""
 
@@ -1306,6 +1340,11 @@ class UnifiedPersonaClient:
    you do not do or say it again
 
 Write this as your internal thoughts, not a list."""
+        ledger = day_ledger(self.persona)
+        if ledger:
+            summary_prompt += (
+                "\n\nThese things certainly happened today; your summary must not "
+                f"contradict them:\n{ledger}")
 
         summary, _ = await self._send_prompt(summary_prompt, check_compaction=False)
         self._compaction_summary = summary
@@ -1934,6 +1973,49 @@ def find_tiles_for_location(
     return set()
 
 
+def _one_line(text: str) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= LEDGER_LINE_CHARS else text[: LEDGER_LINE_CHARS - 1] + "…"
+
+
+def day_ledger(persona: Persona) -> str:
+    """What the simulation knows happened today, one short line each.
+
+    A compaction summary written from the model's memory said "nobody came
+    to the cafe today" after five visits and 360 TL; these facts go into the
+    summary and into the first prompt after it.
+    """
+    s = getattr(persona, "scratch", None)
+    now = getattr(s, "curr_time", None)
+    if not now:
+        return ""
+    today = now.date()
+
+    def todays(items):
+        return [(t, x) for t, x in items or [] if t and t.date() == today][-LEDGER_PER_KIND:]
+
+    out = []
+    chats = getattr(getattr(persona, "a_mem", None), "seq_chat", None)
+    talks = []
+    for node in reversed(chats if isinstance(chats, list) else []):  # seq_chat is newest-first
+        filling = getattr(node, "filling", None)
+        first = filling[0] if isinstance(filling, list) and filling else None
+        said = f': {first[0]}: "{first[1]}"' if first and len(first) >= 2 else ""
+        talks.append((getattr(node, "created", None),
+                      f"talked with {getattr(node, 'object', 'someone')}{said}"))
+    out += [_one_line(f"- {t:%H:%M} {x}") for t, x in todays(talks)]
+    out += [_one_line(f"- {t:%H:%M} {x}")
+            for t, x in todays(getattr(s, "money_ledger", None))]
+    seen = getattr(persona, "_seen_people", None) or {}
+    if getattr(persona, "_seen_day", None) == today:
+        people = sorted(seen.items(), key=lambda kv: kv[1]["first"])[-LEDGER_PER_KIND:]
+        out += [_one_line(f"- saw {name} {v['first']:%H:%M}-{v['last']:%H:%M}")
+                for name, v in people]
+    out += [_one_line(f"- {t:%H:%M} ate: {x}")
+            for t, x in todays(getattr(s, "meals_eaten", None))]
+    return "\n".join(out)
+
+
 def _get_recent_memories(persona: Persona) -> str:
     """Get formatted recent important memories for initial prompt.
 
@@ -1960,8 +2042,8 @@ def _get_recent_memories(persona: Persona) -> str:
             if filling and isinstance(filling, list) and len(filling) > 0:
                 partner = getattr(node, "object", "someone")
                 lines.append(f"[{time_str}] Conversation with {partner}:")
-                for speaker, line in filling[-4:]:  # Last 4 lines
-                    lines.append(f'  {speaker}: "{line}"')
+                for entry in filling[-4:]:  # Last 4 lines (old ones have no addressee)
+                    lines.append(f'  {entry[0]}: "{entry[1]}"')
 
     # Collect all events and thoughts
     all_nodes = []

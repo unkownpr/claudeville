@@ -439,7 +439,11 @@ class Run:
                 p[name] = {"tile": tuple(e["movement"][:2]), "act": act, "addr": addr,
                            "emoji": e.get("pronunciatio") or "", "with": e.get("chatting_with"),
                            "mood": e.get("mood"), "money": e.get("money"), "needs": e.get("needs")}
-                chat = [tuple(x[:2]) for x in (e.get("chat") or []) if isinstance(x, (list, tuple)) and len(x) >= 2]
+                raw_chat = [x for x in (e.get("chat") or [])
+                            if isinstance(x, (list, tuple)) and len(x) >= 2]
+                chat = [tuple(x[:2]) for x in raw_chat]
+                # Newer runs say whom each line was for: [speaker, line, addressee]
+                said_to = {tuple(x[:2]): x[2] for x in raw_chat if len(x) > 2 and x[2]}
                 for spk, text in chat:
                     if (spk, text) in prev_chat[name]:
                         continue
@@ -448,11 +452,19 @@ class Run:
                         continue  # same line seen in another participant's copy
                     seen_at[key] = n
                     self.lines.append({"step": n, "t": t, "speaker": spk, "text": text,
-                                       "to": None, "holder": name})
+                                       "to": None, "holder": name,
+                                       "said_to": said_to.get((spk, text))})
                 prev_chat[name] = set(chat)
             self.steps.append({"n": n, "t": t, "p": p, "bad": bad})
         by_step = {s["n"]: s for s in self.steps}
+        recorded = self._recorded_addressees()
         for ln in self.lines:
+            said_to = recorded.get((ln["speaker"], ln["text"])) or ln.get("said_to")
+            ln.pop("said_to", None)
+            if said_to:
+                # "A, B" for a line to several: the first one counts as the listener
+                ln["to"], ln["to_all"] = said_to.split(", ")[0], said_to
+                continue
             st = by_step[ln["step"]]["p"]
             spk = st.get(ln["speaker"], {})
             to = spk.get("with") if spk else None
@@ -465,6 +477,23 @@ class Run:
             self.lines = [{"step": n, "t": tmap.get(n), "speaker": spk, "text": text, "to": None}
                           for n, spk, text in log["lines"]]
             _infer_listeners(self.lines, self.sec)
+
+    def _recorded_addressees(self):
+        """(speaker, line) -> addressee from <run>/conversations.jsonl (one record per talk)."""
+        out = {}
+        try:
+            with open(f"{self.dir}/conversations.jsonl", encoding="utf-8") as f:
+                for raw in f:
+                    try:
+                        rec = json.loads(raw)
+                    except ValueError:
+                        continue
+                    for ln in rec.get("lines") or []:
+                        if ln.get("to") and ln.get("speaker") and ln.get("text"):
+                            out[(ln["speaker"], ln["text"])] = ln["to"]
+        except OSError:
+            pass
+        return out
 
     @property
     def start(self):
@@ -1056,6 +1085,8 @@ def _excerpt(run, rep, max_acts, max_lines, max_feel):
             buckets[ln["t"].replace(minute=0, second=0)]["lines"].append(ln)
     for name, evs in run.lim_events.items():
         for t, kind, summary, target, source in evs:
+            if kind == "chat":
+                continue  # a line heard is already in the dialogue above, not a feeling
             tt = dt.datetime.fromtimestamp(t, dt.timezone.utc).replace(tzinfo=None)
             buckets[tt.replace(minute=0, second=0)]["feel"].append(
                 (tt, name, kind, summary, target, source))
@@ -1076,7 +1107,8 @@ def _excerpt(run, rep, max_acts, max_lines, max_feel):
         if b["lines"]:
             out.append("")
             for ln in b["lines"][:max_lines]:
-                out.append(f"> {ln['t']:%H:%M} {ln['speaker']} → {ln['to'] or '?'}: {ln['text']}")
+                to = ln.get("to_all") or ln["to"] or "?"
+                out.append(f"> {ln['t']:%H:%M} {ln['speaker']} → {to}: {ln['text']}")
             if len(b["lines"]) > max_lines:
                 out.append(f"> (… {len(b['lines']) - max_lines} satır daha)")
         for tt, name, kind, summary, target, source in b["feel"][:max_feel]:

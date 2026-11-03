@@ -33,7 +33,7 @@ from utils import (
 )
 
 from persona import emotions, money, needs
-from persona.persona import LINE_KEEPS_TALK, Persona
+from persona.persona import CONVERSATION_INIT_RANGE, LINE_KEEPS_TALK, Persona
 
 # A conversation ends after this much sim time with nobody speaking. It was
 # 5 steps (50 sim-seconds), shorter than one person walking over to answer.
@@ -42,6 +42,20 @@ CONVERSATION_SILENCE = datetime.timedelta(minutes=3)
 PRIVATE_ROOM_RE = re.compile(r"bedroom|'s room\b", re.I)
 # Talking is not an errand: "Maria ile sohbet ediyor" must not hold a silent talk open.
 TALK_ACT_RE = re.compile(r"konuş|sohbet|dinl|anlat|söyl|cevap|selam|talk|chat|listen", re.I)
+# An errand is making or bringing something; a name alone is not one ("Maria'nın
+# yanındaki masada oturuyor" held Klaus's goodbye open for 15 minutes).
+ERRAND_RE = re.compile(
+    r"hazırl|getir|pişir|ısıt|servis|doldur|demle|kızart|paketl|kes(iyor|ip)|koy(uyor|up)"
+    r"|prepar|bring|serv|cook|pour|mak(e|es|ing)\b", re.I)
+# A group talk gets at most this many lines per sim-minute; then everyone waits.
+GROUP_LINES_PER_MIN = 6
+# A lone line (a question) waits this long for an answer before the talk ends.
+UNANSWERED_OPEN = datetime.timedelta(minutes=5)
+# Two people side by side (same room, <= SIDE_BY_SIDE tiles, nobody walking)
+# keep their talk this long in silence, and are nudged once after
+# CONVERSATION_SILENCE: talks were 10-second bursts, then dead in 3 minutes.
+TOGETHER_OPEN = datetime.timedelta(minutes=10)
+SIDE_BY_SIDE = 2
 
 
 def _private(room):
@@ -56,7 +70,8 @@ def _errand_for(scratch, others, now):
     hazır" opened a second conversation.
     """
     doing = scratch.act_description or ""
-    if not doing or TALK_ACT_RE.search(doing) or not scratch.act_start_time:
+    if not doing or TALK_ACT_RE.search(doing) or not ERRAND_RE.search(doing) \
+            or not scratch.act_start_time:
         return False
     if now and now >= scratch.act_start_time + datetime.timedelta(minutes=scratch.act_duration or 0):
         return False
@@ -78,40 +93,64 @@ class ConversationGroup:
 
     id: str = field(default_factory=lambda: str(uuid.uuid4())[:8])
     participants: set = field(default_factory=set)
-    chat: list = field(default_factory=list)  # [(speaker, line), ...]
+    # [(speaker, line) or (speaker, line, addressee), ...]
+    chat: list = field(default_factory=list)
     location_tile: tuple = (0, 0)  # Anchor location (first participant's tile)
     started_at: datetime.datetime = None
     end_time: datetime.datetime = None
     last_activity: datetime.datetime = None  # Last time a new message was added
     stale_steps: int = 0  # Steps since last new message
     errand_at: datetime.datetime = None  # Last time someone was busy for another
+    line_times: list = field(default_factory=list)  # when each chat line was added
+    everyone: set = field(default_factory=set)  # all who ever took part
+    nudged: bool = False  # "still sitting with ..." was said once
+
+    def __post_init__(self):
+        self.everyone |= set(self.participants)
 
     def add_participant(self, name: str) -> bool:
         """Add a participant to the conversation. Returns True if newly added."""
+        self.everyone.add(name)
         if name in self.participants:
             return False
         self.participants.add(name)
         return True
 
     def add_line(
-        self, speaker: str, line: str, curr_time: datetime.datetime = None
+        self, speaker: str, line: str, curr_time: datetime.datetime = None, addressee=None
     ) -> bool:
         """Add a chat line. Returns True if added (not duplicate)."""
-        entry = (speaker, line)
-        if entry not in [(spk, txt) for spk, txt in self.chat]:
-            self.chat.append(entry)
-            self.last_activity = curr_time
-            self.stale_steps = 0  # Reset stale counter on new activity
-            return True
-        return False
+        if (speaker, line) in [tuple(e[:2]) for e in self.chat]:
+            return False
+        self.chat.append((speaker, line, addressee) if addressee else (speaker, line))
+        self.line_times.append(curr_time)
+        self.last_activity = curr_time
+        self.stale_steps = 0  # Reset stale counter on new activity
+        self.everyone.add(speaker)
+        return True
 
     def merge_lines(self, lines: list, curr_time: datetime.datetime = None) -> int:
         """Merge lines from another source. Returns count of new lines added."""
         added = 0
-        for speaker, line in lines:
-            if self.add_line(speaker, line, curr_time):
+        for entry in lines:
+            if len(entry) >= 2 and self.add_line(
+                    entry[0], entry[1], curr_time, entry[2] if len(entry) > 2 else None):
                 added += 1
         return added
+
+    def lines_since(self, since: datetime.datetime) -> list:
+        """Times of the lines added at or after `since`."""
+        return [t for t in self.line_times if t and t >= since]
+
+    def record(self, ended_at=None) -> dict:
+        """The whole talk as one record (one per group, not one copy per pair)."""
+        lines = []
+        for entry, t in zip(self.chat, self.line_times + [None] * len(self.chat)):
+            lines.append({"t": str(t) if t else None, "speaker": entry[0],
+                          "to": entry[2] if len(entry) > 2 else None, "text": entry[1]})
+        return {"id": self.id, "participants": sorted(self.everyone),
+                "started": str(self.started_at) if self.started_at else None,
+                "ended": str(ended_at) if ended_at else None, "lines": lines}
 
     def get_participants_str(self) -> str:
         """Get participant names as comma-separated string."""
@@ -123,6 +162,14 @@ class ConversationGroup:
             self.participants.discard(name)
             return True
         return False
+
+
+def _heading_to(persona, other_name, other_tile) -> bool:
+    """Walking up to the other one, or along a path that ends near them."""
+    if other_name in (getattr(persona, "_approaching", None), getattr(persona, "_walking_up", None)):
+        return True
+    path = persona.scratch.planned_path
+    return bool(path) and _tile_distance(tuple(path[-1]), other_tile) <= CONVERSATION_INIT_RANGE
 
 
 def _tile_distance(tile1: tuple, tile2: tuple) -> float:
@@ -795,6 +842,10 @@ class ReverieServer:
                 room_b = Persona._room(self.maze, tile_b)
                 if room_a != room_b and (_private(room_a) or _private(room_b)):
                     continue
+                # Someone on the way to the other meets them on arrival, not from
+                # the street ("Klaus noticed me but said nothing" while he walked over)
+                if _heading_to(persona_a, name_b, tile_b) or _heading_to(persona_b, name_a, tile_a):
+                    continue
 
                 # Create sorted pair to avoid duplicates
                 pair = tuple(sorted([name_a, name_b]))
@@ -921,7 +972,6 @@ class ReverieServer:
                     doing = persona_first.scratch.act_description
                     persona_second._encounter_context = (
                         f"You can see {first}" + (f" ({doing})" if doing else "")
-                        + "; they have not said anything to you"
                     )
 
                     # Run second persona's move
@@ -1184,16 +1234,32 @@ class ReverieServer:
                                 self.curr_time + datetime.timedelta(minutes=5)
                             )
 
+            self._hush_if_busy(group)
+
             # Debug output
             cli.print_info(
                 f"  Conversation group [{group.id}]: "
                 f"{group.get_participants_str()} ({len(group.chat)} lines)"
             )
 
+        # Step 4b: whoever said goodbye leaves the talk now (their line is in
+        # the group already) and is free to walk off
+        leavers = set()
+        for name, persona in self.personas.items():
+            if not getattr(persona, "_leaving_talk", False):
+                continue
+            persona._leaving_talk = False
+            leavers.add(name)
+            group = self.active_conversations.get(persona.scratch.conversation_group_id or "")
+            self._end_and_store_conversation(persona)
+            persona.scratch.conversation_group_id = None
+            if group:
+                group.remove_participant(name)
+
         # Step 5: Handle one-sided conversations (A talks to B, B hasn't responded)
         # Validate proximity before delivering - LLM may hallucinate nearby personas
         for name, (partner, chat_lines) in active_chatters.items():
-            if partner not in self.personas:
+            if partner not in self.personas or name in leavers or partner in leavers:
                 continue
 
             persona_a = self.personas[name]
@@ -1259,6 +1325,8 @@ class ReverieServer:
                     )
                     if group and self._errand_in(group):
                         continue  # still making the other one's toast
+                    if group and self._held_open(group):
+                        continue  # a question waits, or they sit side by side
 
                     # End just for this persona - remove them from the group
                     # Others can still respond; group cleaned up when empty
@@ -1308,10 +1376,14 @@ class ReverieServer:
             # Doing something for the other one (their toast) is not silence.
             if self._errand_in(group):
                 group.errand_at = self.curr_time
-            silent_since = max(
-                (t for t in (group.last_activity or group.started_at, group.errand_at) if t),
-                default=None,
-            )
+            silent_since = self._silent_since(group)
+            if self._held_open(group):
+                if (not group.nudged and silent_since
+                        and self.curr_time - silent_since >= CONVERSATION_SILENCE
+                        and self._side_by_side(group)):
+                    group.nudged = True
+                    self._nudge_sitters(group)
+                continue
             if (
                 self.curr_time
                 and silent_since
@@ -1334,7 +1406,82 @@ class ReverieServer:
         # Clean up ended conversation groups
         for group_id in ended_groups:
             if group_id in self.active_conversations:
-                del self.active_conversations[group_id]
+                self._store_group(self.active_conversations.pop(group_id))
+
+    def _store_group(self, group):
+        """Append the finished talk, once, to <run>/conversations.jsonl."""
+        if not group.chat or not getattr(self, "sim_code", None):
+            return
+        try:
+            with open(f"{fs_storage_runs}/{self.sim_code}/conversations.jsonl", "a",
+                      encoding="utf-8") as f:
+                f.write(json.dumps(group.record(self.curr_time), ensure_ascii=False) + "\n")
+        except OSError as e:  # side record only; never break the step
+            cli.print_error(f"Could not write conversation record: {e}")
+
+    def _silent_since(self, group):
+        """Last line, or the last time someone was busy for another participant."""
+        return max(
+            (t for t in (group.last_activity or group.started_at, group.errand_at) if t),
+            default=None,
+        )
+
+    def _held_open(self, group) -> bool:
+        """A lone line (a question) or two people side by side keep a silent talk open."""
+        since = self._silent_since(group)
+        if not self.curr_time or not since:
+            return False
+        quiet = self.curr_time - since
+        if len(group.chat) == 1 and quiet < UNANSWERED_OPEN:
+            return True
+        return quiet < TOGETHER_OPEN and self._side_by_side(group)
+
+    def _side_by_side(self, group) -> bool:
+        """All participants in one room, within SIDE_BY_SIDE tiles, nobody walking."""
+        names = [n for n in group.participants if n in self.personas]
+        if len(names) < 2:
+            return False
+        tiles = [self.personas_tile.get(n) for n in names]
+        if not all(tiles):
+            return False
+        for n in names:
+            s = self.personas[n].scratch
+            if s.planned_path or needs.is_travel(s.act_description or ""):
+                return False
+        rooms = {Persona._room(self.maze, t) for t in tiles}
+        return len(rooms) == 1 and all(
+            _tile_distance(a, b) <= SIDE_BY_SIDE for a in tiles for b in tiles)
+
+    def _nudge_sitters(self, group):
+        """Once per talk: you are still sitting together; say something or get up."""
+        for name in group.participants:
+            persona = self.personas.get(name)
+            if persona is None:
+                continue
+            others = " and ".join(sorted(group.participants - {name}))
+            notes = getattr(persona, "_notes", None) or []
+            notes.append(f"You are still sitting with {others}; nobody has said anything "
+                         "for a few minutes. Say something, or get up and go on with your day.")
+            persona._notes = notes
+            persona._nudge_talk = True
+
+    def _hush_if_busy(self, group):
+        """GROUP_LINES_PER_MIN lines in the last minute: nobody answers until it passes."""
+        if not self.curr_time:
+            return
+        window = datetime.timedelta(minutes=1)
+        recent = group.lines_since(self.curr_time - window)
+        if len(recent) < GROUP_LINES_PER_MIN:
+            return
+        until = sorted(recent)[-GROUP_LINES_PER_MIN] + window
+        for name in group.participants:
+            persona = self.personas.get(name)
+            if persona is None:
+                continue
+            persona._hush_until = until
+            s = persona.scratch
+            if s.chatting_end_time and s.chatting_end_time < until + LINE_KEEPS_TALK:
+                s.chatting_end_time = until + LINE_KEEPS_TALK
 
     def _errand_in(self, group) -> bool:
         """Someone in the talk is doing something for another participant now."""
@@ -1362,13 +1509,18 @@ class ReverieServer:
         if not partner or not chat_lines:
             return
 
-        # Build a description of the conversation
+        # Build a description of the conversation: everyone in it, not only the
+        # first one this persona addressed (a three-way talk read as a pair)
         num_lines = len(chat_lines)
-        description = f"Conversation with {partner} ({num_lines} exchanges)"
+        me = persona.scratch.name
+        others = [partner] + sorted(
+            {str(e[0]) for e in chat_lines if e and e[0] not in (me, partner)})
+        description = f"Conversation with {' and '.join(others)} ({num_lines} exchanges)"
 
         # Create keywords from the conversation
         keywords = set([partner.lower(), "conversation", "chat"])
-        for speaker, line in chat_lines:
+        for entry in chat_lines:  # [speaker, line] or [speaker, line, addressee]
+            speaker, line = entry[0], entry[1]
             # Add speaker names as keywords
             keywords.add(speaker.lower())
             # Add key words from the conversation (simplified)

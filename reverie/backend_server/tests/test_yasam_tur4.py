@@ -230,7 +230,8 @@ class ErrandForPartnerTest(FreshMinds):
     """#6: making the partner's toast is not silence."""
 
     def pair(self, isa_doing, minutes):
-        isa, maria = make_persona(ISA, (1, 1)), make_persona(MARIA, (2, 1))
+        # 3 tiles apart: side by side a silent talk stays 10 min (test_yasam_tur5 #14)
+        isa, maria = make_persona(ISA, (1, 1)), make_persona(MARIA, (4, 1))
         chat = [[MARIA, "Bir tost alabilir miyim?"], [ISA, "Hemen yapıyorum."]]
         talking(isa, MARIA, chat)
         talking(maria, ISA, chat)

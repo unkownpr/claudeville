@@ -57,8 +57,16 @@ TRAVEL_RE = re.compile(
 _LATER_RE = re.compile(r",|;|\b(sonra|ardından|then)\b", re.I)
 NIGHT_SLEEP_MIN = 180  # minutes; shorter lying down in the day is a nap
 # Eyes closed in bed (in the sleep hours) is sleep; with a phone or a book it is not.
-RESTING_RE = re.compile(r"gözler(i|ini) kapa|eyes closed|yatakta\b[^,;]*\buzan", re.I)
-AWAKE_IN_BED_RE = re.compile(r"telefon|kitap|oku|mesaj|izl|yaz|konuş|dinl|phone|read", re.I)
+# "yatağına uzanıp" counted as awake and Klaus lay in bed for 1.5 h without resting.
+RESTING_RE = re.compile(
+    r"gözler(i|ini) kapa|eyes closed|yatakta\b[^,;]*\buzan|yatağ(a|ına)\b[^,;]*\buzan", re.I)
+# "dinl" is listening (dinliyor), not resting (dinlendiriyor)
+AWAKE_IN_BED_RE = re.compile(
+    r"telefon|kitap|oku|mesaj|izl|yaz|konuş|dinl(?!en)|phone|read", re.I)
+# A new meal starts after this long without eating (one meal spans many steps).
+MEAL_GAP_MIN = 20
+# What is said after the walk ("tuvalete gidip ihtiyacını gideriyor").
+_AFTER_WALK_RE = re.compile(r"^[\s,;.]*(?:(?:ve|sonra|ardından|and|then)\b)?\s*", re.I)
 DEFAULT_SLEEP_HOURS = (22, 7)
 
 
@@ -79,6 +87,38 @@ def _relieving(need, action):
     return need == "hunger" and matches(FOOD_WORDS, action) and not NOT_EATING_RE.search(action)
 
 
+def relief_after_walk(description):
+    """(need, clause) when a walk says what is done on arrival, else None.
+
+    "tuvalete gidip ihtiyacını gideriyor" walked to the toilet, was asked
+    "decide what you do here" at the door and went to dinner instead.
+    The clause after the walk must relieve the need itself, except for the
+    toilet, which the destination already names.
+    """
+    text = description or ""
+    walk = TRAVEL_RE.search(_LATER_RE.split(text, maxsplit=1)[0])
+    if not walk:
+        return None
+    later = _AFTER_WALK_RE.sub("", text[walk.end():], count=1).strip(" ,;.")
+    if not later or is_travel(later):
+        return None
+    low, whole = later.lower(), text.lower()
+    for need in RELIEF_WORDS:
+        if _relieving(need, low):
+            return need, later
+    if _relieving("bladder", whole):
+        return "bladder", later
+    return None
+
+
+def _held(scratch):
+    """The need a relief hold (set on arrival, see Persona) is draining now, or None."""
+    hold = getattr(scratch, "relief_hold", None)
+    if not hold or not scratch.curr_time or scratch.curr_time > hold[1]:
+        return None
+    return hold[0] if (scratch.act_description or "") == hold[2] else None
+
+
 def _on_site(scratch):
     """Standing where the action happens: not on the way, not in the corridor.
 
@@ -97,16 +137,31 @@ def update(scratch):
         action = (scratch.act_description or "").lower()
         here = _on_site(scratch)
         asleep = here and is_asleep(scratch, action)
+        held = _held(scratch)
         for need, level in scratch.needs.items():
-            if here and (asleep if need == "fatigue" else _relieving(need, action)):
+            if here and (need == held or (
+                    asleep if need == "fatigue" else _relieving(need, action))):
                 level -= RELIEF[need] * minutes
                 if need == "hunger" and minutes > 0:
-                    scratch.last_meal = scratch.curr_time
+                    _note_meal(scratch)
             else:
                 # The body slows down during sleep, so nobody wakes up starving.
                 level += RISE[need] * minutes / (3 if asleep else 1)
             scratch.needs[need] = min(100.0, max(0.0, level))
     scratch.needs_time = scratch.curr_time
+
+
+def _note_meal(scratch):
+    """Stamp last_meal; a meal after a MEAL_GAP_MIN pause goes into scratch.meals_eaten.
+
+    The day's meals are part of the ledger a compaction keeps.
+    """
+    prev = getattr(scratch, "last_meal", None)
+    now = scratch.curr_time
+    if prev is None or (now - prev).total_seconds() > MEAL_GAP_MIN * 60:
+        eaten = getattr(scratch, "meals_eaten", None) or []
+        scratch.meals_eaten = (eaten + [(now, scratch.act_description or "")])[-20:]
+    scratch.last_meal = now
 
 
 def describe(needs, busy=False):
@@ -171,11 +226,12 @@ def is_night_sleep(scratch, description, minutes):
 def urgent(scratch):
     """True once when a need turns critical and the persona is not handling it."""
     action = (scratch.act_description or "").lower()
+    held = _held(scratch)
     hit = False
     for need, level in scratch.needs.items():
         if level < CRITICAL:
             scratch.needs_alerted.discard(need)
-        elif need not in scratch.needs_alerted and not (
+        elif need not in scratch.needs_alerted and need != held and not (
                 is_asleep(scratch, action) if need == "fatigue" else _relieving(need, action)):
             scratch.needs_alerted.add(need)
             hit = True

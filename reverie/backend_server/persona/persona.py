@@ -70,6 +70,12 @@ OCCUPIABLE_OBJECTS = {
 LINE_KEEPS_TALK = datetime.timedelta(minutes=1)
 # A last line that asks something or invites someone is owed an answer.
 ASKS_RE = re.compile(r"\?|\b(davet|gelir|gelsen|gelebilir|uğra)", re.I)
+# One line takes a person about two steps (10 s each): three lines in one
+# step made talk sound like a chat room.
+LINE_GAP = datetime.timedelta(seconds=20)
+# An action that goes to someone ("Klaus'un masasına yaklaşıp...") walks up to
+# them even without a line; the owner otherwise stood still at the counter.
+GOES_TO_RE = re.compile(r"yaklaş|yanına|masasına|doğru|approach|walk(s|ing)? (over|up)", re.I)
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
@@ -77,7 +83,12 @@ from persona import emotions, money, needs
 from persona.needs import is_travel  # an action that is itself a walk
 from persona.memory_structures.scratch import Scratch
 from persona.memory_structures.spatial_memory import MemoryTree
-from persona.prompt_template.claude_structure import StepResponse, UnifiedPersonaClient
+from persona.prompt_template.claude_structure import (
+    WAIT_CHECK_MIN,
+    WAITING_RE,
+    StepResponse,
+    UnifiedPersonaClient,
+)
 
 
 def _seen_activity(nearby_personas):
@@ -200,6 +211,7 @@ class Persona:
         perceived_nodes = self.perceive(maze)
         perceptions = self._build_perception_strings(maze, perceived_nodes)
         nearby_personas = self._get_nearby_personas(maze, personas, personas_tile)
+        self._note_seen(nearby_personas)
         self._hear_new_lines()
 
         # =====================================================================
@@ -287,6 +299,7 @@ class Persona:
 
         # Update acknowledged nearby after LLM call
         self._acknowledged_nearby = _seen_activity(nearby_personas)
+        self._note_seen(nearby_personas, acknowledged=True)
         self._prompted_for = asked_about
 
         # Process the step response (with nearby_personas for validation)
@@ -336,6 +349,9 @@ class Persona:
             tuple or None: If skipping, return (next_tile, emoji, description).
                           If not skipping, return None.
         """
+        # Asked mid-walk, the prompt says "keep walking" by default
+        self._was_walking = bool(self.scratch.planned_path)
+
         # Never skip on new day - need fresh planning
         if new_day:
             return None
@@ -351,6 +367,11 @@ class Persona:
             return None
 
         if self._approach_is_over(personas, nearby_personas, maze):
+            return None
+
+        if getattr(self, "_nudge_talk", False):
+            # Sitting with someone in silence: say something or get up (once)
+            self._nudge_talk = False
             return None
 
         # Get current action info
@@ -374,10 +395,15 @@ class Persona:
                 return None
 
             # Check if there's a NEW person nearby we haven't acknowledged
-            # This allows the LLM to decide whether to greet them or keep walking
+            # This allows the LLM to decide whether to greet them or keep walking.
+            # Someone already met today doing the same thing is no reason to stop:
+            # Klaus turned back twice passing Maria's open door.
             if nearby_personas:
                 current_nearby = _seen_activity(nearby_personas)
-                new_people = current_nearby - self._acknowledged_nearby
+                new_people = {
+                    (name, act) for name, act in current_nearby - self._acknowledged_nearby
+                    if not self._met_today(name, act)
+                }
                 if new_people:
                     # New person detected - stop and let LLM decide
                     self.scratch.planned_path = []
@@ -387,6 +413,13 @@ class Persona:
             next_tile = self.scratch.planned_path[0]
             self.scratch.planned_path = self.scratch.planned_path[1:]
             return (next_tile, curr_emoji, f"{curr_action} @ {curr_address}")
+
+        # === ARRIVED FOR A NEED ===
+        # "tuvalete gidip ihtiyacını gideriyor": at the door the walk becomes the relief
+        if self._hold_relief_on_arrival(maze):
+            return self._continue_current_action(
+                self.scratch.act_pronunciatio or curr_emoji, self.scratch.act_description,
+                curr_address)
 
         # === ACTION IN PROGRESS (including sleep) ===
         # If current action duration hasn't elapsed, continue it
@@ -421,7 +454,7 @@ class Persona:
                 if self.scratch.planned_path:
                     return result
 
-            if self._walk_is_over(maze):
+            if self._walk_is_over(maze) or self._waited_long():
                 return None
 
             return self._continue_current_action(curr_emoji, curr_action, curr_address)
@@ -503,6 +536,67 @@ class Persona:
                 "you are now. Decide what you do instead with a new action."
             )
         return True
+
+    def _hold_relief_on_arrival(self, maze=None) -> bool:
+        """At the end of a walk that names a relief, do it there without asking.
+
+        "tuvalete gidip ihtiyacını gideriyor" was asked "decide what you do
+        here" at the toilet door and went to dinner; the bladder never emptied.
+        The action becomes the clause after the walk for as long as the need
+        takes to go (needs.RELIEF); then the persona decides again.
+        """
+        s = self.scratch
+        if s.planned_path or s.chatting_with or not is_travel(s.act_description or ""):
+            return False
+        found = needs.relief_after_walk(s.act_description)
+        if not found:
+            return False
+        if maze is not None and not self._at_destination(s.act_address or "", maze):
+            return False
+        need, clause = found
+        level = (getattr(s, "needs", None) or {}).get(need, 0.0)
+        minutes = max(1, -int(-level // needs.RELIEF[need]))  # ceil
+        s.act_description = clause
+        s.act_start_time = s.curr_time
+        s.act_duration = minutes
+        s.relief_hold = (need, s.curr_time + datetime.timedelta(minutes=minutes), clause)
+        return True
+
+    def _waited_long(self) -> bool:
+        """True once per waiting action, WAIT_CHECK_MIN minutes in (see the REALITY CHECK)."""
+        s = self.scratch
+        if not s.act_start_time or not WAITING_RE.search(s.act_description or ""):
+            return False
+        if (s.curr_time - s.act_start_time).total_seconds() < WAIT_CHECK_MIN * 60:
+            return False
+        if getattr(self, "_wait_checked", None) == s.act_start_time:
+            return False
+        self._wait_checked = s.act_start_time
+        return True
+
+    def _seen_people_today(self):
+        today = self.scratch.curr_time.date() if self.scratch.curr_time else None
+        if getattr(self, "_seen_day", None) != today:
+            self._seen_day, self._seen_people = today, {}
+        return self._seen_people
+
+    def _note_seen(self, nearby_personas, acknowledged=False):
+        """Who was in sight today and when (for the ledger); acknowledged: the LLM
+        has just seen them doing this, so it is no news on a later walk."""
+        now = self.scratch.curr_time
+        if not now:
+            return
+        seen = self._seen_people_today()
+        for name, activity, *_ in nearby_personas or []:
+            entry = seen.setdefault(name, {"first": now, "last": now, "activity": None})
+            entry["last"] = now
+            if acknowledged:
+                entry["activity"] = activity
+
+    def _met_today(self, name, activity) -> bool:
+        if not self.scratch.curr_time:
+            return False
+        return self._seen_people_today().get(name, {}).get("activity") == activity
 
     def _note_place(self, maze):
         """scratch.on_site: standing in the room (or building) the action is in.
@@ -677,6 +771,14 @@ class Persona:
             nearby_personas: List of (name, activity) tuples for currently nearby personas
             personas: Dict of all personas
         """
+        # Not yet: our own last line still takes its time, or the group has
+        # talked enough for this minute (set by ReverieServer)
+        now = self.scratch.curr_time
+        spoke = getattr(self, "_last_spoke_at", None)
+        hush = getattr(self, "_hush_until", None)
+        if now and ((spoke and now - spoke < LINE_GAP) or (hush and now < hush)):
+            return False
+
         # Get our current chat
         my_chat = self.scratch.chat or []
 
@@ -1060,6 +1162,7 @@ class Persona:
         """
         social = step_response.social
         self._left_conversation = None  # stored by this step's sync or never
+        self._leaving_talk = False
 
         # Handle "continuing" flag - stay in place, keep doing what we're doing
         if step_response.continuing:
@@ -1157,7 +1260,7 @@ class Persona:
                     chat = []
 
                 # Add our line to the conversation
-                chat.append([self.name, social.conversation_line])
+                chat.append(self._line(social.conversation_line, nearby_targets))
 
                 # Set chatting buffer for ALL nearby targets (for vision tracking)
                 chatting_with_buffer = {
@@ -1178,7 +1281,7 @@ class Persona:
                 chat = self.scratch.chat.copy()
             else:
                 chat = []
-            chat.append([self.name, social.conversation_line])
+            chat.append(self._line(social.conversation_line, targets or self.scratch.chatting_with))
             cli.print_conversation_line(self.name, social.conversation_line)
 
         if chatting_with is None:
@@ -1214,7 +1317,16 @@ class Persona:
 
         # If starting a conversation, stay in place instead of walking away
         # The conversation takes priority over the action destination
-        if chatting_with:
+        goes_to = None if chatting_with or approach or social.conversation_line else \
+            self._named_nearby(action.description, nearby_personas, personas)
+        if chatting_with and self._leaving_talk:
+            # A goodbye: the line is delivered this step, then the speaker
+            # walks off (Klaus said goodbye and sat pinned for 15 minutes)
+            self._walking_up = None
+            self.scratch.chatting_with = None
+            next_tile = self._resolve_location_to_tile(act_address, maze, personas)
+            self.scratch.chatting_with = chatting_with
+        elif chatting_with:
             self._chat_action = self.scratch.act_start_time  # this action is the talk
             # Whoever starts a talk from across the room walks up next to the
             # other one; talkers stood 3-5 tiles apart in 4 of 6 talks.
@@ -1226,6 +1338,8 @@ class Persona:
                 next_tile = self.scratch.curr_tile
         elif approach:
             next_tile = self._approach(approach, maze, personas)
+        elif goes_to:
+            next_tile = self._approach(goes_to, maze, personas)
         else:
             # Resolve location to tile coordinates (adapted from execute.py)
             next_tile = self._resolve_location_to_tile(act_address, maze, personas)
@@ -1234,6 +1348,33 @@ class Persona:
         description = f"{action.description} @ {act_address}"
 
         return (next_tile, action.emoji, description)
+
+    def _line(self, text, to=None):
+        """Our own chat line: [speaker, line, addressee]; starts the LINE_GAP.
+
+        The addressee is kept so a group talk is labelled by who was spoken
+        to, not by whoever the speaker first talked with. A goodbye marks
+        the speaker as leaving (ReverieServer ends their part of the talk).
+        """
+        self._last_spoke_at = self.scratch.curr_time
+        # "İyi akşamlar" opening a talk is a greeting, not a goodbye
+        answered = any(e and e[0] != self.name for e in self.scratch.chat or [])
+        if answered and emotions.FAREWELL_RE.search(text or ""):
+            self._leaving_talk = True
+        if isinstance(to, (list, tuple, set)):
+            to = ", ".join(t for t in to if t)
+        return [self.name, text, to] if to else [self.name, text]
+
+    def _named_nearby(self, description, nearby_personas, personas):
+        """Someone in sight the action goes to by name, out of talking distance, or None."""
+        if not description or not (GOES_TO_RE.search(description) or is_travel(description)):
+            return None
+        for name, *_ in nearby_personas or []:
+            first = name.split()[0]
+            if (name in (personas or {}) and re.search(rf"\b{re.escape(first)}", description)
+                    and self._far_from(name, personas)):
+                return self._may_approach(name)
+        return None
 
     def _is_occupiable_object(self, object_name):
         """Check if an object is one that personas should stand/sit/lie ON."""
@@ -1297,7 +1438,7 @@ class Persona:
         if not tiles:
             return True  # nowhere to walk to
         curr = tuple(self.scratch.curr_tile)
-        if curr in tiles:
+        if curr in tiles or getattr(self, "_near_spot", None) == (act_address, curr):
             return True
         parts = matched.split(":")
         if len(parts) >= 4 and parts[3] and not self._is_occupiable_object(parts[3]):
@@ -1482,12 +1623,38 @@ class Persona:
                     self.scratch.curr_tile, target_tiles
                 )
 
+        if not path and object_name:
+            # Every spot next to the object is taken or cut off (Isabella stood
+            # on the only tile in front of the counter, so Maria never left her
+            # table): go as near to it as the room allows.
+            path = self._path_near(object_tiles, matched, maze, other_persona_tiles)
+            if path:
+                self._near_spot = (act_address, tuple(path[-1]))
+
         if path and len(path) > 1:
             self.scratch.planned_path = path[1:]
             self.scratch.act_path_set = True
             return path[1]
 
         return self.scratch.curr_tile
+
+    def _path_near(self, object_tiles, matched, maze, blocked):
+        """Path to the reachable free tile of the object's room nearest to the object."""
+        room = maze.address_tiles.get(":".join(matched.split(":")[:3])) or set()
+        doorways = getattr(maze, "doorways", set())
+        free = [t for t in room if maze.collision_maze[t[1]][t[0]] == "0"
+                and t not in object_tiles and t not in doorways and tuple(t) not in blocked]
+
+        def gap(t):
+            return min(max(abs(t[0] - o[0]), abs(t[1] - o[1])) for o in object_tiles)
+
+        finder = PathFinder(maze.collision_maze, collision_block_id, set(blocked) | set(object_tiles))
+        for d in sorted({gap(t) for t in free})[:4]:
+            path, _ = finder.find_path_to_nearest(self.scratch.curr_tile,
+                                                  [t for t in free if gap(t) == d])
+            if path:
+                return path
+        return []
 
     def _store_thoughts(self, thoughts):
         """
@@ -1553,10 +1720,11 @@ class Persona:
                 )
             else:
                 # Add line to existing conversation
+                line = self._line(social.conversation_line, nearby_targets)
                 if self.scratch.chat:
-                    self.scratch.chat.append([self.name, social.conversation_line])
+                    self.scratch.chat.append(line)
                 else:
-                    self.scratch.chat = [[self.name, social.conversation_line]]
+                    self.scratch.chat = [line]
 
                 # Update chatting_with if starting new conversation
                 starting = not self.scratch.chatting_with
@@ -1574,10 +1742,11 @@ class Persona:
 
         elif social.conversation_line and not social.wants_to_talk:
             # Just saying something (no formal conversation)
+            line = self._line(social.conversation_line, targets or self.scratch.chatting_with)
             if self.scratch.chat:
-                self.scratch.chat.append([self.name, social.conversation_line])
+                self.scratch.chat.append(line)
             else:
-                self.scratch.chat = [[self.name, social.conversation_line]]
+                self.scratch.chat = [line]
             cli.print_conversation_line(self.name, social.conversation_line)
 
     def _create_idle_execution(self):
