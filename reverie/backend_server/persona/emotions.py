@@ -525,6 +525,7 @@ def new_urges(persona, present=()):
         fired[key] = persona.scratch.curr_time
     persona._urges_fired = fired
     persona._urges_seen = keys | {k for k in seen if "@" in k}  # "lonely" may come back
+    _settle_unfelt(persona)
     scene = wake_for_scene(persona)
     return any(it["status"] == "pending" for it in created) or bool(keys - seen) or scene
 
@@ -635,21 +636,56 @@ SCENE_QUOTE_CHARS = 90
 # limbic (source "moment", not the persona's own "manual" feelings); talks with the
 # same people within MOMENT_WINDOW are one scene, one mark. Run 20: Klaus talked
 # three times (the party, Isabella's table, Maria at his bed) and filed nothing.
+# The mark waits for the asking step (moment_line, wake_for_scene): written at the
+# end of the talk, a feeling named at the wake left the neutral mark too (inceleme-b26 #4).
 MOMENT_INTENSITY = 0.1
 
 
-def _mark_unfelt(persona, said, started):
-    """One low moment for a talk that ended with no feeling named since `started`."""
-    me, now = persona.scratch.name, persona.scratch.curr_time
-    felt = getattr(persona, "_last_felt", None)
-    if felt and felt[0] and felt[0] >= (started or now - MOMENT_WINDOW):
-        return
-    others = []
+def _talked_with(persona, said):
+    me, others = persona.scratch.name, []
     for who, _ in said:
         if who != me and who.split()[0] not in others:
             others.append(who.split()[0])
+    return others
+
+
+def _hold_unfelt(persona, said, started):
+    """A talk ended with no feeling named since `started`: hold its low moment until
+    the persona was asked (_settle_unfelt). A talk with other people gives up the
+    held one's ask (its moment is overwritten): that one is settled now."""
+    now = persona.scratch.curr_time
+    _settle_unfelt(persona)
+    since = started or now - MOMENT_WINDOW
+    felt = getattr(persona, "_last_felt", None)
+    if felt and felt[0] and felt[0] >= since:
+        return
+    others = _talked_with(persona, said)
+    held = getattr(persona, "_unfelt_held", None)
+    if held and held[1] != others:
+        _settle_unfelt(persona, force=True)
+        held = None
+    persona._unfelt_held = (now, others, held[2] if held else since)
+
+
+def _settle_unfelt(persona, force=False):
+    """Write the held low moment once the step after the ask (a prompt after the talk
+    ended, moment_line) or MOMENT_WINDOW passed with nothing felt; a feeling drops it."""
+    held = getattr(persona, "_unfelt_held", None)
+    now = persona.scratch.curr_time
+    if not held or not now:
+        return
+    ended, others, since = held
+    felt = getattr(persona, "_last_felt", None)
+    if felt and felt[0] and felt[0] >= since:
+        persona._unfelt_held = None
+        return
+    asked = getattr(persona, "_prompted_at", None)
+    # the talk's last step is prompted before it ends, in the same curr_time: no ask
+    if not (force or now - ended > MOMENT_WINDOW or (asked and ended < asked < now)):
+        return
+    persona._unfelt_held = None
     last = getattr(persona, "_unfelt_mark", None)
-    if last and last[1] == others and now - last[0] <= MOMENT_WINDOW:
+    if last and last[1] == others and ended - last[0] <= MOMENT_WINDOW:
         return
     try:
         mind(persona).feel({"event": "chat", "summary": f"Az önce {' ve '.join(others)} ile "
@@ -658,21 +694,22 @@ def _mark_unfelt(persona, said, started):
                            now=_now(persona), source="moment")
     except (TypeError, ValueError):
         return
-    persona._unfelt_mark = (now, others)
-    cli.print_info(f"  {me}: talk with {', '.join(others)} ended, no feeling named "
-                   "(low moment noted)")
+    persona._unfelt_mark = (ended, others)
+    cli.print_info(f"  {persona.scratch.name}: talk with {', '.join(others)} ended, no "
+                   "feeling named (low moment noted)")
 
 
 def scene_ended(persona, lines, started=None):
     """A talk ended: once its lines add up to a scene, the moment quotes them and the
     persona is woken once to say how it felt (moment_line, wake_for_scene). Nothing
-    felt since `started` (the talk's start): one low moment in limbic (_mark_unfelt)."""
+    felt since `started` (the talk's start) nor when asked: one low moment in limbic
+    (_hold_unfelt, _settle_unfelt)."""
     me, now = persona.scratch.name, persona.scratch.curr_time
     said = [(str(e[0]), " ".join(str(e[1]).split())) for e in lines or []
             if e and len(e) > 1 and e[0] and e[1]]
     if not now or not any(who != me for who, _ in said):
         return
-    _mark_unfelt(persona, said, started)
+    _hold_unfelt(persona, said, started)
     kept = getattr(persona, "_scene_lines", None)
     if kept and now - kept[0] > MOMENT_WINDOW:
         kept = None
@@ -681,10 +718,7 @@ def scene_ended(persona, lines, started=None):
         persona._scene_lines = (now, said)
         return
     persona._scene_lines = None
-    others = []
-    for who, _ in said:
-        if who != me and who.split()[0] not in others:
-            others.append(who.split()[0])
+    others = _talked_with(persona, said)
     quotes = "; ".join(
         f'{"sen" if who == me else who.split()[0]}: "{text[:SCENE_QUOTE_CHARS]}"'
         for who, text in said[-SCENE_QUOTES:])
@@ -716,6 +750,8 @@ def moment_line(persona):
     """Once: 'something just happened and you did not say how it felt', or ''."""
     moment = getattr(persona, "_moment", None)
     now = persona.scratch.curr_time
+    if now:
+        persona._prompted_at = now  # this step's reply may name a feeling (_settle_unfelt)
     if not moment or not now or getattr(persona, "_moment_told", None) == moment[0]:
         return ""
     when, what = moment
