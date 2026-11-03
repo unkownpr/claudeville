@@ -388,8 +388,23 @@ from persona.prompt_template.claude_structure import (
     WAITING_RE,
     StepResponse,
     UnifiedPersonaClient,
+    _town,
     appointments_due,
+    planned_with,
+    unasked_plans,
 )
+from persona.prompt_template.claude_structure import COMPANY_TALK_WITHIN
+
+
+# "Klaus'un odasına gidip", "Klaus'a uğrayıp": a walk to someone named, wherever they are
+SEEKS_TR = r"(gid|git|uğra|odasına|kapısın|yanına|yaklaş|doğru|bul)"
+
+
+def _seeks(name, description):
+    """Does the action go looking for `name` (to them, their room or their door)?"""
+    n = re.escape(name.split()[0])
+    return _goes_to(name, description) or bool(
+        re.search(rf"\b{n}[^\s,;.]*(\s+[^\s,;.]+){{0,2}}?\s+{SEEKS_TR}", description, re.I))
 
 
 def _seen_activity(nearby_personas):
@@ -497,6 +512,11 @@ class Persona:
         """
         self.scratch.curr_tile = curr_tile
         self._note_place(maze)
+        # A step on a walk, or the first one after it (the arrival): no compaction
+        # there with someone in sight (UnifiedPersonaClient._compaction_waits)
+        on_path = bool(getattr(self.scratch, "planned_path", None))
+        self._walked_at = curr_time if on_path or getattr(self, "_on_path", False) else None
+        self._on_path = on_path
 
         # Check for new day
         new_day = False
@@ -513,6 +533,8 @@ class Persona:
         perceptions = self._build_perception_strings(maze, perceived_nodes)
         nearby_personas = self._get_nearby_personas(maze, personas, personas_tile)
         self._in_room = self._people_in_room(maze, personas, personas_tile)
+        self._in_building = self._people_in_room(maze, personas, personas_tile, building=True)
+        self._in_sight = sorted({name for name, *_ in nearby_personas or []})
         self._note_seen(nearby_personas)
         self._hear_new_lines()
         self._check_conditions()
@@ -774,7 +796,9 @@ class Persona:
                     if not self._met_today(name, act)
                 }
                 # The one we have an appointment with is no one to walk past (17:06)
-                if new_people or self._appointment_passing_by(nearby_personas):
+                # ... nor the one a plan slot of ours names and nobody asked (17:59)
+                if new_people or self._appointment_passing_by(nearby_personas) \
+                        or self._unasked_passing_by(nearby_personas):
                     # New person detected - stop and let LLM decide
                     self._was_walking = True
                     self.scratch.planned_path = []
@@ -1082,6 +1106,19 @@ class Persona:
                 appointment["passed"] = True
                 self._appointment_passing = appointment
                 return appointment
+        return None
+
+    def _unasked_passing_by(self, nearby_personas):
+        """Someone our plan has a slot with, not asked yet, comes into sight: once a day."""
+        now = self.scratch.curr_time
+        names = sorted({name for name, *_ in nearby_personas or []})
+        passed = getattr(self, "_unasked_passed", None) or set()
+        self._unasked_passed = passed
+        for plan in unasked_plans(self.scratch, names):
+            key = (plan["with"], now.date())
+            if key not in passed:
+                passed.add(key)
+                return plan["with"]
         return None
 
     def _seen_people_today(self):
@@ -1864,10 +1901,12 @@ class Persona:
         if farewell:
             # Walking out of a talk without a word: first one step to say goodbye
             # (17:06 Klaus walked out of a three-person scene mid-line)
+            # Without a talk (a guest leaving the owner's place) only the step is held
             chatting_with = was_with
-            chat = list(self.scratch.chat or [])
-            chatting_with_buffer = dict(self.scratch.chatting_with_buffer or {was_with: 1})
-            chatting_end_time = self.scratch.curr_time + LINE_KEEPS_TALK
+            chat = list(self.scratch.chat or []) if was_with else None
+            chatting_with_buffer = dict(self.scratch.chatting_with_buffer or {was_with: 1}) \
+                if was_with else None
+            chatting_end_time = self.scratch.curr_time + LINE_KEEPS_TALK if was_with else None
         if chatting_with is None:
             if self.scratch.chatting_with:
                 # Walking off: add_new_action wipes the chat before the server
@@ -1965,6 +2004,7 @@ class Persona:
         self._note_own_line(text or "", to or self.scratch.chatting_with)
         money.served(self.scratch, text or "", to or self.scratch.chatting_with)
         money.ordered(self.scratch, text or "", to or self.scratch.chatting_with)
+        self._note_order(text)
         money.declined(self.scratch, text or "", to or self.scratch.chatting_with)
         # "İyi akşamlar" opening a talk is a greeting, not a goodbye: only those
         # who have spoken in this talk can be said goodbye to ("İyi günler
@@ -1972,9 +2012,23 @@ class Persona:
         speakers = {e[0] for e in self.scratch.chat or [] if e and e[0] != self.name}
         addressees = [t.strip() for t in (to or "").split(",") if t.strip()]
         answered = all(a in speakers for a in addressees) if addressees else bool(speakers)
-        if answered and emotions.is_farewell(text):
-            self._leaving_talk = True
+        if emotions.is_farewell(text):
+            self._said_bye_at = self.scratch.curr_time  # no second goodbye slot (_farewell_slot)
+            if answered:
+                self._leaving_talk = True
         return [self.name, text, to] if to else [self.name, text]
+
+    def _note_order(self, text):
+        """Our line just became our order in someone's place: scratch.orders [(at, owner,
+        text)], for both sides' day ledger ("sütsüz latte" survives a compaction)."""
+        s = self.scratch
+        for place, guests in money._guests.items():
+            entry = guests.get(self.name)
+            owner = money.OWNERS.get(place)
+            if entry and owner and text and entry.get("order") == text and s.curr_time:
+                s.orders = ((getattr(s, "orders", None) or [])
+                            + [(s.curr_time, owner, " ".join(text.split()))])[-money.LEDGER_MAX:]
+                return
 
     def _note_own_line(self, text, to):
         """Promises, invitations and answers to an invitation in our own line.
@@ -2097,7 +2151,7 @@ class Persona:
         tree = getattr(getattr(self, "s_mem", None), "tree", None) or {}
         sectors = [sector for world in tree.values() if isinstance(world, dict)
                    for sector in world if sector]
-        found = _appointment(text, now, sectors)
+        found = _appointment(text, now, sectors) or self._plan_offer(text, speaker, other, sectors)
         # Unanswered offers go stale for everyone: an unrelated "tamam" took one up
         offers = {k: o for k, o in (getattr(s, "appointment_offers", None) or {}).items()
                   if now - o["made"] <= APPOINTMENT_ANSWER}
@@ -2119,6 +2173,34 @@ class Persona:
                              "part": _day_part(text) if not APPOINTMENT_RE.search(text)
                              else None}
         s.appointment_offers = offers
+
+    def _plan_offer(self, text, speaker, other, sectors=()):
+        """(when, place) of the inviter's plan slot with the invitee that `text` asks
+        about, or None: "Klaus, bu akşam oyun gecesine gelir misin?" against Maria's
+        17:45 "Klaus ve arkadaşlarıyla oyun gecesi" (run 14: no hour, no place, so no
+        appointment; she waited alone). Read on both sides: the hearer reads the
+        speaker's plan."""
+        now = self.scratch.curr_time
+        mine = speaker == self.name
+        invitee = other if mine else self.name
+        inviter = self if mine else _town.get(speaker)
+        s = getattr(inviter, "scratch", None)
+        if s is None or not (_invites(text, invitee) or (MEET_RE.search(text) and "?" in text)):
+            return None
+        skip = {_low(n.split()[0])[:4] for n in (speaker, other, self.name) if n}
+        part = _day_part(text)
+        for plan in planned_with(s, invitee, now):
+            hour = plan["start"].hour
+            fits = (part == "akşam" and hour >= 17) or (part == "sabah" and hour < 12) \
+                or (part in ("öğlen", "öğleyin") and 11 <= hour < 15)
+            if not fits and not (_things(text, skip) & _things(plan["task"], skip)):
+                continue
+            place = (_place(text, sectors) or _place(plan["task"], sectors)
+                     or _place_of(getattr(s, "living_area", None))
+                     or _place_of(getattr(s, "act_address", None)))
+            if place:
+                return max(plan["start"], now.replace(second=0, microsecond=0)), place
+        return None
 
     def _add_appointment(self, when, place, other, asked_by=None, part=None, condition=None,
                          cond_by=None):
@@ -2153,20 +2235,49 @@ class Persona:
         """Leaving a talk for elsewhere without a line while they still hear us: one
         step's goodbye first (once per talk). Sets the note and _farewell_due."""
         s = self.scratch
-        talk = (was_with, s.conversation_group_id)
-        if not was_with or chatting_with or social.conversation_line or toilet \
-                or was_with not in in_earshot or not is_travel(action.description) \
-                or not self._leaves_room(act_address, maze) \
-                or getattr(self, "_farewell_for", None) == talk:
+        if chatting_with or social.conversation_line or toilet \
+                or not is_travel(action.description) or not self._leaves_room(act_address, maze):
+            return False
+        # Everyone still in earshot of a talk within COMPANY_TALK_WITHIN, and the owner
+        # of the place a guest walks out of (run 14: Maria's goodbye went to Isabella
+        # only; Klaus left the cafe at 17:48 without a word after 27 silent minutes)
+        recent, since = self._recent_talkers()
+        sector = (s.act_address or "").split(":")[1:2]
+        owner = money.OWNERS.get(sector[0]) if sector else None
+        host = {owner} if owner and owner != self.name else set()
+        others = sorted(({e[0] for e in s.chat or [] if e and e[0] != self.name} | recent | host)
+                        & set(in_earshot or ()) | ({was_with} if was_with else set()))
+        if was_with and was_with not in in_earshot or not others:
+            return False
+        bye = getattr(self, "_said_bye_at", None)
+        if not was_with and bye and s.curr_time and s.curr_time - bye < COMPANY_TALK_WITHIN:
+            return False  # already said goodbye on the way out
+        talk = (was_with, s.conversation_group_id) if was_with else \
+            ("left", sector[0] if sector else None, since or getattr(s, "money_visit", None))
+        if getattr(self, "_farewell_for", None) == talk:
             return False
         self._farewell_for = talk
         self._farewell_due = True
-        others = sorted({e[0] for e in s.chat or [] if e and e[0] != self.name} | {was_with})
-        names = " ve ".join(n.split()[0] for n in others if n in in_earshot or n == was_with)
+        names = " ve ".join(n.split()[0] for n in others)
         self._notes = (getattr(self, "_notes", None) or []) + [
             f"Yola çıkmadan önce: {names} ile hâlâ konuşuyordun. Tek satırla vedalaş "
             "(social.conversation_line, continuing: true), sonra yürü."]
         return True
+
+    def _recent_talkers(self):
+        """({names}, created) of our last stored talk if within COMPANY_TALK_WITHIN."""
+        chats = getattr(getattr(self, "a_mem", None), "seq_chat", None)
+        now = self.scratch.curr_time
+        if not isinstance(chats, list) or not chats or not now:
+            return set(), None
+        last = chats[0]  # newest first
+        created = getattr(last, "created", None)
+        if not isinstance(created, datetime.datetime) or now - created > COMPANY_TALK_WITHIN:
+            return set(), None
+        filling = getattr(last, "filling", None)
+        names = {getattr(last, "object", None)} | {
+            e[0] for e in (filling if isinstance(filling, list) else []) if e}
+        return {n for n in names if isinstance(n, str) and n != self.name}, created
 
     def _stepped_out(self, name, maze=None, personas=None) -> bool:
         """`name` has gone to the toilet next door (same building): a line can wait."""
@@ -2179,17 +2290,19 @@ class Persona:
             return False
         return self._room(maze, self.scratch.curr_tile)[:2] == self._room(maze, o.curr_tile)[:2]
 
-    def _people_in_room(self, maze, personas, personas_tile):
-        """Others awake in our room now; the vision radius misses the far end of a cafe."""
+    def _people_in_room(self, maze, personas, personas_tile, building=False):
+        """Others awake in our room now; the vision radius misses the far end of a cafe.
+        building: in our building (sector) instead."""
         if not self.scratch.curr_tile or not hasattr(maze, "access_tile"):
             return []
-        room = self._room(maze, self.scratch.curr_tile)
-        if not room[2]:
+        size = 2 if building else 3
+        room = self._room(maze, self.scratch.curr_tile)[:size]
+        if not room[size - 1]:
             return []
         out = []
         for name, other in (personas or {}).items():
             tile = (personas_tile or {}).get(name)
-            if name != self.name and tile and self._room(maze, tile) == room \
+            if name != self.name and tile and self._room(maze, tile)[:size] == room \
                     and not needs.is_asleep(other.scratch):
                 out.append(name)
         return sorted(out)
@@ -2241,6 +2354,13 @@ class Persona:
         for name, *_ in nearby_personas or []:
             if (name in (personas or {}) and _goes_to(name, description)
                     and self._far_from(name, personas)):
+                return self._may_approach(name)
+        # Someone our plan has an unasked slot with, in the building out of sight: "Klaus'un
+        # odasına gidip oyun gecesini soruyor" (run 14: Maria never crossed the corridor)
+        here = [n for n in getattr(self, "_in_building", None) or [] if n in (personas or {})]
+        for plan in unasked_plans(self.scratch, here):
+            name = plan["with"]
+            if _seeks(name, description) and self._far_from(name, personas):
                 return self._may_approach(name)
         return None
 
