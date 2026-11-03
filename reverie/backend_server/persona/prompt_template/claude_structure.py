@@ -74,6 +74,23 @@ def _to_int(value: Any, default: int) -> int:
         return default
 
 
+def _answer_location(answer) -> dict | None:
+    """The new action's location ({"sector", "arena", ...}) of a step answer, else None
+    (no answer, unreadable, continuing, or no sector)."""
+    found = re.search(r"\{.*\}", answer or "", re.DOTALL)
+    try:
+        data = json.loads(found.group()) if found else None
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("continuing"):
+        return None
+    action = data.get("action")
+    location = action.get("location") if isinstance(action, dict) else None
+    if not isinstance(location, dict) or not location.get("sector"):
+        return None
+    return location
+
+
 def _context_tokens(usage: dict, calls: int = 1, last_call: dict | None = None) -> int:
     """How full the context is: the prompt of the turn's last API call.
 
@@ -737,7 +754,7 @@ moves something in you; one short entry for it is normal. Do not write the same
 thing again once you have written it. Money is not a feeling unless it changes
 something for you. While asleep nothing is felt. Never invent a feeling you do
 not have.
-{{"event": "warmth", "summary": "<why, in your own Turkish words>", "valence": 0.5,
+{{"event": "<one word from the list below>", "summary": "<why, in your own Turkish words>", "valence": 0.5,
   "intensity": 0.5, "relevance": 0.7, "agency": "other", "target": "<their name or null>"}}
 - event: one word (warmth, gratitude, invitation, joke, worry, success, failure, loss,
   rejection, insult, praise...). A yes to an invitation is invitation or warmth, not
@@ -1961,8 +1978,9 @@ class UnifiedPersonaClient:
     def _social_beat(self, now, answer="") -> bool:
         """A beat no compaction falls on, up to the ceiling (run 16: 6 of 9 did): the
         goodbye step, an answer walking out of company (its goodbye comes next step),
-        someone just come into the room or into sight, a walk into a room where someone
-        is or a guest waits unserved."""
+        someone just come into the room or into sight, a walk (or this answer's new
+        action) into a room where someone is or a guest waits unserved, someone walking
+        up to me."""
         p = self.persona
         if getattr(p, "_farewell_now", False):
             return True  # 17:03 Klaus: the goodbye came from a fresh session
@@ -1972,23 +1990,56 @@ class UnifiedPersonaClient:
             return True  # 16:07 Isabella, the step Klaus walked in
         if self._leaves_company(answer, here):
             return True
-        return self._walks_into_company()
+        return self._walks_into_company() or self._answer_joins_company(answer) \
+            or self._approached()
+
+    def _answer_joins_company(self, answer) -> bool:
+        """This call's answer is a new action in another room where someone awake is.
+        Run 21, 12:23:00: Maria compacted at 107K on the answer taking her from the cafe
+        toilet to the salon where Isabella was; the encounter and Isabella's line came
+        10 s later, on a fresh session."""
+        location = _answer_location(answer)
+        if not location:
+            return False
+        s = self.persona.scratch
+        current = ((getattr(s, "act_address", None) or "").split(":")[1:3] + ["", ""])[:2]
+        room = [location["sector"], location.get("arena") or ""]
+        if room == current or not room[1]:
+            return False
+        return any(self._awake_in(other, room) for name, other in _town.items()
+                   if name != self.persona_name)
+
+    @staticmethod
+    def _awake_in(other, room) -> bool:
+        o = getattr(other, "scratch", None)
+        return o is not None and (getattr(o, "act_address", None) or "").split(":")[1:3] == room \
+            and getattr(o, "on_site", True) and not getattr(o, "planned_path", None) \
+            and not needs.is_asleep(o)
+
+    def _approached(self) -> bool:
+        """Someone walking up to me: their path ends within CONVERSATION_INIT_RANGE of
+        my tile (reverie._heading_to, the encounter it holds back until arrival)."""
+        from persona.persona import CONVERSATION_INIT_RANGE
+        tile = getattr(self.persona.scratch, "curr_tile", None)
+        for name, other in _town.items():
+            if name == self.persona_name:
+                continue
+            if self.persona_name in (getattr(other, "_approaching", None),
+                                     getattr(other, "_walking_up", None)):
+                return True
+            path = getattr(getattr(other, "scratch", None), "planned_path", None)
+            if tile and path and max(abs(path[-1][0] - tile[0]),
+                                     abs(path[-1][1] - tile[1])) <= CONVERSATION_INIT_RANGE:
+                return True
+        return False
 
     def _leaves_company(self, answer, here) -> bool:
         """This call's answer is a new action in another place, with someone here."""
         s = self.persona.scratch
         if not answer or not (here or getattr(s, "chatting_with", None)):
             return False
-        found = re.search(r"\{.*\}", answer, re.DOTALL)
-        try:
-            data = json.loads(found.group()) if found else None
-        except ValueError:
-            return False
-        if not isinstance(data, dict) or data.get("continuing"):
-            return False
-        location = (data.get("action") or {}).get("location") if isinstance(
-            data.get("action"), dict) else None
-        if not isinstance(location, dict) or not location.get("sector"):
+        location = _answer_location(answer)
+        if not location:
             return False
         current = ((getattr(s, "act_address", None) or "").split(":")[1:3] + ["", ""])[:2]
         arena = location.get("arena") or ""

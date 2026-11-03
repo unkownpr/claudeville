@@ -60,8 +60,9 @@ class EatenWhileThePathIsStuckTest(OwnerRegistry):
     def test_outside_the_room_is_not_fed(self):
         maria = self.maria()
         maria.on_site = False
+        hunger = maria.needs["hunger"]  # the serve fed her seated (B28a #1)
         step(maria, "masasına dönüp sandviçi yiyor", minutes=5)
-        self.assertGreater(maria.needs["hunger"], 74.7)
+        self.assertGreater(maria.needs["hunger"], hunger)
 
     def test_at_home_the_fridge_feeds_her_on_the_way(self):
         maria = body(wallet(MARIA, "buzdolabından bir şeyler alıp açlığını gideriyor",

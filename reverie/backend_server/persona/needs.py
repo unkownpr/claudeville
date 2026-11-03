@@ -541,7 +541,8 @@ def update(scratch):
                 if kind and not _may_eat(scratch, kind):
                     kind = None  # a guest eating what nobody brought (run 14)
                 if kind:
-                    relief = _fed(scratch, kind, RELIEF[need] * minutes)
+                    relief = _fed(scratch, kind, RELIEF[need] * minutes,
+                                  opened=_fed_at_serving(scratch, kind))
                     if relief and kind != "drink":
                         _note_meal(scratch, kind)
             elif not here or need == "hunger":
@@ -568,6 +569,12 @@ def _may_eat(scratch, kind):
     return money.may_eat(scratch, kind)
 
 
+def _fed_at_serving(scratch, kind):
+    """money.fed_at_serving: the guest was fed `kind` when it was handed over."""
+    from persona import money
+    return money.fed_at_serving(scratch, kind)
+
+
 DONE_KEPT = 40
 
 
@@ -590,15 +597,19 @@ def _note_done(scratch):
     scratch.done_today = done[-DONE_KEPT:]
 
 
-def _fed(scratch, kind, amount):
+def _fed(scratch, kind, amount, opened=False):
     """Hunger relief this step; a drink or a snack is capped per sitting (HUNGER_CAP).
 
     Coffee alone took Klaus from 62 to 27; it now takes the edge off only.
+    opened: its sitting began when it was served (fed_served), however long ago: no
+    second first half of the same meal, no second snack's worth.
     """
     now = scratch.curr_time
     prev = getattr(scratch, "hunger_relief", None)
     so_far = prev[1] if prev and (now - prev[0]).total_seconds() <= MEAL_GAP_MIN * 60 else 0.0
     cap = HUNGER_CAP.get(kind)
+    if opened:
+        so_far = max(so_far, MEAL_FIRST if cap is None else cap)
     if cap is not None:
         amount = max(0.0, min(amount, cap - so_far))
     elif so_far < MEAL_FIRST:
@@ -607,9 +618,21 @@ def _fed(scratch, kind, amount):
     return amount
 
 
-def _note_meal(scratch, kind="meal"):
+def fed_served(scratch, kind, ate):
+    """A guest seated when the meal or snack is handed over eats it now (money._serve):
+    the sitting's first relief at once. ate: what the day's ledger says was eaten."""
+    hunger = (getattr(scratch, "needs", None) or {}).get("hunger")
+    if hunger is None or not getattr(scratch, "curr_time", None):
+        return
+    amount = _fed(scratch, kind, HUNGER_CAP.get(kind, 0.0))
+    if amount:
+        scratch.needs["hunger"] = max(0.0, hunger - amount)
+        _note_meal(scratch, kind, ate)
+
+
+def _note_meal(scratch, kind="meal", ate=None):
     """Stamp last_meal (and last_meal_kind); a meal after a MEAL_GAP_MIN pause goes into
-    scratch.meals_eaten.
+    scratch.meals_eaten (ate, else the action).
 
     The day's meals are part of the ledger a compaction keeps.
     """
@@ -617,7 +640,7 @@ def _note_meal(scratch, kind="meal"):
     now = scratch.curr_time
     if prev is None or (now - prev).total_seconds() > MEAL_GAP_MIN * 60:
         eaten = getattr(scratch, "meals_eaten", None) or []
-        scratch.meals_eaten = (eaten + [(now, scratch.act_description or "")])[-20:]
+        scratch.meals_eaten = (eaten + [(now, ate or scratch.act_description or "")])[-20:]
         scratch.last_meal_kind = kind
     elif kind == "meal":
         scratch.last_meal_kind = kind  # a snack then the meal is a meal sitting

@@ -65,10 +65,10 @@ class OneFoodListTest(OwnerRegistry):
         klaus = ordering_klaus(at(16, 35))
         money.served(isa, "Buyur Klaus, kahven hazır.", KLAUS)
         self.assertEqual(klaus.money, 475)
+        hunger = klaus.needs["hunger"]  # before the pasta: its serve feeds him (B28a #1)
         money.served(isa, LINE_1704, KLAUS)
         self.assertEqual(klaus.money, 455)
         self.assertEqual(guest_entry()["served"]["what"], "a snack")
-        hunger = klaus.needs["hunger"]
         step(klaus, EATS_1704)
         self.assertEqual(klaus.act_description, EATS_1704)
         self.assertLess(klaus.needs["hunger"], hunger)
