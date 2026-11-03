@@ -130,7 +130,7 @@ class WakeUpTest(FreshMinds):
         self.assertTrue(s.act_address.endswith(":bed"), s.act_address)
 
     def test_a_critical_need_still_asks(self):
-        p, step = sleeper(bladder=95.0)
+        p, step = sleeper(hunger=95.0)  # tur12b: a full bladder alone sleeps on
         first_move(p)
         step.assert_awaited()
 
@@ -187,8 +187,9 @@ def guest_line(p_scratch, text, to=ISA):
 class CameForDinnerTest(MoneyState):
     """#3/#7: a guest who came for dinner and got coffee is no served dinner."""
 
-    def owner_prompt(self):
+    def owner_prompt(self, after=0):
         isa = owner()
+        isa.scratch.curr_time += after * MIN  # tur12b: no offer lines 20 min after a serving
         isa._in_room = [KLAUS]
         with mock.patch.object(money, "OWNERS", OWNERS), \
                 mock.patch.object(cs, "_get_recent_memories", return_value=""):
@@ -205,7 +206,7 @@ class CameForDinnerTest(MoneyState):
         self.assertLess(money.DRINK_PRICE, money.MEAL_PRICE)
         self.assertIn("coffee", klaus.money_spent or money.describe(klaus))
         self.assertNotIn("meal", "; ".join(t for _, t in klaus.money_ledger))
-        text = self.owner_prompt()
+        text = self.owner_prompt(after=21)
         self.assertIn(f"{KLAUS} akşam yemeği için geldi, şimdiye kadar yalnız kahve aldı.", text)
 
     def test_dinner_after_the_coffee_is_billed_and_ends_the_note(self):

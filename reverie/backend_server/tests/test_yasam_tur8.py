@@ -67,7 +67,9 @@ class CompactionMarginTest(FreshMinds):
         p.scratch.chatting_with = MARIA
         self.assertFalse(client._compaction_due(cs.COMPACTION_TOKEN_LIMIT + 1000))
         p.scratch.curr_time = T0 + MIN
-        self.assertTrue(client._compaction_due(cs.COMPACTION_TOKEN_LIMIT + 12_000))
+        # tur12b: the margin is MAX_CONTEXT - 20K now (was 12K)
+        self.assertTrue(client._compaction_due(cs.COMPACTION_TOKEN_LIMIT
+                                               + cs.COMPACTION_DEFER_TOKENS))
 
 
 # --------------------------------------------------------------------------- 2, 9. toilet words
