@@ -374,8 +374,39 @@ URGE_SHOWN_MIN = 15
 FAREWELL_RE = re.compile(
     r"görüşürüz|görüşmek üzere|hoşça kal|hoşçakal|güle güle|sonra konuşuruz|kendine iyi bak"
     r"|iyi (günler|akşamlar|geceler|çalışmalar)|\bbye\b|see you"
-    # Leaving idioms: "Ben gidiyorum Isabella" twice and Maria still sat 41 min
-    r"|\b(gidiyorum|kalkıyorum|çıkıyorum)\b|\bben kaç(tım|ayım)\b|\bbana müsaade", re.I)
+    r"|\bben kaç(tım|ayım)\b|\bbana müsaade", re.I)
+# Leaving now: "Ben gidiyorum Isabella" twice and Maria still sat 41 min. The bare
+# verb only with a leaving word before it or ending the sentence.
+LEAVING_RE = re.compile(
+    r"\b(ben|hadi|neyse|artık)\b[^.!?]{0,20}\b(gidiyorum|kalkıyorum|çıkıyorum)\b"
+    r"|\b(gidiyorum|kalkıyorum|çıkıyorum)\s*(!|\.|$)", re.I)
+# Not leaving the talk: the toilet is a short leave ("şimdi gerçekten tuvalet
+# ölçümüne gidiyorum" ended Klaus's talk), and a plan for later is not now
+# ("Yarın İstanbul'a gidiyorum", "sabah 7'de kalkıyorum").
+NOT_LEAVING_RE = re.compile(
+    r"tuvalet|banyo|lavabo|\btoilet|\bbathroom|\byarın|\bsabah|\bakşam|\böğle|\bgece"
+    r"|\bsaat\s*\d|\d\s*['’]?\s*[dt][ae]\b|\bsonra|\bbirazdan|\bhafta", re.I)
+
+
+# Coming back soon: "Odamdan kitabı alıp hemen geliyorum" is a short leave.
+# Not "dönüyorum" alone: "yurda dönüyorum" is going home.
+COMING_BACK_RE = re.compile(
+    r"\bgel(iyorum|ip|eceğim)\b|\bgeri (dön|gel)|\b(hemen|birazdan|az sonra)\b", re.I)
+NEXT_DAY_RE = re.compile(r"\byarın|\bhafta|\btomorrow", re.I)
+
+
+def coming_back(text):
+    """A line saying the speaker will be right back (not tomorrow)."""
+    text = text or ""
+    return bool(COMING_BACK_RE.search(text) and not NEXT_DAY_RE.search(text)
+                and not FAREWELL_RE.search(text))
+
+
+def is_farewell(text):
+    """A goodbye: a farewell idiom, or leaving now (not the toilet, not later)."""
+    text = text or ""
+    return bool(FAREWELL_RE.search(text)
+                or (LEAVING_RE.search(text) and not NOT_LEAVING_RE.search(text)))
 # A focus that is about other people: telling, inviting or asking them.
 SPREAD_RE = re.compile(
     r"\b(tell(s|ing)?|ask(s|ing)?) (everyone|everybody|people|others)\b|\binvit"
@@ -473,7 +504,7 @@ def conversation_closed(persona, partner, lines, walked_off=False):
     names = set(partner if isinstance(partner, list) else [partner])
     names |= {str(line[0]) for line in lines or [] if line}
     names.discard(persona.scratch.name)
-    said_bye = any(len(line) > 1 and FAREWELL_RE.search(str(line[1]))
+    said_bye = any(len(line) > 1 and is_farewell(str(line[1]))
                    for line in (lines or [])[-2:])
     if not (walked_off or said_bye):
         return

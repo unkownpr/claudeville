@@ -25,11 +25,24 @@ EATING_NOW_RE = re.compile(
     r"|eat|drink|sip(s|ping)?\b|having)", re.I)
 # The owner hands it over ("Maria'ya sandviçini getiriyor", "Buyur Maria, kahven
 # hazır"). An offer, an order being taken or a promise is not serving yet.
-SERVE_RE = re.compile(r"getir|uzat|buyur|buyrun|servis|ikram|afiyet|\bserv(e|es|ing)\b"
+SERVE_RE = re.compile(r"getir|uzat|servis|ikram|afiyet|\bserv(e|es|ing)\b"
                       r"|\bbring|\bhand(s|ing)?\b|here you go", re.I)
+# "Buyur" alone offers anything: "Klaus, tuvalet boş artık, buyur" and "Hoş geldin,
+# buyur otur" charged 60 TL. Serving only with something to eat or drink in it.
+BUYUR_RE = re.compile(r"\bbuyr?u", re.I)
+SERVED_THING_RE = re.compile(
+    r"kahve|coffee|çay|\bsu\b|suyu|meyve|tost|sandviç|yoğurt|çorba|simit|börek|omlet"
+    r"|salata|makarna|kurabiye|kek|pasta|tatlı|yemeğ|yemek|kahvalt|hazır|tabak|fincan"
+    r"|bardak", re.I)
 NOT_SERVED_YET_RE = re.compile(
     r"\?|[ae]y[iı]m\b|[ae]c[ae](ğ|k)|[ıiuü]yorum\b|(mek|mak) için|sipariş|soru|menü|menu"
+    r"|\botur(un|sana)?\b|\bgeç(in)?\b|tuvalet|banyo"
     r"|\bwill\b|\bshall\b|\border", re.I)
+# A guest telling the owner they want nothing: "Teşekkürler, bir şey istemiyorum"
+# was nudged at for the whole visit. Not "rahatsız etmek istemiyorum".
+DECLINE_RE = re.compile(
+    r"(?<!mek )(?<!mak )\bistemiyorum|\bistemem\b|almayayım|almayacağım|sadece uğradım",
+    re.I)
 
 # Getting ready for work, checking things or walking there is not paid work
 # (Maria's Twitch wage ran while she set up, walked and went to the toilet).
@@ -155,7 +168,8 @@ def served(scratch, text, to=None, owners=None):
     to: whom a line was said to ("Buyurun, afiyet olsun" names nobody).
     """
     owners = OWNERS if owners is None else owners
-    if not text or not SERVE_RE.search(text) or NOT_SERVED_YET_RE.search(text):
+    if not text or NOT_SERVED_YET_RE.search(text) or not (
+            SERVE_RE.search(text) or (BUYUR_RE.search(text) and SERVED_THING_RE.search(text))):
         return
     address = getattr(scratch, "act_address", None) or ""
     for place, owner in owners.items():
@@ -169,6 +183,17 @@ def served(scratch, text, to=None, owners=None):
                     "hunger", text.lower())
                 entry["served"] = {"what": "coffee" if coffee else "a meal",
                                    "gift": bool(GIFT_RE.search(text))}
+
+
+def declined(scratch, text, to=None, owners=None):
+    """A guest's line to the owner wanting nothing: no longer waiting, nothing to pay."""
+    owners = OWNERS if owners is None else owners
+    if not text or not DECLINE_RE.search(text):
+        return
+    for place, guests in _guests.items():
+        entry, owner = guests.get(scratch.name), owners.get(place)
+        if entry and owner and entry["served"] is None and (not to or owner in str(to)):
+            entry["served"] = {"what": "nothing", "gift": True}
 
 
 def unserved(scratch, owners=None):

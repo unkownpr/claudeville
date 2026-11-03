@@ -659,8 +659,9 @@ class Persona:
         """
         s = self.scratch
         if s.chatting_with or s.planned_path or getattr(self, "_approaching", None) \
-                or not s.curr_time or not (getattr(s, "job", None) or {}).get("owns"):
-            return None
+                or not s.curr_time or not (getattr(s, "job", None) or {}).get("owns") \
+                or needs._held(s):
+            return None  # a relief hold (lunch, the toilet) is not cut short for a guest
         walked = getattr(self, "_guest_walks", set())
         self._guest_walks = walked
         in_room = set(getattr(self, "_in_room", None) or [])
@@ -1545,8 +1546,11 @@ class Persona:
                 and self._leaves_room(act_address, maze) \
                 and not any(_goes_to(t, action.description) for t in nearby_targets):
             # "Teşekkürler Isabella!" with "kafeden çıkıp yurda dönüyor" is a
-            # goodbye too: Maria sat pinned to her table for 41 minutes
+            # goodbye too: Maria sat pinned to her table for 41 minutes. "Odamdan
+            # kitabı alıp hemen geliyorum" is a short leave, like the toilet.
+            back = not self._leaving_talk and emotions.coming_back(social.conversation_line)
             self._leaving_talk = True
+            self._stepping_away = self._stepping_away or back
         if chatting_with and self._leaving_talk:
             # A goodbye: the line is delivered this step, then the speaker
             # walks off (Klaus said goodbye and sat pinned for 15 minutes)
@@ -1589,13 +1593,14 @@ class Persona:
             to = ", ".join(t for t in to if t)
         self._note_own_line(text or "", to or self.scratch.chatting_with)
         money.served(self.scratch, text or "", to or self.scratch.chatting_with)
+        money.declined(self.scratch, text or "", to or self.scratch.chatting_with)
         # "İyi akşamlar" opening a talk is a greeting, not a goodbye: only those
         # who have spoken in this talk can be said goodbye to ("İyi günler
         # Klaus, hoş geldin!" in Isabella's talk with Maria ended that talk)
         speakers = {e[0] for e in self.scratch.chat or [] if e and e[0] != self.name}
         addressees = [t.strip() for t in (to or "").split(",") if t.strip()]
         answered = all(a in speakers for a in addressees) if addressees else bool(speakers)
-        if answered and emotions.FAREWELL_RE.search(text or ""):
+        if answered and emotions.is_farewell(text):
             self._leaving_talk = True
         return [self.name, text, to] if to else [self.name, text]
 
@@ -1680,8 +1685,8 @@ class Persona:
         for promise in getattr(self.scratch, "promises", None) or []:
             if promise["done"] or (to and promise.get("to") not in to):
                 continue
-            to = (promise.get("to") or "").split()
-            first = to[0] if to else ""
+            words = (promise.get("to") or "").split()
+            first = words[0] if words else ""
             skip = {first.lower()[:4]} if first else set()
             things = _things(promise["what"], skip)
             soon = bool(now) and now - promise["at"] <= PROMISE_KEPT_WITHIN

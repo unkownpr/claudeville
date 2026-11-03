@@ -257,9 +257,9 @@ class GoodbyeTest(FreshMinds):
     def test_leaving_idioms(self):
         for line in ("Ben gidiyorum Isabella", "Ben kalkıyorum artık", "Ben çıkıyorum, sağ ol",
                      "Ben kaçtım!", "Ben kaçayım", "Hadi bana müsaade", "Görüşmek üzere!"):
-            self.assertTrue(emotions.FAREWELL_RE.search(line), line)
+            self.assertTrue(emotions.is_farewell(line), line)
         for line in ("Merhaba Maria, hoş geldin!", "Selam, nasılsın?"):
-            self.assertFalse(emotions.FAREWELL_RE.search(line), line)
+            self.assertFalse(emotions.is_farewell(line), line)
 
     def test_ben_gidiyorum_releases_the_speaker(self):
         maria = make_persona(MARIA)
@@ -380,7 +380,7 @@ class CompactionCountTest(FreshMinds):
         self.assertEqual(cs._context_tokens(usage), 119_003)
         self.assertEqual(cs._context_tokens({"input_tokens": 5,
                                              "cache_read_input_tokens": 100_000,
-                                             "cache_creation_input_tokens": 900}), 100_005)
+                                             "cache_creation_input_tokens": 900}), 100_905)
 
     def test_no_compaction_within_five_minutes_of_a_line(self):
         p = make_persona(ISA)

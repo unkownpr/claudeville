@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
-from claude_agent_sdk.types import ResultMessage
+from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
 from persona import emotions, money, needs
@@ -74,16 +74,24 @@ def _to_int(value: Any, default: int) -> int:
         return default
 
 
-def _context_tokens(usage: dict) -> int:
-    """How full the context is: the new input plus the cached prefix, counted once.
+def _context_tokens(usage: dict, calls: int = 1, last_call: dict | None = None) -> int:
+    """How full the context is: the prompt of the turn's last API call.
 
-    A turn's usage (ResultMessage.usage) can carry both a cache read and a cache
-    write of the same prefix when the cache is rebuilt; summing them counted
-    237K for a 116K prompt and compacted mid-scene.
+    Within one call input, cache read and cache write are disjoint parts of the
+    prompt; max(read, write) missed the new tail on every normal cache hit.
+    ResultMessage.usage is the turn's sum over its calls (the bundled CLI adds
+    each call's usage at message_stop), so a turn of several calls (num_turns)
+    counts its last AssistantMessage.usage. No one call exceeds the window: a
+    larger sum (237K for a 116K prompt) counts the cached prefix once.
     """
+    if calls > 1 and last_call:
+        usage = last_call
+    fresh = _to_int(usage.get("input_tokens"), 0)
     read = _to_int(usage.get("cache_read_input_tokens"), 0)
     created = _to_int(usage.get("cache_creation_input_tokens"), 0)
-    return _to_int(usage.get("input_tokens"), 0) + max(read, created)
+    if fresh + read + created > MAX_CONTEXT_TOKENS:
+        return fresh + max(read, created)
+    return fresh + read + created
 
 
 # ============================================================================
@@ -686,7 +694,8 @@ yourself - you do not know this person unless they tell you who they are.
     # tiles from the cafe tables)
     in_room = set(getattr(persona, "_in_room", None) or [])
     # An owner sees who sits unserved, not "IN SIGHT (~8 tiles)": Maria waited
-    # 27 minutes while Isabella "waited for Maria to come"
+    # 27 minutes while Isabella "waited for Maria to come". The guest's own
+    # activity stays listed next to it (in_room puts them in close_personas).
     waiting = [(guest, since) for guest, since in money.unserved(scratch)
                if guest in in_room and scratch.curr_time]
 
@@ -698,8 +707,6 @@ yourself - you do not know this person unless they tell you who they are.
             name, activity = item
             distance = 0  # Assume close if no distance provided
 
-        if any(name == guest for guest, _ in waiting):
-            continue
         if distance <= CONVERSATION_INIT_RANGE or name in in_room:
             close_personas.append((name, activity))
         else:
@@ -1365,6 +1372,7 @@ class UnifiedPersonaClient:
                 print(f"    {self.persona_name}: receiving response...", flush=True)
             result_text = ""
             usage = None
+            calls, last_call = 1, None  # API calls in the turn, the last one's usage
             msg_count = 0
             last_event_type = None
             async for message in client.receive_response():
@@ -1379,9 +1387,12 @@ class UnifiedPersonaClient:
                         flush=True,
                     )
                 last_event_type = msg_type
+                if isinstance(message, AssistantMessage) and message.usage:
+                    last_call = message.usage
                 if isinstance(message, ResultMessage):
                     result_text = message.result or ""
                     usage = message.usage
+                    calls = _to_int(message.num_turns, 1)
                     _record_cost(self.persona_name, message.total_cost_usd)
                     if DEBUG_VERBOSITY >= 2:
                         print(
@@ -1393,6 +1404,9 @@ class UnifiedPersonaClient:
                     f"    {self.persona_name}: finished receiving ({msg_count} messages total)",
                     flush=True,
                 )
+            if usage:
+                _persona_usage.setdefault(self.persona_name, {})["context_tokens"] = \
+                    _context_tokens(usage, calls, last_call)
             return result_text, usage
 
         try:
@@ -1411,8 +1425,7 @@ class UnifiedPersonaClient:
 
         # Update token tracking
         if usage:
-            context_tokens = _context_tokens(usage)
-            _persona_usage.setdefault(self.persona_name, {})["context_tokens"] = context_tokens
+            context_tokens = _persona_usage[self.persona_name]["context_tokens"]
 
             # Check for compaction (not for the summary call itself, and not once
             # the budget is gone: this step's answer is already paid for)
