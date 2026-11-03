@@ -159,10 +159,14 @@ SCENE_COMPACTION_GAP = datetime.timedelta(hours=1)
 UNASKED_AHEAD = datetime.timedelta(hours=3)
 # "Maria'yı arayıp", "Klaus'u arıyor": a call to a resident (first name formatted in)
 CALL_TO = r"\b{}['’]?y?[ıiuü]\s+(ar[aı]|telefon)"
-# An evening slot of one's own to share (open_evening): a game, a film, a talk, a meal
-# or a walk; not a stream, work, a call or bed (run 16: 19:10-23:00 three people alone)
-EVENING_SHARE_RE = re.compile(r"\boyun|\bfilm|\bdizi\b|sohbet|yemeğ|yemek|yürüyüş|\bkart\b"
+# An evening slot of one's own to share (open_evening): a game, a film, a talk or a
+# walk; not a stream, work, a call or bed (run 16: 19:10-23:00 three people alone), nor
+# a plain dinner ("akşam yemeği yemek" every evening was an offer, inceleme-b18 #3)
+EVENING_SHARE_RE = re.compile(r"\boyun|\bfilm|\bdizi\b|sohbet|yürüyüş|\bkart\b"
                               r"|müzik|kahve|\bçay\b", re.I)
+# A slot with someone not in town is theirs: "Sofia ile film gecesi", "Lena'yla oyun"
+# (case-sensitive: "chat ile şakalaşıyor" is the stream's audience; inceleme-b18 #3)
+EVENING_WITH_RE = re.compile(r"\b[A-ZÇĞİÖŞÜ]\w*(\s+ile\b|['’]y?l[ae]\b)")
 EVENING_ALONE_RE = re.compile(r"yayın|\bders|makale|ödev|servis|tezgah|tezgâh|kasa|uyu"
                               r"|yata[kğ]|telefon|\bara(yıp|r|ma)|\barıyor|stream", re.I)
 # After a serving the owner gets no offer lines this long (_just_served)
@@ -1123,7 +1127,7 @@ DATE: {date_str}
 CURRENT LOCATION: {where}
 CURRENT ACTIVITY: {current_action}{action_context}
 YOUR BODY: you feel {body_str}
-YOUR MONEY (private bookkeeping in your head, not something to say; payments settle by themselves): {money_str}
+YOUR MONEY (keep the figures to yourself: never quote a price, a total or what someone paid; the till settles itself): {money_str}
 {today_section}
 === HOW YOU FEEL INSIDE (let it colour you, never recite it) ===
 {feel_str}
@@ -3050,7 +3054,7 @@ def open_evening(scratch, name, now) -> list[dict]:
                 UNASKED_AHEAD.total_seconds() // 60:
             continue
         if EVENING_SHARE_RE.search(task) and not EVENING_ALONE_RE.search(task) \
-                and not any(r.search(task) for r in named):
+                and not EVENING_WITH_RE.search(task) and not any(r.search(task) for r in named):
             return [{"with": name, "task": task, "open": True,
                      "start": midnight + datetime.timedelta(minutes=start),
                      "end": midnight + datetime.timedelta(minutes=end)}]
@@ -3116,11 +3120,13 @@ def _unasked_plan_lines(persona: Persona) -> list[str]:
             where = f"{first} şu an {where}; "
         task = _short(plan["task"], 60)
         if plan.get("open"):
+            to = _dative(first)
+            also = "da" if to.endswith("a") else "de"  # "Klaus'a da", not "Klaus'a de"
             # Run 16: 19:10-23:00 three people alone in their rooms, one corridor apart
             if not out:
                 out.append(f'Akşam planında "{task}" var ({plan["start"]:%H:%M}); {where}'
-                           f"bunu tek başına yapmak zorunda değilsin, istersen {_dative(first)}"
-                           f" de sor; {first} bundan habersiz: önce sor.")
+                           f"bunu tek başına yapmak zorunda değilsin, istersen {to} {also}"
+                           f" sor; {first} bundan habersiz: önce sor.")
             continue
         # Run 15: "Oyun hâlâ geçerli mi?" at Klaus's door, for a plan he never heard of
         visit = " Aramak yerine yanına da gidebilirsin." if who in sight | building and \
@@ -3606,6 +3612,7 @@ def _topic_words(text, names) -> list[tuple[str, str]]:
 # to Maria at 09:23 and again at 16:54 and 17:00, six times in all): named when they
 # are here again, TOLD_TOPICS per person; information, no ban
 TOLD_TOPICS = 2
+TOLD_STEM = 6
 # A goal's verbs are no topic ("asmak", "hazırlayıp", "kazandırdığına"), its nouns are
 _TOLD_VERB_RE = re.compile(r"(m[ae]k|[ıiuü]p|[ae]r[ae]k|[dt][ıiuü]ğ\w*)$")
 
@@ -3621,14 +3628,19 @@ def note_told(scratch, text, names) -> None:
         return
     places = list(money.OWNERS) + [getattr(scratch, "act_address", None) or "",
                                    getattr(scratch, "living_area", None) or ""]
-    town = {_low(part)[:5] for n in list(_town) + list(names) + [scratch.name] + places
+    town = {_low(part)[:5] for n in list(_town) + list(names)
+            + [getattr(scratch, "name", "")] + places
             for part in re.split(r"[\s:']+", str(n)) if part}
-    topics = {stem for word, stem in _topic_words(goals, town) if not _TOLD_VERB_RE.search(word)}
+    # A goal word's first TOLD_STEM letters: five made "girişte" the essay's "giriş"
+    # and "kaynak suyu" a "kaynaşma" (inceleme-b18 #5)
+    topics = {word[:TOLD_STEM] for word, _ in _topic_words(goals, town)
+              if len(word) >= TOLD_STEM and not _TOLD_VERB_RE.search(word)}
     told = getattr(scratch, "told", None)
     if not told or told.get("day") != now.date():
         told = {"day": now.date(), "to": {}}
-    for word, stem in _topic_words(text, town):
-        if stem not in topics:
+    for word, _ in _topic_words(text, town):
+        stem = word[:TOLD_STEM]
+        if len(word) < TOLD_STEM or stem not in topics:
             continue
         for name in names:
             seen = told["to"].setdefault(name, {})
@@ -3650,7 +3662,12 @@ def _told_lines(persona, present) -> list[str]:
         return []
     out = []
     for name in sorted(set(present) & set(told["to"])):
-        topics = sorted(told["to"][name].values(), key=lambda x: (x[0], x[1]))[:TOLD_TOPICS]
+        # Newest first, a line's words in the order said (the dict keeps it; the sort
+        # is stable); never cut a line: (time, word) dropped "parti" from "parti,
+        # girlandlar, hamur" (inceleme-b18 #5)
+        topics = sorted(told["to"][name].values(), key=lambda x: x[0], reverse=True)
+        topics = [t for t in topics if t[0] >= topics[min(TOLD_TOPICS, len(topics)) - 1][0]] \
+            if topics else []
         if topics:
             said = ", ".join(f'"{word}" ({when:%H:%M})' for when, word in topics)
             out.append(f"{_dative(_first(name))} bugün söyledin, o biliyor: {said}.")

@@ -2160,10 +2160,10 @@ class Persona:
         invited = [w for w in names if w not in answering and _invites(text, w)]
         if invited:
             invites = getattr(s, "invites", None) or {}
+            # Each invite counts from its own time: the 11:14 coffee kept the 19:05 game
+            # evening "unasked" all evening (inceleme-b18 #1)
             for who in invited:
-                old = invites.get(who)
-                if not old or old["at"].date() != now.date():
-                    invites[who] = {"at": now, "answer": None, "heard": 0}
+                invites[who] = {"at": now, "answer": None, "heard": 0}
             s.invites = invites
         elif INVITE_WORD_RE.search(text) or INVITE_YOU_RE.search(text):
             pass  # about an invitation, not a promise ("Davetin için sağ ol, getiririm")
@@ -2208,9 +2208,7 @@ class Persona:
             if (not to or self.name in to) and THANKS_RE.search(text):
                 self._keep_promises(text, [speaker], THANKS_RE)
             if not answering and (not to or self.name in to) and _invites(text, self.name):
-                old = invited_by.get(speaker)
-                if not old or old["at"].date() != now.date():
-                    invited_by[speaker] = {"at": now, "line": text, "reply": None}
+                invited_by[speaker] = {"at": now, "line": text, "reply": None}
         s.invites, s.invited_by = invites, invited_by
 
     def _keep_promises(self, description, to=None, pattern=GIVE_RE):

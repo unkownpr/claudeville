@@ -287,7 +287,7 @@ class TillAndClockStayInsideTest(OwnerRegistry):
         text = self.owner_prompt(isa)
         line = next(x for x in text.splitlines() if x.startswith("YOUR MONEY"))
         self.assertIn("paid you 60 TL", line)
-        self.assertIn("not something to say", line)
+        self.assertIn("keep the figures to yourself", line)  # inceleme-b18 #2 wording
 
     def test_guest_state_has_no_price(self):
         isa = self.owner()

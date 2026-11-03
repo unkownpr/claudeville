@@ -84,6 +84,8 @@ NOT_SERVED_YET_RE = re.compile(
     r"|\bşimdi\b|\bhemen\b|\bgel(ir|iyor)\b|getirem|getirmem|getirmedi"
     # The aorist is a promise too: "Maria, kekten bir dilim getiririm." billed 20 TL
     r"|getirir(im|iz)\b"
+    # "Maria gelirse ona da bir kahve hazır ederim" billed Klaus (inceleme-b18 #7)
+    r"|\bhazır eder(im|iz)\b|\bhazırlar(ım|ız)\b"
     # Still to wait: "Bir dakika sabret", "biraz bekle" (not "beklettiğim için")
     r"|\bsabr(et|edin)\b|\bbekle(\b|yin\b|sene\b)|\bbir (dakika|saniye)\b"
     # Ready later: "Kahve dönünce hazır olur", "Sandviç iki dakikaya hazır" (run 15,
@@ -675,8 +677,10 @@ STREAM_WORDS = ("stream", "yayın")
 # Live now: "Twitch yayını yapıyor", "yayınını açıp", "yayınına devam ediyor", "yayında"
 STREAMING_RE = re.compile(r"\byayın\w* (yap|aç|başl|devam|sürdür)|\byayında\b|canlı yayın"
                           # "yayınının ikinci bölümünü yapıyor" (run 16: 2 h, 0 TL); not
-                          # "yayından sonra ödev yapıyor" nor "yayın planı yapıyor"
-                          r"|\byayın\w*(?:\s+(?!sonra|önce|için|hakkında|plan)\w+){1,3}"
+                          # "yayından sonra ödev yapıyor", "yayın planı yapıyor" nor the
+                          # set-up "yayın ayarlarını yapıyor" (inceleme-b18 #4)
+                          r"|\byayın\w*(?:\s+(?!sonra|önce|için|hakkında|plan|ayar|kurulum"
+                          r"|hazırlı)\w+){1,3}"
                           r"\s+yap(ıyor|ıp|arak|maya)\b"
                           r"|\bstream(s|ing)\b|\blive\b", re.I)
 STREAM_FIRST_EVENT_MIN = 30  # a 213-min stream had no event at all with 90 for the first
