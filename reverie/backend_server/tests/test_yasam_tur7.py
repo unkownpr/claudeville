@@ -401,7 +401,7 @@ class LongActivityTest(FreshMinds):
 # --------------------------------------------------------------------------- 7. talk life
 
 class TalkLifeTest(FreshMinds):
-    """#7: a talk stays open in one sector within 5 tiles; a toilet trip keeps it 5 min."""
+    """#7: a talk stays open in one sector within 5 tiles; a toilet trip keeps it 8 min."""
 
     def pair(self):
         isa, klaus = make_persona(ISA, (1, 1)), make_persona(KLAUS, (2, 1))
@@ -443,14 +443,14 @@ class TalkLifeTest(FreshMinds):
         self.assertIn(KLAUS, group.participants)
         self.assertIn("Döndüğünde tatlını getiririm.", [x[1] for x in klaus.scratch.chat])
 
-    def test_toilet_trip_ends_the_talk_after_five_minutes(self):
+    def test_toilet_trip_ends_the_talk_after_eight_minutes(self):
         server, group, isa, klaus = self.pair()
         klaus.scratch.act_description = "kafe tuvaletine gidiyor"
         klaus.scratch.act_address = "w:cafe:cafe bathroom:toilet"
         klaus.scratch.chatting_with = None
         move_to(server, klaus, (8, 1))
         sync(server, T0 + 30 * SEC)
-        sync(server, T0 + 6 * MIN)
+        sync(server, T0 + 9 * MIN)
         self.assertNotIn(group.id, server.active_conversations)
 
     def test_one_line_per_group_per_step(self):

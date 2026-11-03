@@ -99,7 +99,12 @@ TODAY_LINES = 5
 TODAY_LINE_CHARS = 100
 PROMISE_REMIND = datetime.timedelta(minutes=30)  # an open promise is recalled once
 # A persona in a talk is not compacted mid-sentence, for at most this long (sim time)
+# and only this far over the limit: a talk adds ~3K tokens a call, so 40K of slack
+# ran into the CLI's own compaction (which drops the ledger and the last talks).
 COMPACTION_DEFER = datetime.timedelta(minutes=10)
+COMPACTION_DEFER_TOKENS = 12_000
+# The "already shopped here" note waits this long after the purchase (still at the till)
+SHOPPED_QUIET = datetime.timedelta(minutes=10)
 # What a compaction replays: the summary (capped), the day's ledger, the last 3 talks
 SUMMARY_MAX_CHARS = 6000
 
@@ -1261,7 +1266,10 @@ class UnifiedPersonaClient:
 
         async with _persona_locks[self.persona_name]:
             if self.persona_name not in _persona_clients:
+                # tools=[]: no tools at all; without it the CLI sends the schemas
+                # of its default tool set with every call (allowed_tools only gates use)
                 options = ClaudeAgentOptions(
+                    tools=[],
                     allowed_tools=[],
                     permission_mode="bypassPermissions",
                     model=os.environ.get("CLAUDEVILLE_MODEL", "opus"),
@@ -1365,14 +1373,15 @@ class UnifiedPersonaClient:
         """Over the limit, and not in the middle of a talk (for up to COMPACTION_DEFER).
 
         Isabella was compacted at 12:29 and 12:47 inside the day's one real
-        scene. Past MAX_CONTEXT_TOKENS nothing waits.
+        scene. Past COMPACTION_DEFER_TOKENS over the limit nothing waits.
         """
         if context_tokens < COMPACTION_TOKEN_LIMIT:
             self._deferred_since = None
             return False
         s = getattr(self.persona, "scratch", None)
         now = getattr(s, "curr_time", None)
-        if getattr(s, "chatting_with", None) and now and context_tokens < MAX_CONTEXT_TOKENS:
+        if (getattr(s, "chatting_with", None) and now
+                and context_tokens < COMPACTION_TOKEN_LIMIT + COMPACTION_DEFER_TOKENS):
             since = getattr(self, "_deferred_since", None) or now
             if since == now and DEBUG_VERBOSITY >= 1:
                 print(cli.c(f"  ⏸ {self.persona_name} compaction waits for the talk "
@@ -2153,7 +2162,11 @@ def _short(text: str, limit: int = TODAY_LINE_CHARS) -> str:
 
 
 def _shopped_here(scratch) -> str:
-    """One line when the persona is about to shop where they already shopped today."""
+    """One line when the persona is about to shop where they already shopped today.
+
+    Not within SHOPPED_QUIET of that purchase: still at the till, the note came
+    back every step.
+    """
     now = getattr(scratch, "curr_time", None)
     address = getattr(scratch, "act_address", None) or ""
     sector = address.split(":")[1] if address.count(":") >= 1 else ""
@@ -2162,6 +2175,8 @@ def _shopped_here(scratch) -> str:
         return ""
     for when, venue, what in reversed(getattr(scratch, "purchases", None) or []):
         if when and when.date() == now.date() and venue and venue == sector:
+            if now - when < SHOPPED_QUIET:
+                return ""
             return (f"Not: bugün zaten alışveriş yaptın — {when:%H:%M}, {venue}, "
                     f"{money.PURCHASE_PRICE} TL (\"{_short(what, 60)}\"). Aynı şeyleri yeniden alma.")
     return ""

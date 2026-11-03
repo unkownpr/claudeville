@@ -84,15 +84,27 @@ _WORD = r"(?![^\s,;.]*(ıp|ip|up|üp|arak|erek)\b)[^\s,;.]+"  # not "-ıp/-arak"
 
 # Own lines that promise something or invite someone: the dessert promised at
 # 11:17 was mentioned ten times and never served; Klaus was invited again at
-# 16:40 after "Tamam, uğrarım" at 11:18.
-PROMISE_RE = re.compile(r"ikram|getirey|getiririm|getireceğim|söz veriyorum|\bsöz\b|\bpromise",
-                        re.I)
-INVITE_RE = re.compile(r"davet|gelir misin|gelirsen|gelsene|gelmeni|uğrar mısın|uğrarsan"
-                       r"|\binvit", re.I)
+# 16:40 after "Tamam, uğrarım" at 11:18. "Söz, yarın uğrarım" is no errand for today.
+PROMISE_RE = re.compile(r"ikram|getirey|getiririm|getireceğim|söz veriyorum|\bpromise", re.I)
+LATER_DAY_RE = re.compile(r"\b(yarın|haftaya|ertesi gün|tomorrow|next week)", re.I)
+# "gelir misin" invites whoever is spoken to; "davet" only names an invitation,
+# which may be thanks for one ("Davet için teşekkürler") or someone else's
+# ("Klaus'u davet ettim", said to Maria).
+INVITE_YOU_RE = re.compile(r"gelir misin|gelirsen|gelsene|gelmeni|uğrar mısın|uğrarsan", re.I)
+INVITE_WORD_RE = re.compile(r"davet|\binvit", re.I)
+INVITE_THANKS_RE = re.compile(
+    r"\bdavet(in|ini|iniz|inizi)\b|\bdavet\s+(için|ett(iğin|iğiniz|in|iniz)\b)"
+    r"|\bthanks? (you )?for (the|your) invit", re.I)
+YOU_RE = re.compile(r"\b(sen|seni|sana|siz|sizi|size|davetlisin|davetlisiniz|you)\b", re.I)
+# The invitee's answer is read from their own lines this soon after the invitation
+INVITE_ANSWER_LINES = 2
 DECLINE_RE = re.compile(r"\b(gelemem|olmaz|maalesef|hayır|can't|cannot)", re.I)
 MAYBE_RE = re.compile(r"\b(belki|bakarız|bakalım|emin değilim|söz veremem|maybe)", re.I)
 ACCEPT_RE = re.compile(r"\b(tamam|olur|gelirim|uğrarım|tabii|tabi|memnuniyetle|kesinlikle"
-                       r"|seve seve|elbette|sure|okay|of course)", re.I)
+                       r"|seve seve|elbette|kabul ed(iyorum|erim)|sure|okay|of course)", re.I)
+# A promise that names nothing ("Hemen getireceğim") is kept by handing anything
+# to that person this soon.
+PROMISE_KEPT_WITHIN = datetime.timedelta(minutes=15)
 # An action that hands something over keeps a promise that names the same thing
 GIVE_RE = re.compile(r"getir|ver(iyor|ip|erek)|ikram|servis|uzat|götür|bırak(ıyor|ıp)"
                      r"|bring|give|serv", re.I)
@@ -107,6 +119,19 @@ def _things(text, skip=()):
     """Four-letter word starts that name things (Turkish suffixes vary)."""
     return {w[:4] for w in re.findall(r"\w+", (text or "").lower())
             if len(w) >= 3 and w[:4] not in _PROMISE_STOP and w[:4] not in skip}
+
+
+def _invites(text, name):
+    """Does `text`, said to `name`, invite them?"""
+    text = text or ""
+    if INVITE_THANKS_RE.search(text):
+        return False
+    if INVITE_YOU_RE.search(text):
+        return True
+    if not INVITE_WORD_RE.search(text):
+        return False
+    first = re.escape(str(name or "").split()[0]) if name else None
+    return bool(YOU_RE.search(text) or (first and re.search(rf"\b{first}", text, re.I)))
 
 
 def _answer(text):
@@ -1459,7 +1484,7 @@ class Persona:
         """Promises, invitations and answers to an invitation in our own line.
 
         scratch.promises: [{what, to, at, done, reminded}]; scratch.invites:
-        {name: {at, answer}} (who we invited); scratch.invited_by: {name: {at,
+        {name: {at, answer, heard}} (who we invited); scratch.invited_by: {name: {at,
         line, reply}} (who invited us). The prompt shows them (TODAY SO FAR).
         """
         s = self.scratch
@@ -1468,18 +1493,24 @@ class Persona:
             return
         names = [t.strip() for t in str(to or "").split(",") if t.strip()]
         invited_by = getattr(s, "invited_by", None) or {}
+        answering = set()  # a line that answers an invitation is not one
         for who, inv in invited_by.items():
             if inv.get("reply") is None and (not names or who in names):
                 inv["reply"] = " ".join(text.split())[:60]
+                answering.add(who)
         s.invited_by = invited_by
-        if INVITE_RE.search(text):
+        invited = [w for w in names if w not in answering and _invites(text, w)]
+        if invited:
             invites = getattr(s, "invites", None) or {}
-            for who in names:
+            for who in invited:
                 old = invites.get(who)
                 if not old or old["at"].date() != now.date():
-                    invites[who] = {"at": now, "answer": None}
+                    invites[who] = {"at": now, "answer": None, "heard": 0}
             s.invites = invites
-        elif PROMISE_RE.search(text) and not (MAYBE_RE.search(text) or DECLINE_RE.search(text)):
+        elif INVITE_WORD_RE.search(text) or INVITE_YOU_RE.search(text):
+            pass  # about an invitation, not a promise ("Davetin için sağ ol, getiririm")
+        elif (PROMISE_RE.search(text) and not LATER_DAY_RE.search(text)
+              and not (MAYBE_RE.search(text) or DECLINE_RE.search(text))):
             promise = {"what": " ".join(text.split())[:80], "to": names[0] if names else None,
                        "at": now, "done": False, "reminded": False}
             s.promises = ((getattr(s, "promises", None) or []) + [promise])[-10:]
@@ -1495,22 +1526,41 @@ class Persona:
         for entry in entries:
             speaker, text = entry[0], str(entry[1])
             to = str(entry[2]) if len(entry) > 2 and entry[2] else ""
-            if speaker in invites and invites[speaker]["answer"] is None:
-                invites[speaker]["answer"] = _answer(text)
-            if INVITE_RE.search(text) and (not to or self.name in to):
+            # The answer is the invitee's own line among the next few: "Hayır, kahve
+            # istemem" ten lines later read as a refusal
+            answering = False
+            for who, inv in invites.items():
+                if inv["answer"] is not None or inv.get("heard", 0) >= INVITE_ANSWER_LINES:
+                    continue
+                inv["heard"] = inv.get("heard", 0) + 1
+                if who == speaker:
+                    inv["answer"] = _answer(text)
+                    answering = True
+            if not answering and (not to or self.name in to) and _invites(text, self.name):
                 old = invited_by.get(speaker)
                 if not old or old["at"].date() != now.date():
                     invited_by[speaker] = {"at": now, "line": text, "reply": None}
         s.invites, s.invited_by = invites, invited_by
 
     def _keep_promises(self, description):
-        """An action handing over what a promise named keeps that promise."""
+        """An action handing over what a promise named keeps that promise.
+
+        Within PROMISE_KEPT_WITHIN, handing anything to the one promised keeps
+        it too: "Hemen getireceğim" names no thing, "Bu benden ikram" another.
+        """
         if not GIVE_RE.search(description or ""):
             return
+        now = self.scratch.curr_time
         for promise in getattr(self.scratch, "promises", None) or []:
-            to = promise.get("to") or ""
-            skip = {to.split()[0].lower()[:4]} if to else set()
-            if not promise["done"] and _things(promise["what"], skip) & _things(description, skip):
+            if promise["done"]:
+                continue
+            to = (promise.get("to") or "").split()
+            first = to[0] if to else ""
+            skip = {first.lower()[:4]} if first else set()
+            things = _things(promise["what"], skip)
+            soon = bool(now) and now - promise["at"] <= PROMISE_KEPT_WITHIN
+            to_them = bool(first) and re.search(rf"\b{re.escape(first)}", description, re.I)
+            if things & _things(description, skip) or (soon and (to_them or not things)):
                 promise["done"] = True
 
     def _stepped_out(self, name, maze=None, personas=None) -> bool:

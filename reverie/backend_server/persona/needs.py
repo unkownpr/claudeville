@@ -29,11 +29,14 @@ RELIEF_WORDS = {
 TOILET_RE = re.compile(r"ihtiyacını gider|tuvaleti kullan|tuvalete gir|us(e|es|ing) the "
                        r"(toilet|bathroom)", re.I)
 # Leaving the bathroom, a shower, washing up or the morning routine there is not
-# the toilet ("banyodan çıkıp tezgâha dönüyor", "mutfak lavabosunda fincanları yıkıyor")
+# the toilet ("banyodan çıkıp tezgâha dönüyor", "mutfak lavabosunda fincanları yıkıyor"),
+# nor is getting ready, cleaning it or waiting outside it. No "diş": with re.I
+# Python folds ı and i, so "dışarı çıkıp tuvalete gidiyor" was not the toilet.
 NOT_TOILET_RE = re.compile(
     r"\b(banyo|tuvalet|lavabo)\w*?(dan|den|tan|ten)\b|\bout of the (bathroom|toilet)"
-    r"|\bduş|\bshower|banyo yap|\bbath(e|es|ing)?\b|\byık(a|ıy|an)|\bdiş|fırçal|t[ıi]raş"
-    r"|\bbrush", re.I)
+    r"|\bduş|\bshower|banyo yap|\bbath(e|es|ing)?\b|\byık(a|ıy|an)|fırçal|t[ıi]raş"
+    r"|\bbrush|\bhazırlan|\bmakyaj|\btar(ıyor|ayıp|ayarak)\b|\btemizl|\bsüpür|\bbekl"
+    r"|\bclean|\bwait", re.I)
 TOILET_ACTION = "tuvaleti kullanıyor"  # what a walk to a toilet becomes on arrival
 # A dish on its own counts too ("yoğurt ve meyve"), unless it is being made,
 # served or bought for someone ("Maria için tost hazırlıyor").
