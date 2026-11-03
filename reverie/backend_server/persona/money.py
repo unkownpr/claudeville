@@ -38,11 +38,16 @@ BUY_WORDS = ("buy", "purchas", "satın al", "alışveriş", "ödüyor", r"ödeme
 # In a shop, taking the goods is buying them: "Harvey Oak Supply Store'da ... balon ve kalp
 # süsleri alıyor", "süslerini tezgâhtan alıyor" (run 19). Not a breath, a note, a choice
 # still thought about, nor a queue. Nor advice, help, a basket, one's own phone or card,
-# nor picking it up to look at ("eline alıp inceliyor"), inceleme-b24 #3.
+# nor picking it up to look at ("eline alıp inceliyor"), inceleme-b24 #3. Nor what one
+# wears or carries ("çantasını alıp kafeye geri yürüyor", "montunu alıp dışarı çıkıyor"
+# were 150 TL each, inceleme-b28 #3); a book, a notebook, a laptop or one's things only
+# as one's own ("defterini alıp"), "yeni bir defter alıyor" and "parti eşyaları" are bought.
 SHOP_TAKE_RE = re.compile(r"\bal(ıyor|ıp|arak)\b", re.I)
 NOT_BOUGHT_RE = re.compile(r"\b(nefes|not|karar|ilham|fikir|bilgi|soluk|mola|fiyat|duş|hava"
                            r"|sipariş|tavsiye|yardım|izin|cevap|haber|onay|teklif|öneri"
-                           r"|eline|telefonun|kartın|sepet)\w*\s+(geri\s+)?al"
+                           r"|eline|telefon|kartın|sepet|çanta|mont|ceket|palto|kaban|hırka"
+                           r"|cüzdan|şemsiye|anahtar|gözlü[kğ])\w*\s+(geri\s+)?al"
+                           r"|\b(kita[pb]|defter|laptop|bilgisayar|eşya)\w*n[ıiuü]\s+(geri\s+)?al"
                            r"|düşün|\bbekl|\bwait", re.I)
 SHOP_RE = re.compile(r"market|store|shop|pharmacy|supply|bakery|mağaza|dükkan", re.I)
 # Food is paid for only where it is sold: an owned place, a shop, a cafe or a pub.
@@ -931,17 +936,32 @@ def _hold_caption(scratch, guest, owners):
     guest.pop("held_caption", None)
     kind = _unserved_kind(scratch, owners)
     if kind:
-        guest["blocked"] = kind  # not fed, not billed; the owner serves here
-        if not _foods_named(scratch.act_description) \
-                and not {kind, "meal"} & _ordered_kinds(guest):
+        if _unasked(scratch.act_description, kind, guest):
             # Nothing named, nothing of it asked for, come for or ready: no wait to write
             # (a named thing is still what is waited for, run 17). Run 21 12:25,
             # Maria's own "hafif bir şeyler atıştırıyor" became "siparişini bekliyor", the
-            # invented order was served and billed ("bir şey istemiştim sanki, unuttun mu?")
+            # invented order was served and billed ("bir şey istemiştim sanki, unuttun mu?").
+            # Nothing waited for is nothing missing either: "Önünde yiyecek yok, sana henüz
+            # bir şey getirilmedi" under it nudged the invented order (inceleme-b28 #5)
+            guest.pop("blocked", None)
             return
+        guest["blocked"] = kind  # not fed, not billed; the owner serves here
+        if kind not in {_kind_of(w) for w in _things(guest.get("order"))}:
+            # Sitting down to eat it here is ordering it now: run 22 11:13, Maria's slot
+            # "Hobbs Cafe'de öğle yemeğini yiyor" with only a coffee served waited 34 min
+            # as "yemeğini bekliyor", and Isabella, never told, said "Yemeğin tam önünde"
+            old = guest.get("order")
+            guest["order"] = " ".join(filter(None, (scratch.act_description, old)))
+            if not old or guest.get("served"):
+                guest["order_at"] = getattr(scratch, "curr_time", None)
         waiting = _waiting_for(scratch.act_description, kind)
         guest["held_caption"] = (waiting, scratch.act_description, kind)
         scratch.act_description = waiting
+
+
+def _unasked(action, kind, guest):
+    """Eating `kind` names no food, and none of it was asked for, come for or is ready."""
+    return not _foods_named(action) and not {kind, "meal"} & _ordered_kinds(guest)
 
 
 def served_here(scratch, kind, owners=None):
@@ -1002,6 +1022,7 @@ def _pay(scratch, action, owners):
         # Still on the way: "Kahvesini alıp Hobbs Cafe'ye yürüyor" is a coffee
         # carried from home, not a meal bought at the cafe; from a shop it is goods
         _walk_out_purchase(scratch, action, owners)
+        _finished_on_the_way(scratch, guest, action)
         return
     # Home is the building (world:sector), not just the room you sleep in
     home = ":".join((scratch.living_area or "").split(":")[:2])
@@ -1045,7 +1066,7 @@ def _pay(scratch, action, owners):
         if not (owner or FOOD_SOLD_RE.search(sector)):
             return  # own food in the library or the dorm kitchen
         if not may_eat(scratch, kind, action, owners):
-            if guest is not None:
+            if guest is not None and not _unasked(scratch.act_description, kind, guest):
                 guest["blocked"] = kind  # nothing brought yet: not fed, not billed
             return
         if kind != "meal" and "meal" in _paid(scratch):
@@ -1085,9 +1106,40 @@ def _walk_out_purchase(scratch, action, owners):
             and left[1] and (now - left[1]).total_seconds() <= VISIT_GRACE_MIN * 60 else None
     if not visit:
         return
+    # On the way to another shop, what the walk names is bought there: "Harvey Oak Supply
+    # Store'a gidip balon alıyor" out of the market was billed at both (inceleme-b28 #2)
+    dest = (getattr(scratch, "act_address", None) or "").split(":")[1:2]
+    if dest and dest[0] != visit[0] and SHOP_RE.search(dest[0]):
+        return
     owner = next((o for place, o in owners.items() if place in visit[0]), None)
     if owner != scratch.name:
         _purchase(scratch, visit[0], owner, visit)
+
+
+FINISHED_RE = re.compile(r"\bbitir(ip|erek|dikten)\b", re.I)
+
+
+def _finished_on_the_way(scratch, guest, action):
+    """ "çorbasını bitirip yurda dönüyor": the served thing the walk names as finished is
+    eaten, once (entry["fed"]). The serve on the guest's arrival step fed nothing
+    (_feed_seated waits for the seat), and the walk out relieved nothing (inceleme-b28 #7).
+    guest: this visit's entry, else the one just left (money_left_entry)."""
+    if not FINISHED_RE.search(action or ""):
+        return
+    left = getattr(scratch, "money_left_entry", None)
+    entry = guest if guest is not None else (left[1] if left else None)
+    served = (entry or {}).get("served")
+    if not served or served.get("what") == "nothing":
+        return
+    visit_left = getattr(scratch, "money_visit_left", None)
+    visit = getattr(scratch, "money_visit", None) or (visit_left[0] if visit_left else None)
+    had = {_kind_of(served["what"])} | _paid(scratch, visit)
+    fed = entry.setdefault("fed", set())
+    for word in _foods_named(action[:FINISHED_RE.search(action).start()]):
+        kind = _kind_of(_named(word) or "")
+        if kind in ("meal", "snack") and kind in had and kind not in fed:
+            fed.add(kind)
+            fed_served(scratch, kind, f"{_his(word)} yiyor")
 
 
 # A stream is not seven silent hours: every STREAM_EVENT_MIN of streaming one

@@ -159,7 +159,9 @@ class ShortLieDownIsNoNightTest(OwnerRegistry):
 
     def test_the_runs_hour_is_the_night(self):
         s = self.klaus(at(22, 2), 94.0)  # run 18: 58 min
-        self.assertTrue(needs.is_night_sleep(s, "yatağına uzanıyor ve dinleniyor", 58))
+        self.assertTrue(needs.is_night_sleep(s, "yatağına uzanıp gözlerini kapatıyor", 58))
+        # Lying resting is no night short of NIGHT_SLEEP_MIN (B29a, hakem-kosu22 #8)
+        self.assertFalse(needs.is_night_sleep(s, "yatağına uzanıyor ve dinleniyor", 58))
 
 
 # --------------------------------------------------------------------------- 5. street

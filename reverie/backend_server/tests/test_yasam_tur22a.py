@@ -167,7 +167,10 @@ class LyingInBedExhaustedIsSleepTest(OwnerRegistry):
     def test_late_and_exhausted_in_bed_is_the_night(self):
         s = self.klaus(at(22, 2), 94.0)
         self.assertTrue(needs.is_asleep(s, self.ACT))
-        self.assertTrue(needs.is_night_sleep(s, self.ACT, 60))
+        # Resting rests the body; the night (dream, compaction) is the real sleep: run 22,
+        # 21:57 "yatağına uzanıp ... dinleniyor" dreamt an hour early (B29a, hakem-kosu22 #8)
+        self.assertFalse(needs.is_night_sleep(s, self.ACT, 60))
+        self.assertTrue(needs.is_night_sleep(s, "yatağına uzanıp gözlerini kapatıyor", 60))
 
     def test_rested_or_by_day_or_awake_in_bed_is_not(self):
         self.assertFalse(needs.is_night_sleep(self.klaus(at(22, 2), 50.0), self.ACT, 60))

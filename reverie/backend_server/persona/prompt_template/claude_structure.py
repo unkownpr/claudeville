@@ -510,7 +510,9 @@ def _given_to(scratch, guest) -> str:
     given = [f"{_at_clock(t)} {_served_words(text) or 'bir şey'}"
              for t, who, text, _gift in getattr(scratch, "servings", None) or []
              if who == guest and t and t.date() == now.date()]
-    line = f"{_dative(_first(guest))} bugün verdiklerin: {', '.join(given[-3:]) or '—'}"
+    # None given is said as such: run 22, "Yemeğin tam önünde" with no meal handed over
+    line = (f"{_dative(_first(guest))} bugün verdiklerin: {', '.join(given[-3:])}" if given
+            else f"{_dative(_first(guest))} bugün henüz bir şey vermedin")
     served = (money.guests_here(scratch).get(guest) or {}).get("served") or {}
     if served.get("counter") and served.get("at"):
         line += f"; {_at_clock(served['at'])} tezgâhtan kendisi aldı"
@@ -992,6 +994,18 @@ yourself - you do not know this person unless they tell you who they are.
 
     nearby_lines = [f"- {name}: {activity}" for name, activity in close_personas]
     talking_to = [guest for guest, _ in waiting if in_talk_with(scratch, guest)]
+    # Served something else, now waiting for what they sat down to eat (money._hold_caption
+    # takes it as ordered): run 22, Maria's 11:13 lunch slot with only a coffee served, 34
+    # minutes and "Yemeğin tam önünde" (the unserved notes below are for nothing served)
+    waiting_for = sorted(guest for guest, entry in guests.items()
+                         if entry.get("held_caption") and guest in in_room
+                         and guest not in {g for g, _ in waiting})
+    for guest in waiting_for:
+        entry = guests[guest]
+        asked = entry.get("order_at")
+        when = f" {_at_clock(asked)}" if asked else ""
+        nearby_lines.append(f"- {_first(guest)}{when} {_order_thing(entry)} istedi, masasında "
+                            "bekliyor; bunu ona henüz servis etmedin.")
     for guest, since in waiting:
         # Run 17: ordered 17:14, served 17:42, 28 minutes of "servis hazırlıyor"
         asked = (guests.get(guest) or {}).get("order_at")
@@ -1044,7 +1058,8 @@ yourself - you do not know this person unless they tell you who they are.
     # önce verdim" nor "hâlâ gelmedi" against the till (run 20, 15:00 and 12:32)
     asking = {e[0] for e in conversation_context or [] if e and e[0] != scratch.name}
     for guest in sorted(guests):
-        if guest in in_room and (guest in asking or in_talk_with(scratch, guest)):
+        if guest in in_room and (guest in asking or in_talk_with(scratch, guest)
+                                 or guests[guest].get("held_caption")):
             nearby_lines.append(f"- {_given_to(scratch, guest)}")
     mine = _served_to_me(scratch)
     if mine:
@@ -1991,7 +2006,24 @@ class UnifiedPersonaClient:
         if self._leaves_company(answer, here):
             return True
         return self._walks_into_company() or self._answer_joins_company(answer) \
-            or self._approached()
+            or self._approached() or self._line_due(now, here, answer)
+
+    def _line_due(self, now, here, answer="") -> bool:
+        """Someone here has a line this step (a goodbye due, or a line said) and this answer
+        says none back. Run 22, 17:47:50: Isabella compacted at 174K in the step Maria said
+        "Ben kaçıyorum, annemi aramam lazım. 20:30'da kurabiyeyi unutma" (her caption "yurda
+        dönüp" read as the company gone); the line was answered from a fresh session."""
+        if self._answer_line(answer):
+            return False
+        for name in here | {getattr(self.persona.scratch, "chatting_with", None)}:
+            other = _town.get(name) if name and name != self.persona_name else None
+            o = getattr(other, "scratch", None)
+            if o is None or getattr(o, "curr_time", None) != now:
+                continue  # not this step's move (a goodbye flag left from the last one)
+            if getattr(other, "_farewell_now", False) is True \
+                    or getattr(other, "_last_spoke_at", None) == now:
+                return True
+        return False
 
     def _answer_joins_company(self, answer) -> bool:
         """This call's answer is a new action in another room where someone awake is.

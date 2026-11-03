@@ -88,7 +88,8 @@ class AServedMealFeedsTest(OwnerRegistry):
 class AnUnorderedSnackIsNoOrderTest(OwnerRegistry):
     """#2: 12:25:00 Maria's own "hafif bir şeyler atıştırıyor" became "siparişini bekliyor";
     the invented order was served and billed. Nothing named and nothing ordered is no wait:
-    the caption stays, nothing is fed or billed (the owner serves here: nothing_brought)."""
+    the caption stays, nothing is fed or billed, and nothing is said to be missing
+    (inceleme-b28 #5: "Önünde yiyecek yok" under her own snack, B29a)."""
 
     def maria(self, hunger=44.0):
         money.update(isabella("tezgâhın arkasında bekliyor", at(12, 18)), OWNERS)
@@ -105,7 +106,7 @@ class AnUnorderedSnackIsNoOrderTest(OwnerRegistry):
         self.assertIsNone(guest_entry(MARIA).get("held_caption"))
         self.assertEqual(maria.money, 500)
         self.assertGreater(maria.needs["hunger"], 44.0)
-        self.assertEqual(money.nothing_brought(maria, OWNERS), "Isabella")
+        self.assertIsNone(money.nothing_brought(maria, OWNERS))
 
     def test_an_ordered_snack_still_waits(self):
         maria = self.maria()

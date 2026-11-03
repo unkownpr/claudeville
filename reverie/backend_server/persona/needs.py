@@ -156,9 +156,16 @@ EXHAUSTED_BED_MIN = 30
 RESTING_RE = re.compile(
     r"gözler(i|ini) kapa|eyes closed|yatakta\b[^,;]*\buzan|yatağ(a|ına)\b[^,;]*\buzan", re.I)
 # "dinl" is listening (dinliyor), not resting (dinlendiriyor). "kitabını karıştırıyor"
-# (run 18, Maria 21:40) is a book too.
+# (run 18, Maria 21:40) is a book too. Thinking over the day is awake: run 22, Isabella
+# "yatağına uzanıp gün boyunca olanları düşünerek dinleniyor" at 21:57 dreamt and compacted,
+# an hour before "yatağına girip uyumaya hazırlanıyor".
 AWAKE_IN_BED_RE = re.compile(
-    r"telefon|kita[pb]|karıştır|oku|mesaj|izl|yaz|konuş|dinl(?!en)|phone|read", re.I)
+    r"telefon|kita[pb]|karıştır|oku|mesaj|izl|yaz|konuş|dinl(?!en)|düşün|phone|read|think",
+    re.I)
+# Sleeping, not lying down to rest: a sleep word or eyes closed. Only this is the night
+# (dream and day-end compaction) short of NIGHT_SLEEP_MIN; "yatağına uzanıp dinleniyor"
+# still rests the body (_exhausted_in_bed). "gözleri yavaş yavaş kapanıyor" (run 15) closes.
+EYES_CLOSED_RE = re.compile(r"gözler(i|ini)\b[^,;]*\bkapa|eyes (are )?clos", re.I)
 # A new meal starts after this long without eating (one meal spans many steps).
 MEAL_GAP_MIN = 20
 # What is said after the walk ("tuvalete gidip ihtiyacını gideriyor").
@@ -791,13 +798,24 @@ def is_asleep(scratch, action=None):
             and in_sleep_hours(scratch)) or _exhausted_in_bed(scratch, action)
 
 
+def _sleeping(action):
+    """A sleep word (not "yatağa" alone) or eyes closed: asleep, not resting in bed."""
+    words = [w for w in RELIEF_WORDS["fatigue"] if w != "yatağa"]
+    return matches(words, action) or bool(EYES_CLOSED_RE.search(action))
+
+
 def is_night_sleep(scratch, description, minutes):
-    """Going to bed for the night, not a nap: long, or in the usual sleep hours."""
+    """Going to bed for the night, not a nap: long, or asleep in the usual sleep hours (or
+    late and worn out). Lying in bed resting is the night only when long (_sleeping)."""
     if not is_asleep(scratch, description or ""):
         return False
-    if (minutes or 0) >= NIGHT_SLEEP_MIN or in_sleep_hours(scratch) or (
-            (minutes or 0) >= EXHAUSTED_BED_MIN
-            and _exhausted_in_bed(scratch, (description or "").lower())):
+    if (minutes or 0) >= NIGHT_SLEEP_MIN:
+        return True
+    low = (description or "").lower()
+    if not _sleeping(low):
+        return False
+    if in_sleep_hours(scratch) or (
+            (minutes or 0) >= EXHAUSTED_BED_MIN and _exhausted_in_bed(scratch, low)):
         return True
     hour = scratch.curr_time.hour if scratch.curr_time else 12
     # In bed, or an hour or more: "koltukta uyuyakalıyor" for 20 min at 21:30 is a doze

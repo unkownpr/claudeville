@@ -258,7 +258,7 @@ class OwnerSeesWhatSheHandedTest(OwnerRegistry):
         isa = owner_persona(at(15, 0), guest=MARIA)
         text = prompt(isa, [(MARIA, "masada oturuyor", 3)],
                       [(MARIA, "Siparişim hâlâ gelmedi mi?")])
-        self.assertIn("Maria'ya bugün verdiklerin: —", text)
+        self.assertIn("Maria'ya bugün henüz bir şey vermedin", text)  # B29a, was "—"
         self.assertIn("Yaklaşık 20 dakikadır bekliyor", text)
 
 
