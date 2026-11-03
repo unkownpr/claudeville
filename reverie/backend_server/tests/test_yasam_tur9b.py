@@ -164,8 +164,8 @@ class PositiveFamilyTest(Fresh):
         p._seen_people = {MARIA: {"first": at(10, 16), "last": at(13, 5), "activity": None}}
         p.scratch.money_ledger = [(at(16, 40), f"{KLAUS} paid you 60 TL at Hobbs Cafe")]
         text = cs.build_step_prompt(p, [], [], {})
-        self.assertIn("Bugün gelenler: Maria (10:16–13:05), Klaus (16:40); hepsi gitti, şu an "
-                      "burada kimse yok.", text)
+        self.assertIn("Bugün gelenler: Maria 10:16'da geldi, 13:05'te çıktı; Klaus 16:40'ta "
+                      "uğradı; hepsi gitti, şu an kimse yok.", text)
 
     def test_visits_are_split_where_nobody_was_seen(self):
         p = cafe_owner()
@@ -176,8 +176,8 @@ class PositiveFamilyTest(Fresh):
                 p.scratch.curr_time += MIN
         p.scratch.curr_time = p.scratch.act_start_time = at(17, 3)
         text = cs.build_step_prompt(p, [], [], {})
-        self.assertIn("Bugün gelenler: Maria (10:16–11:30, 12:20–13:05); hepsi gitti, şu an "
-                      "burada kimse yok.", text)
+        self.assertIn("Bugün gelenler: Maria 10:16'da geldi, 11:30'da çıktı, sonra 12:20'de "
+                      "geldi, 13:05'te çıktı; hepsi gitti, şu an kimse yok.", text)
 
     def test_at_most_four_visits_and_an_open_one_is_here_now(self):
         p = cafe_owner()
@@ -186,7 +186,8 @@ class PositiveFamilyTest(Fresh):
             p._note_seen([(MARIA, "kahve içiyor")])
         p.scratch.curr_time = at(13)
         said = cs._day_visitors(p)
-        self.assertIn("Maria (10:00, 11:00, 12:00, 13:00–şimdi)", said)
+        self.assertIn("Maria 10:00'da uğradı, sonra 11:00'de uğradı, sonra 12:00'de uğradı, "
+                      "sonra 13:00'te geldi, hâlâ burada", said)
         self.assertIn("şu an burada: Maria", said)
         self.assertNotIn("09:00", said)
 

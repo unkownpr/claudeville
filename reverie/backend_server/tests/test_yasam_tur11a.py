@@ -244,10 +244,12 @@ class ServiceWordsTest(MoneyState):
         return money._guests["Hobbs Cafe"][guest]["served"]
 
     def test_a_question_after_the_serving_does_not_cancel_it(self):
-        served = self.serve("Az sütlü kahven hazır. Sırtına bir yastık da getireyim mi?")
+        # "Buyur": a bare "hazır" is ready at the counter, not served (tur16a, run 15 #6)
+        served = self.serve("Buyur, az sütlü kahven hazır. Sırtına bir yastık da getireyim mi?")
         self.assertIsNotNone(served)
         self.assertEqual(served["what"], "coffee")
-        self.assertIsNotNone(self.serve("Kahven hazır Klaus, başka bir şey ister misin?", KLAUS))
+        self.assertIsNotNone(self.serve("Buyur Klaus, kahven hazır, başka bir şey ister misin?",
+                                        KLAUS))
 
     def test_geldi_serves(self):
         served = self.serve("Tost ve sıcak sütün geldi Maria.")

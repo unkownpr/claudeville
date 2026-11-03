@@ -1804,6 +1804,9 @@ class ReverieServer:
             persona._away_talk = (partner, chat_lines)
             return
         self._remember_talk(persona, partner, chat_lines, reason)
+        # A scene that ends is felt by each side once, with its lines (run 15: Klaus
+        # felt nothing for an hour of games and a toast); the step reply's feelings
+        emotions.scene_ended(persona, chat_lines)
 
     def _remember_talk(self, persona, partner, chat_lines, reason=None):
         """Associative memory, the moment and the talk's end for one persona."""

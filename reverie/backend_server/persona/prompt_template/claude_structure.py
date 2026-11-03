@@ -768,7 +768,8 @@ def build_step_prompt(
     urges = emotions.urge_lines(persona, present={n for n, *_ in nearby_personas or []})
     if urges:
         feel_str += "\nUrges:\n" + "\n".join(f"- {u}" for u in urges)
-    on_mind = [x for x in (emotions.moment_line(persona), _shopped_here(scratch))
+    on_mind = [x for x in (_toilet_line(persona), emotions.moment_line(persona),
+                           _shopped_here(scratch))
                + tuple(_promise_lines(scratch)) + tuple(_appointment_lines(persona))
                + tuple(_unasked_plan_lines(persona)) + tuple(_evening_lines(persona)) if x]
     mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
@@ -2734,18 +2735,54 @@ def _day_visitors(persona: Persona) -> str:
         if not any(a - VISIT_SLACK <= t <= b + VISIT_SLACK for a, b in spans):
             spans.append([t, t])
     if not came:
-        return "Bugün henüz kimse gelmedi."
+        return "Bugün henüz kimse gelmedi; şu an kimse yok."
+    # Run 15: the list was read as people coming ("kafeye müşteri gelince" relief at
+    # 19:36 with both others in the dorm): each visit is told as done, with its times
     parts, here = [], []
     for name in sorted(came, key=lambda n: min(a for a, _ in came[n])):
         spans = sorted(came[name])[-VISITS_SHOWN:]
-        shown = [f"{a:%H:%M}–{b:%H:%M}" if f"{a:%H:%M}" != f"{b:%H:%M}" else f"{a:%H:%M}"
+        shown = [f"{_at_clock(a)} geldi, {_at_clock(b)} çıktı"
+                 if f"{a:%H:%M}" != f"{b:%H:%M}" else f"{_at_clock(a)} uğradı"
                  for a, b in spans]
         if now - spans[-1][1] < VISIT_SLACK:  # seen this step: the visit is still on
-            shown[-1] = f"{spans[-1][0]:%H:%M}–şimdi"
+            shown[-1] = f"{_at_clock(spans[-1][0])} geldi, hâlâ burada"
             here.append(_first(name))
-        parts.append(f"{_first(name)} ({', '.join(shown)})")
-    tail = f"şu an burada: {', '.join(here)}." if here else "hepsi gitti, şu an burada kimse yok."
-    return f"Bugün gelenler: {', '.join(parts)}; {tail}"
+        parts.append(f"{_first(name)} {', sonra '.join(shown)}")
+    tail = (f"şu an burada: {', '.join(here)}." if here
+            else "hepsi gitti, şu an kimse yok.")
+    return f"Bugün gelenler: {'; '.join(parts)}; {tail}"
+
+
+def _in_building(scratch, building) -> bool:
+    """Standing in the building (world:sector) now, not on the way in."""
+    address = getattr(scratch, "act_address", None) or ""
+    return ((address == building or address.startswith(building + ":"))
+            and getattr(scratch, "on_site", True) is not False
+            and not getattr(scratch, "planned_path", None))
+
+
+def _toilet_line(persona: Persona) -> str:
+    """ "Şimdi tuvalete gidiyorsun; kafede şu an senden başka kimse yok." on a toilet walk
+    or in the toilet, with who really is in the building, else ''.
+
+    Run 15, 19:36: on her way to the toilet Isabella "tuvalete gitmekten vazgeçip
+    tezgâhın arkasına dönüyor" and felt relief "kafeye müşteri gelince"; nobody came.
+    """
+    from persona.persona import _locative, _place_of  # persona.persona imports this module
+
+    s = persona.scratch
+    address = getattr(s, "act_address", None) or ""
+    parts = address.split(":")
+    if len(parts) < 2 or not needs.toilet_trip(getattr(s, "act_description", None) or "",
+                                                address):
+        return ""
+    building = ":".join(parts[:2])
+    others = sorted(_first(name) for name, p in _town.items()
+                    if p is not persona and _in_building(p.scratch, building))
+    walking = getattr(s, "on_site", True) is False or getattr(s, "planned_path", None)
+    where = "tuvalete gidiyorsun" if walking else "tuvaletesin"
+    who = f"{', '.join(others)} var" if others else "senden başka kimse yok"
+    return f"Şimdi {where}; {_locative(_place_of(address))} şu an {who}."
 
 
 def _errand_text(persona: Persona) -> str:
@@ -3200,10 +3237,15 @@ def _format_remaining_schedule(scratch) -> str:
             start = accumulated
             accumulated += duration
             if accumulated > curr_min:  # In progress or still ahead
-                lines.append(f"- {_clock(start)}-{_clock(accumulated)} {task}"
-                             f"{_already_bought(scratch, task)}"
-                             f"{_already_eaten(scratch, task, start)}"
-                             f"{_already_done(scratch, task)}")
+                eaten = _already_eaten(scratch, task, start)
+                marks = f"{_already_bought(scratch, task)}{eaten}{_already_done(scratch, task)}"
+                if eaten:
+                    # Run 15: "öğle yemeği (zaten 11:14'te yedin)" still fed Maria at
+                    # hunger 10; the slot is no meal any more
+                    lines.append(f"- {_clock(start)}-{_clock(accumulated)} serbest zaman; "
+                                 f"plandaki {task}{marks}, bu öğünü atla")
+                else:
+                    lines.append(f"- {_clock(start)}-{_clock(accumulated)} {task}{marks}")
 
     return "\n".join(lines[:8]) if lines else "(schedule complete for today)"
 

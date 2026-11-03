@@ -60,7 +60,10 @@ _FINISHING = (r"\b(" + "|".join(MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WO
 # "çiğnenmiş sakız" fed people (inceleme-b12 #2).
 _CHEW = (r"\b(yi(yor|yip|yerek)|yerken|atıştır|kahvaltı\w* (yap|ed)|eat"
          r"|lokma(?!\w*\s+(bile\s+)?ye?me)|ısır(ıyor|ıp|arak|ık al)|kaşıkl(ıyor|ayıp|ayarak)"
-         r"|çiğn(iyor|eyip|eyerek)|yemeye\b(?! (karar|niyet|gid|çık))|yemeğe (başl|devam|koyul))")
+         r"|çiğn(iyor|eyip|eyerek)|yemeye\b(?! (karar|niyet|gid|çık))|yemeğe (başl|devam|koyul)"
+         # Run 15: "basit bir şeyler pişirip karnını doyuruyor" fed nobody. Verb forms
+         # only: "doyurucu" is a dish, "doyurmak için" a reason to go and cook
+         r"|doyur(uyor|up|arak|urken)\b)")
 _SIP = r"\b(iç(iyor|ip|erek)|yudum|drink|sip(s|ping)?\b)"
 _CHEWING_RE = re.compile(_CHEW, re.I)
 _SIPPING_RE = re.compile(_SIP, re.I)

@@ -139,7 +139,8 @@ class ServiceTest(MoneyState):
 
     def test_the_guest_named_in_the_serving_clause_is_served(self):
         g = self.seat(MARIA, KLAUS)
-        self.isa_says("Kahven hazır Maria. Klaus, çorban birazdan.", [MARIA, KLAUS])
+        # "Buyur": a bare "hazır" is no handover (tur16a, run 15 #6)
+        self.isa_says("Buyur Maria, kahven hazır. Klaus, çorban birazdan.", [MARIA, KLAUS])
         self.assertIsNotNone(money._guests["Hobbs Cafe"][MARIA]["served"])
         self.assertIsNone(money._guests["Hobbs Cafe"][KLAUS]["served"])
         self.assertEqual(g[KLAUS].money, 500)
@@ -185,7 +186,7 @@ class ServiceTest(MoneyState):
         g = self.seat(KLAUS)
         self.isa_says("Buyur Klaus, çorban sıcacık, afiyet olsun.", KLAUS)
         step(g[KLAUS], "çorbasını yiyor", 10)
-        self.isa_says("Klaus, kahven hazır.", KLAUS)
+        self.isa_says("Buyur Klaus, kahven hazır.", KLAUS)  # bare "hazır" serves no more
         self.assertEqual(g[KLAUS].money, 500 - money.MEAL_PRICE - money.DRINK_PRICE)
 
 

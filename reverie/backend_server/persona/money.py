@@ -55,8 +55,13 @@ FOOD_THING_RE = re.compile(
     r"|yoğurt|çorba|simit|börek|omlet|salata|makarna|kurabiye|kek|pasta|tatlı|yemeğ|yemek"
     r"|kahvalt|tabak|fincan|bardak", re.I)
 SERVED_THING_RE = re.compile(FOOD_THING_RE.pattern + "|hazır", re.I)
-# "Az sütlü kahven hazır", "Tost ve sıcak sütün geldi": served, with a thing in it
-READY_RE = re.compile(r"\b(geldi|hazır)\b", re.I)
+# "Tost ve sıcak sütün geldi": served, with a thing in it
+READY_RE = re.compile(r"\bgeldi\b", re.I)
+# "hazır" alone is ready at the counter, not handed over: "Bir dakika sabret, fincanın
+# hazır" (Isabella still making it) billed 25 TL four minutes before "Buyur Klaus,
+# küçük kahven hazır" (run 15). It serves with "buyur"/a handover word, or while the
+# owner's own action hands it over ("... masasına götürüyor").
+READY_HERE_RE = re.compile(r"\bhazır\b", re.I)
 NOT_SERVED_YET_RE = re.compile(
     r"\?|[ae]y[iı]m\b|[ae]c[ae](ğ|k)|[ıiuü]yorum\b|(mek|mak) için|sipariş|soru|menü|menu"
     r"|\botur(un|sana)?\b|\bgeç(in)?\b|tuvalet|banyo|olunca|olduğunda|birazdan"
@@ -64,6 +69,8 @@ NOT_SERVED_YET_RE = re.compile(
     r"|\bşimdi\b|\bhemen\b|\bgel(ir|iyor)\b|getirem|getirmem|getirmedi"
     # The aorist is a promise too: "Maria, kekten bir dilim getiririm." billed 20 TL
     r"|getirir(im|iz)\b"
+    # Still to wait: "Bir dakika sabret", "biraz bekle" (not "beklettiğim için")
+    r"|\bsabr(et|edin)\b|\bbekle(\b|yin\b|sene\b)|\bbir (dakika|saniye)\b"
     # Setting it aside for later: "Kekten bir dilim ayırabilirim, yarısı senin sonuçta"
     # (run 14 billed 20 TL), "yarına saklarım", "bir tane bırakabilirim"
     r"|\b(ayır|bırak|sakla)\w*?([ae]bil|[ae]c[ae][kğ]|[ae]y[iı]m\b|r[ıi]m\b|r[ıi]z\b)"
@@ -105,6 +112,8 @@ _pending_income: dict[str, list] = {}  # owner name -> [(payer, TL, place)] not 
 # {"what", "gift"}, "who": their scratch}}. The owner is told who waits unserved;
 # serving charges the guest.
 _guests: dict[str, dict[str, dict]] = {}
+# Everyone as of their last update(): name -> scratch (where an owner is now)
+_people: dict[str, object] = {}
 SERVE_WALK_UP = 5  # minutes unserved before the owner walks over by themselves
 
 
@@ -133,6 +142,7 @@ def _ledger(scratch, text):
 def update(scratch, owners=None):
     """Advance scratch.money to scratch.curr_time. owners maps place name -> owner."""
     owners = OWNERS if owners is None else owners
+    _people[scratch.name] = scratch
     job = scratch.job or {}
     if scratch.curr_time and scratch.money_time:
         minutes = (scratch.curr_time - scratch.money_time).total_seconds() / 60
@@ -273,8 +283,11 @@ def _unpromised(clause):
     return ", ".join(p for p in kept if p.strip())
 
 
-def _serving(text):
-    """The clauses of a line or an action that hand something over ([] if none)."""
+def _serving(text, handing=False):
+    """The clauses of a line or an action that hand something over ([] if none).
+
+    handing: the speaker's own action hands something over; then "hazır" serves too.
+    """
     out = []
     for clause in _SENTENCE_RE.split(text or ""):
         if clause.rstrip().endswith("?"):
@@ -282,9 +295,9 @@ def _serving(text):
         clause = _unpromised(clause)
         if not clause.strip():
             continue
+        ready = READY_RE.search(clause) or (handing and READY_HERE_RE.search(clause))
         if SERVE_RE.search(clause) or (BUYUR_RE.search(clause) and SERVED_THING_RE.search(clause)) \
-                or ((READY_RE.search(clause) or HANDOVER_RE.search(clause))
-                    and FOOD_THING_RE.search(clause)):
+                or ((ready or HANDOVER_RE.search(clause)) and FOOD_THING_RE.search(clause)):
             out.append(clause)
     return out
 
@@ -303,7 +316,7 @@ def served(scratch, text, to=None, owners=None):
     guest is named there is it whom the line was said to (to: "Buyurun, afiyet olsun").
     """
     owners = OWNERS if owners is None else owners
-    clauses = _serving(text)
+    clauses = _serving(text, handing=bool(_serving(getattr(scratch, "act_description", None))))
     if not clauses:
         return
     address = getattr(scratch, "act_address", None) or ""
@@ -446,11 +459,20 @@ def _bill(scratch, kind, what, gift, place, owner):
     paid = _paid(scratch)
     if kind in paid:
         return
-    # A treated meal leaves nothing to pay with it; a treated coffee is no free dinner
-    paid |= set(PRICES) - {"purchase"} if gift and kind == "meal" else {kind}
-    scratch.money_last_paid = f"{_visit_key(scratch)}#" + "+".join(sorted(paid))
+    # A treat is that one thing: a treated sandwich at 11:13 made Maria's 12:36 coffee
+    # and her 13:04 lunch from the fridge free (run 15)
+    _mark_paid(scratch, paid | {kind})
     if gift:
         return
+    _charge(scratch, kind, what, place, owner)
+
+
+def _mark_paid(scratch, kinds):
+    scratch.money_last_paid = f"{_visit_key(scratch)}#" + "+".join(sorted(kinds))
+
+
+def _charge(scratch, kind, what, place, owner):
+    """Take the price of `kind` from the persona; the place's owner is credited."""
     price = PRICES[kind]
     scratch.money -= price
     # "you now have 440 TL" right after paying read as good news ("relief")
@@ -471,6 +493,13 @@ def _host(scratch, owners=None):
         if place in address:
             return (None, None) if owner == scratch.name else (place, owner)
     return None, None
+
+
+def _owner_away(owner, place):
+    """The owner was last seen outside `place` (not known: in)."""
+    seen = _people.get(owner) if owner else None
+    return bool(seen is not None and place
+                and place not in (getattr(seen, "act_address", None) or ""))
 
 
 def _counter_take(action, kind):
@@ -538,7 +567,8 @@ def _pay(scratch, action, owners):
         # "tezgâhtan bir kurabiye alıyor": bought at the counter, then eaten
         what = _named(action)
         kind = kind or (_kind_of(what) if what else None)
-        if kind and (kind == "meal" or "meal" not in _paid(scratch)):
+        away = bool(kind) and _owner_away(owner, place)
+        if away or (kind and (kind == "meal" or "meal" not in _paid(scratch))):
             what = what or {"meal": "a meal", "snack": "a snack"}.get(kind) or "coffee"
             served = guest["served"]
             if served is None or served["what"] == "nothing" \
@@ -546,7 +576,15 @@ def _pay(scratch, action, owners):
                 guest["served"] = {"what": what, "gift": False, "counter": True,
                                    "at": getattr(scratch, "curr_time", None)}
             guest.pop("blocked", None)
-            _bill(scratch, kind, what, False, place, owner)
+            took = (_visit_key(scratch), getattr(scratch, "act_start_time", None))
+            if not away:
+                _bill(scratch, kind, what, False, place, owner)
+            elif getattr(scratch, "money_took", None) != took:
+                # The owner is out: what is taken from her fridge is bought, its one
+                # kind, once per take, whatever was treated or paid before in the visit
+                scratch.money_took = took
+                _mark_paid(scratch, _paid(scratch) | {kind})
+                _charge(scratch, kind, what, place, owner)
         return
     if kind:
         if not (owner or FOOD_SOLD_RE.search(sector)):

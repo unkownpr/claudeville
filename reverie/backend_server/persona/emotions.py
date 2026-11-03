@@ -505,7 +505,8 @@ def new_urges(persona, present=()):
         fired[key] = persona.scratch.curr_time
     persona._urges_fired = fired
     persona._urges_seen = keys | {k for k in seen if "@" in k}  # "lonely" may come back
-    return any(it["status"] == "pending" for it in created) or bool(keys - seen)
+    scene = wake_for_scene(persona)
+    return any(it["status"] == "pending" for it in created) or bool(keys - seen) or scene
 
 
 def conversation_closed(persona, partner, lines, walked_off=False):
@@ -600,6 +601,57 @@ def note_moment(persona, what):
     when = persona.scratch.curr_time
     if when and what:
         persona._moment = (when, what)
+
+
+# A scene: talk with others adding up to SCENE_LINES lines (one group or a few in a row,
+# each within MOMENT_WINDOW of the last). Run 15: Klaus felt nothing for an hour of
+# games and a toast with Maria; the only moment was "Maria ile konuştun", never asked.
+SCENE_LINES = 5
+SCENE_QUOTES = 3
+SCENE_QUOTE_CHARS = 90
+
+
+def scene_ended(persona, lines):
+    """A talk ended: once its lines add up to a scene, the moment quotes them and the
+    persona is woken once to say how it felt (moment_line, wake_for_scene)."""
+    me, now = persona.scratch.name, persona.scratch.curr_time
+    said = [(str(e[0]), " ".join(str(e[1]).split())) for e in lines or []
+            if e and len(e) > 1 and e[0] and e[1]]
+    if not now or not any(who != me for who, _ in said):
+        return
+    kept = getattr(persona, "_scene_lines", None)
+    if kept and now - kept[0] > MOMENT_WINDOW:
+        kept = None
+    said = (kept[1] if kept else []) + said
+    if len(said) < SCENE_LINES:
+        persona._scene_lines = (now, said)
+        return
+    persona._scene_lines = None
+    others = []
+    for who, _ in said:
+        if who != me and who.split()[0] not in others:
+            others.append(who.split()[0])
+    quotes = "; ".join(
+        f'{"sen" if who == me else who.split()[0]}: "{text[:SCENE_QUOTE_CHARS]}"'
+        for who, text in said[-SCENE_QUOTES:])
+    note_moment(persona, f"{' ve '.join(others)} ile uzunca vakit geçirdiniz, şimdi bitti; "
+                         f"son sözler: {quotes}")
+    persona._scene_wake = now
+
+
+def wake_for_scene(persona):
+    """True once after a scene ended (scene_ended), when not walking and not asleep."""
+    when = getattr(persona, "_scene_wake", None)
+    s = persona.scratch
+    if not when or not s.curr_time:
+        return False
+    if s.curr_time - when > MOMENT_WINDOW or getattr(persona, "_moment_told", None) == when:
+        persona._scene_wake = None  # too late, or already asked in a step since
+        return False
+    if getattr(s, "planned_path", None) or needs.is_asleep(s):
+        return False  # walking off after it: asked on arrival
+    persona._scene_wake = None
+    return True
 
 
 def moment_line(persona):
