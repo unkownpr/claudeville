@@ -134,6 +134,9 @@ COMPACTION_DEFER_TOKENS = MAX_CONTEXT_TOKENS - 20_000 - COMPACTION_TOKEN_LIMIT
 # This close under that ceiling only a live scene (a line within COMPACTION_QUIET)
 # still waits: the first quiet step compacts rather than the ceiling mid-scene
 COMPACTION_NEAR_CEILING = 8_000
+# Alone (nobody in the room or in sight, no talk, beat, live scene or guest waiting)
+# compact from here: run 16 walked into long scenes at 150K+ and hit the ceiling inside
+SOLO_COMPACTION_TOKENS = 130_000
 # context_tokens is the last call's prompt: the next call adds the next step prompt
 # and this reply, so the ceiling is per call (inceleme-b12 #6): MAX - 20K - the next
 # prompt (~ the last one, prompt_chars // 4) - COMPACTION_REPLY_TOKENS. Unknown size
@@ -1651,10 +1654,11 @@ class UnifiedPersonaClient:
 
         Isabella was compacted at 12:29 and 12:47 inside the day's one real
         scene. Past _defer_ceiling() nothing waits. `answer` is this call's reply.
+        Alone it is due from SOLO_COMPACTION_TOKENS, so a scene starts with room.
         """
         if context_tokens < COMPACTION_TOKEN_LIMIT:
             self._deferred_since = self._company_seen_at = self._company_left = None
-            return False
+            return context_tokens >= SOLO_COMPACTION_TOKENS and self._alone(answer)
         s = getattr(self.persona, "scratch", None)
         now = getattr(s, "curr_time", None)
         ceiling = self._defer_ceiling()
@@ -1674,6 +1678,19 @@ class UnifiedPersonaClient:
             return False
         self._deferred_since = self._company_seen_at = self._company_left = None
         return True
+
+    def _alone(self, answer="") -> bool:
+        """Nobody in the room or in sight, no talk, no social beat, no live scene and
+        no guest waiting (the owner in her empty cafe is alone)."""
+        p = self.persona
+        s = getattr(p, "scratch", None)
+        now = getattr(s, "curr_time", None)
+        if not now or getattr(p, "_in_room", None) or getattr(p, "_in_sight", None):
+            return False
+        if getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None):
+            return False
+        return not (self._social_beat(now, answer) or self._scene_live(now)
+                    or self._guest_unserved())
 
     def _social_beat(self, now, answer="") -> bool:
         """A beat no compaction falls on, up to the ceiling (run 16: 6 of 9 did): the

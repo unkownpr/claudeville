@@ -499,7 +499,8 @@ class CompactionTest(FreshMinds):
         p = make_persona(ISA)
         client = cs.UnifiedPersonaClient(p)
         over = cs.COMPACTION_TOKEN_LIMIT + 1000
-        self.assertFalse(client._compaction_due(cs.COMPACTION_TOKEN_LIMIT - 1))
+        # alone, 130K-160K compacts early (B18c); below that nothing does
+        self.assertFalse(client._compaction_due(cs.SOLO_COMPACTION_TOKENS - 1))
         self.assertTrue(client._compaction_due(over))
         p.scratch.chatting_with = MARIA
         self.assertFalse(client._compaction_due(over))
