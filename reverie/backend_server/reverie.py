@@ -1277,6 +1277,12 @@ class ReverieServer:
                     if others:
                         persona.scratch.chatting_with = others[0]
                         persona.scratch.chat = list(full_chat)
+                        # What was said before they came is context, not heard: run 25,
+                        # Klaus joining at 11:12 felt the 11:02 lines (hakem-kosu25 #6)
+                        if hasattr(persona, "joined_talk"):
+                            persona.joined_talk(group_id, [
+                                (e[0], e[1]) for e, t in zip(full_chat, group.line_times)
+                                if t is not None and t < self.curr_time])
                         persona.scratch.chatting_with_buffer = {
                             p: persona.scratch.vision_r for p in others
                         }

@@ -123,7 +123,9 @@ YOU_RE = re.compile(r"\b(sen|seni|sana|siz|sizi|size|davetlisin|davetlisiniz|you
 INVITE_ANSWER_LINES = 2
 DECLINE_RE = re.compile(r"\b(gelemem|gelemeyece(ğim|ğiz)|olmaz|maalesef|hayır|can't|cannot)",
                         re.I)
-MAYBE_RE = re.compile(r"\b(belki|bakarız|bakalım|emin değilim|söz veremem|maybe)", re.I)
+# Run 24: Klaus's "Pub'a gelip gelmeyeceğime bu akşam bakarım" stayed answer=None
+MAYBE_RE = re.compile(r"\b(belki|bakarız|bakalım|bakarım|düşünürüm|düşüneceğim|emin değilim"
+                      r"|söz veremem|maybe)", re.I)
 # Run 17, 18:57: "Bu gece oyun yok, belki yarın" called the game off; Maria's and
 # Isabella's evening plans stayed on and Isabella felt "Maria gelmedi" at 19:50
 # inceleme-b20 #3: not a confirmation ("Planda değişiklik yok", "Başka planım yok",
@@ -286,6 +288,26 @@ def _without_wait(caption, first):
         out = ", ".join(rest) if rest and _FINITE_RE.search(rest[-1]) else \
             f"{caption[:m.start()]}{first} ile vakit geçiriyor{caption[m.end():]}"
     return " ".join(out.split()).strip(" ,;")
+
+
+def _keeps_company(name, caption):
+    """Does the caption keep `name` company or wait for them ("Maria'nın yanında video
+    izlemeye hazırlanıyor", "kanepeye oturup Maria'yı bekliyor")? Run 24, 21:40-21:53
+    (hakem-kosu24 #2)."""
+    n = re.escape(_first_name(name))
+    return bool(re.search(rf"\b{n}['’]n?[ıiuü]n\s+yanında\b|\b{n}{_WAIT_FOR}{_WAITING}",
+                          caption or "", re.I))
+
+
+# "yurda varıp erkek banyosuna gidiyor": the toilet is at the end of the trip, in the
+# building the decision names (run 24, 16:32, hakem-kosu24 #4)
+ARRIVE_FIRST_RE = re.compile(r"^[^,;]*?\bvar(ıp|ınca|arak)\s+", re.I)
+# A toilet detour off a walk is walked on from this long (Persona._resume_trip)
+TRIP_KEPT = datetime.timedelta(minutes=30)
+# "tuvaletten çıkıp tezgah arkasına dönüyor": a way out with nothing to do at its end is
+# over this soon after arriving (run 24, 17:43-18:01, hakem-kosu24 #6)
+EXIT_RE = re.compile(r"\bçık(ıp|arak)\b", re.I)
+EXIT_DONE_MIN = 2
 
 
 def _low(text):
@@ -762,8 +784,11 @@ class Persona:
             if sleep:
                 # The night is read here too: a bed caption with no sleep word was asleep
                 # but not the night (is_night_sleep) and never dreamt or compacted
-                # (inceleme-b29 #1); _dream is once a night, compaction has its floor
-                await self.unified_client.compact_for_sleep()
+                # (inceleme-b29 #1); _dream is once a night, compaction has its floor.
+                # Not the first midnight of a run: no day was lived (inceleme-b30 #7)
+                if new_day == "New day":
+                    await self.unified_client.compact_for_sleep()
+                self._night_from = self.scratch.act_start_time  # (_night_goes_on)
                 return (*sleep, False)  # no step call: sleeping on was not asked
 
         # Build conversation context if we're in a conversation
@@ -839,7 +864,15 @@ class Persona:
             self.scratch.player_reply = step_response.social.conversation_line or "(cevap vermedi)"
             self.scratch.player_heard = []
         present = ({name for name, *_ in nearby_personas} | {self.scratch.chatting_with}) - {None}
-        emotions.feel(self, step_response.feelings, present=present, visitors=visitors)
+        # Walking over to someone for a line not said yet: what it says to them is not
+        # felt as done (run 24, 21:25:50 "davet ettim" 40 s early, hakem-kosu24 #3)
+        social = step_response.social
+        to = social.target if social and isinstance(social.target, list) else \
+            [social.target] if social and social.target else []
+        unsaid = getattr(self, "_approaching", None)
+        unsaid = unsaid if social and social.conversation_line and unsaid in to else None
+        emotions.feel(self, step_response.feelings, present=present, visitors=visitors,
+                      unsaid=unsaid)
         if step_response.social.wants_to_talk and step_response.social.target:
             emotions.acted_on(self, step_response.social.target)
 
@@ -850,6 +883,7 @@ class Persona:
             self.scratch, act.description, getattr(act, "duration_minutes", 0)
         ):
             await self.unified_client.compact_for_sleep()
+            self._sleep_the_night()
 
         # Return with had_llm_call=True
         return (*self._walking_label(result, curr_tile, maze), True)
@@ -858,7 +892,8 @@ class Persona:
         """On a walk, someone our caption or our plan slot (under way or due within
         NAMED_AHEAD) names comes into sight and we said nothing: walk over to them, once
         per person and walk (_walk_over_for_line); the first step, or None. Not on a toilet
-        trip or asleep, not to someone asleep or in the toilet.
+        trip or asleep, not to someone asleep, in another building or not to be walked in
+        on (_may_walk_in).
 
         Run 23, 17:59: Maria walked to her pub slot "Klaus'la" past Klaus 7 tiles away,
         "Maria has initiative", (continuing), not a word; she waited 20 minutes for him at
@@ -875,9 +910,14 @@ class Persona:
         self._greeted_on_way = greeted
         for name in sorted({n for n, *_ in nearby_personas or []}):
             other = (personas or {}).get(name)
+            # Sight goes through walls: only someone in our building (or out in the
+            # street with us), and not walked in on (inceleme-b30 #5)
             if other is None or (name, s.act_start_time) in greeted \
                     or needs.is_asleep(other.scratch) or not self._far_from(name, personas) \
-                    or self._toilet_note(name, personas, note=False):
+                    or not other.scratch.curr_tile or not s.curr_tile \
+                    or self._room(maze, s.curr_tile)[:2] \
+                    != self._room(maze, other.scratch.curr_tile)[:2] \
+                    or not self._may_walk_in(name, personas):
                 continue
             slot = any(p["start"] - NAMED_AHEAD <= s.curr_time
                        for p in planned_with(s, name, s.curr_time))
@@ -975,12 +1015,41 @@ class Persona:
             return act_address
         return address
 
-    def _kept_walk(self, action, own_address, act_address, toilet, social, maze):
+    def _kept_toilet_walk(self, action, act_address, social, maze):
+        """A walk to the toilet not there yet, re-asked by a line: the walk goes on (its
+        sentence and address; `action` is changed in place) under the decision's line or
+        its "tuvaletten dönüp". The toilet address, or None (the decision is taken).
+
+        Run 25, 16:48-16:52: Maria's "tuvalete gidiyor" was stopped by Isabella's line;
+        "tuvaletten dönüp masasına oturuyor" at bladder 66, and again 17:15-17:19
+        (hakem-kosu25 #5). Not a toilet decision itself, a walk that could not get there,
+        or with the bladder empty."""
+        s = self.scratch
+        walk, address = s.act_description or "", s.act_address or ""
+        if not address or not hasattr(maze, "access_tile") or not s.curr_tile \
+                or not needs.toilet_trip(walk, address) \
+                or needs.toilet_trip(action.description, act_address) \
+                or not (social.conversation_line or re.search(r"tuvalet|banyo|lavabo",
+                                                               action.description or "", re.I)) \
+                or getattr(self, "_walk_failed", None) == s.act_start_time \
+                or (getattr(s, "needs", None) or {}).get("bladder", 0.0) < 1 or needs._held(s) \
+                or self._at_destination(address, maze):
+            return None
+        cli.print_info(f"  {self.name} keeps walking to the toilet: '{_short_line(walk)}'")
+        action.description = walk
+        action.emoji = s.act_pronunciatio or action.emoji
+        action.event = tuple(s.act_event) if s.act_event and s.act_event[1] else action.event
+        return address
+
+    def _kept_walk(self, action, own_address, act_address, toilet, social, maze,
+                   nearby_personas=None):
         """A decision asked on the way (its time ran out, a line, someone in sight) that
         stays in the room the walk is leaving keeps the walk: its destination, sentence and
         emoji (`action` is changed in place). Taken as decided: one going elsewhere, to
-        the toilet, a relief, sleep, a line, a walk that could not get there, or one whose
-        destination is in this room already.
+        the toilet, a relief, sleep, a line, a walk that could not get there (a departure
+        too, inceleme-b30 #8), one whose destination is in this room already, or one going
+        to someone in sight: the walk was stopped for them (inceleme-b30 #3, "Klaus'un
+        masasına gidip yanına oturuyor" with Klaus 6 tiles away).
 
         Run 23: 10:41:50 Maria's 15-min walk out of the library ran out at (118,23), still
         inside; "kütüphane masasında kitaplarını toplayıp hâlâ oturduğuna kendine kızıyor"
@@ -992,11 +1061,14 @@ class Persona:
                 or not s.curr_tile or not address or not is_travel(walk) \
                 or own_address == address:
             return act_address
+        if getattr(self, "_walk_failed", None) == s.act_start_time \
+                or any(_goes_to(n, action.description) or _looks_for(n, action.description)
+                       for n, *_ in nearby_personas or []):
+            return own_address  # not the departure's address either
         departure = act_address == address  # _kept_departure kept the address
         if not departure and (
                 self._leaves_room(own_address, maze) or not self._leaves_room(address, maze)
                 or self._at_destination(address, maze)
-                or getattr(self, "_walk_failed", None) == s.act_start_time
                 or needs.is_asleep(s, action.description)
                 or any(needs._relieving(n, action.description) for n in needs.RELIEF_WORDS)):
             return act_address
@@ -1100,7 +1172,13 @@ class Persona:
         needs.update(self.scratch)
         money.update(self.scratch)
         present = {name for name, *_ in nearby_personas or []}
-        if (needs.urgent(self.scratch) or emotions.new_urges(self, present=present)
+        urgent = needs.urgent(self.scratch)  # (true once: asked once per critical need)
+        if not urgent and self._night_goes_on():
+            # The night sleeps on: only a critical need asks (hakem-kosu25 #2)
+            return self._continue_current_action(
+                self.scratch.act_pronunciatio or "😴", self.scratch.act_description or "",
+                self.scratch.act_address or "")
+        if (urgent or emotions.new_urges(self, present=present)
                 or self.scratch.player_inbox or money.stream_event_due(self.scratch)):
             if getattr(self.scratch, "exhausted_at", None) == self.scratch.curr_time:
                 self._notes = (getattr(self, "_notes", None) or []) + [
@@ -1143,9 +1221,12 @@ class Persona:
                 # Clear the old path so LLM's new decision can set a new destination
                 # (a walk up to the one we are talking to goes on while we answer)
                 # (a line to us from a talk we left does not stop the walk either)
+                # ... and a walk to the toilet goes on under a line (run 25, 16:48:40
+                # Maria stood 4 min a tile from her table, hakem-kosu25 #5)
                 up = getattr(self, "_walking_up", None)
                 if (not up or up != self.scratch.chatting_with) \
-                        and not getattr(self, "_unheard_left", False):
+                        and not getattr(self, "_unheard_left", False) \
+                        and not needs.toilet_trip(curr_action, curr_address):
                     self.scratch.planned_path = []
                     self.scratch.act_path_set = False
                 return None
@@ -1234,6 +1315,11 @@ class Persona:
         # If someone is nearby and we have no current action, consider interaction
         # (This is now only reached if action is NOT in progress)
 
+        # A toilet detour done: back on the walk it interrupted
+        step = self._resume_trip(maze, personas)
+        if step is not None:
+            return step
+
         # Need to make a new decision
         return None
 
@@ -1319,7 +1405,9 @@ class Persona:
     def _visit_on_arrival(self, maze, personas):
         """At the end of a trip whose purpose is people, the walk goes on to the nearest
         awake one in the building (the ones it names first); the first step, or None.
-        Once per action; not on one's own toilet or bed trip, not to someone in the toilet.
+        Once per action; not on one's own toilet or bed trip, not to someone in the toilet,
+        late or in bed unless they invited us (_may_walk_in). Named with "X'in yanında" or
+        a wait for X too (_keeps_company, hakem-kosu24 #2).
 
         Run 22, 15:00-15:17: Isabella went to the dorm "partiyi duyurmak amacıyla", sat at
         the common room table "kimse gelir mi diye" with Maria streaming three doors away
@@ -1327,9 +1415,7 @@ class Persona:
         back to the common room table is no destination left to resume."""
         s = self.scratch
         desc = s.act_description or ""
-        late = s.curr_time and (s.curr_time.time() >= VISIT_UNTIL
-                                or s.curr_time.hour < needs.EARLY_MORNING_HOUR)
-        if s.planned_path or s.chatting_with or getattr(self, "_approaching", None) or late \
+        if s.planned_path or s.chatting_with or getattr(self, "_approaching", None) \
                 or maze is None or not hasattr(maze, "address_tiles") or not s.curr_tile \
                 or not is_travel(desc) or getattr(self, "_visit_for", None) == s.act_start_time \
                 or needs.toilet_trip(desc, s.act_address or "") or needs.is_asleep(s, desc) \
@@ -1337,12 +1423,11 @@ class Persona:
             return None
         here = [n for n in getattr(self, "_in_building", None) or [] if n in (personas or {})]
         named = [n for n in here if re.search(rf"\b{re.escape(_first_name(n))}['’]", desc)
-                 and (_looks_for(n, desc) or VISIT_PURPOSE_RE.search(desc))]
+                 and (_looks_for(n, desc) or VISIT_PURPOSE_RE.search(desc)
+                      or _keeps_company(n, desc))]
         people = PEOPLE_PURPOSE_RE.search(desc) and not POSTING_RE.search(desc)
         targets = [n for n in named or (here if people else [])
-                   if self._far_from(n, personas)
-                   and not self._toilet_note(n, personas, note=False)
-                   and not self._in_bed(personas[n].scratch)]
+                   if self._far_from(n, personas) and self._may_walk_in(n, personas)]
         if not targets:
             return None
         self._visit_for = s.act_start_time
@@ -1364,6 +1449,22 @@ class Persona:
             s.act_address = ":".join(room)
         self._walk_over_for = s.act_start_time  # the arrival is next to them
         return step
+
+    def _may_walk_in(self, name, personas) -> bool:
+        """`name` may be walked up to where they are: not in the toilet, and neither late
+        (from VISIT_UNTIL, before EARLY_MORNING_HOUR) nor in bed unless they invited us
+        today (run 24, 21:40: Klaus invited to Maria's room, hakem-kosu24 #2)."""
+        other = (personas or {}).get(name)
+        s = self.scratch
+        if other is None or self._toilet_note(name, personas, note=False):
+            return False
+        inv = (getattr(s, "invited_by", None) or {}).get(name)
+        if inv and s.curr_time and inv["at"].date() == s.curr_time.date() \
+                and not DECLINE_RE.search(inv.get("reply") or ""):
+            return True
+        late = s.curr_time and (s.curr_time.time() >= VISIT_UNTIL
+                                or s.curr_time.hour < needs.EARLY_MORNING_HOUR)
+        return not late and not self._in_bed(other.scratch)
 
     @staticmethod
     def _in_bed(scratch) -> bool:
@@ -1422,12 +1523,46 @@ class Persona:
         """
         s = self.scratch
         later = needs.after_walk(s.act_description)
+        if not later and is_travel(s.act_description or "") \
+                and EXIT_RE.search(s.act_description or "") and s.act_start_time and s.curr_time:
+            # A way out with nothing after it is over soon: "tuvaletten çıkıp tezgah
+            # arkasına dönüyor" lasted 18 min after arriving (run 24, hakem-kosu24 #6)
+            elapsed = int((s.curr_time - s.act_start_time).total_seconds() // 60)
+            s.act_duration = min(s.act_duration or 0, elapsed + EXIT_DONE_MIN)
         if not later or not is_travel(s.act_description or ""):
             return result
         s.act_description = later
         s.on_site = True
         tile = result[0] if result and result[0] is not None else s.curr_tile
         return (tile, s.act_pronunciatio or "💭", f"{later} @ {s.act_address or ''}")
+
+    def _wake_time(self):
+        """The next wake-up hour from now (tomorrow's once it has passed today)."""
+        s = self.scratch
+        wake = s.curr_time.replace(hour=getattr(s, "wake_up_hour", 7) or 0, minute=0,
+                                   second=0, microsecond=0)
+        return wake if wake > s.curr_time else wake + datetime.timedelta(days=1)
+
+    def _sleep_the_night(self):
+        """The night just begun (dreamt) lasts to the wake-up hour, not the model's minute:
+        run 25, Isabella's 21:47 "yatağa uzanıp uyumaya çalışıyor" ran out at 22:47 and the
+        fresh session got up to write the party list (hakem-kosu25 #2). Only a night begun
+        late or in the sleep hours: an 18:12 bed from a squeezed plan is not stretched."""
+        s = self.scratch
+        if not s.curr_time or not s.act_start_time or not needs.is_asleep(s) \
+                or not (needs._late(s) or needs.in_sleep_hours(s)):
+            return
+        minutes = -int(-(self._wake_time() - s.act_start_time).total_seconds() // 60)  # ceil
+        s.act_duration = max(s.act_duration or 0, minutes)
+        self._night_from = s.act_start_time
+
+    def _night_goes_on(self) -> bool:
+        """Asleep in the night (_sleep_the_night, _sleep_till_wake_up) and not yet at its
+        end: nothing but a critical need asks again."""
+        s = self.scratch
+        return bool(getattr(self, "_night_from", None)) and self._night_from == s.act_start_time \
+            and not s.planned_path and not is_travel(s.act_description or "") \
+            and needs.is_asleep(s) and self._action_still_in_progress()
 
     def _sleep_till_wake_up(self, maze, personas):
         """A new day in the sleep hours, before the wake-up hour: sleep on, unasked.
@@ -1904,11 +2039,17 @@ class Persona:
             s.act_duration = int((s.curr_time - s.act_start_time).total_seconds() // 60)
 
     def _hear_new_lines(self):
-        """Each line someone else said in our conversation reaches limbic once."""
+        """Each line someone else said in our conversation reaches limbic once.
+
+        The set is the talk's (conversation_group_id): an empty chat (stepped out to the
+        toilet) keeps it, the talk handed back on return is not heard again (run 25, Klaus
+        11:12 and 11:20, hakem-kosu25 #6); a new talk starts a new one."""
         chat = self.scratch.chat or []
         if not chat:
-            self._heard_lines = set()
             return
+        group = getattr(self.scratch, "conversation_group_id", None)
+        if group != getattr(self, "_heard_group", None):
+            self._heard_group, self._heard_lines = group, set()
         heard = getattr(self, "_heard_lines", set())
         new = []
         entries = []
@@ -1925,6 +2066,13 @@ class Persona:
             self._last_line_at = self.scratch.curr_time  # a talk still going (compaction waits)
             self._hear_social(entries)
             emotions.hear(self, new)
+
+    def joined_talk(self, group_id, before):
+        """Joining talk `group_id`: its lines `before` ((speaker, line) said before we
+        came) were not heard (ReverieServer hands us the whole talk). A talk we were in
+        already, stepping back in, keeps what we heard."""
+        if getattr(self, "_heard_group", None) != group_id:
+            self._heard_group, self._heard_lines = group_id, set(before)
 
     def _has_unheard_dialogue(self, nearby_personas, personas) -> bool:
         """
@@ -2396,11 +2544,18 @@ class Persona:
         act_address = (
             f"{curr_world}:{action.sector}:{action.arena}:{action.game_object}"
         )
-        toilet = needs.toilet_trip(action.description, act_address)
-        if toilet:
-            nearest = self._nearest_toilet(act_address, maze)
+        kept_toilet = self._kept_toilet_walk(action, act_address, social, maze)
+        toilet = bool(kept_toilet) or needs.toilet_trip(action.description, act_address)
+        if kept_toilet:
+            act_address = kept_toilet
+        elif toilet:
+            nearest = self._nearest_toilet(act_address, maze, action.description)
             # The words follow the address (run 18: "yurttaki doğu tuvaletine" to the cafe's)
             action.description = needs.toilet_caption(action.description, act_address, nearest)
+            if nearest.split(":")[1:2] != act_address.split(":")[1:2]:
+                # "yurda varıp" is not written for the cafe's toilet (hakem-kosu24 #4)
+                action.description = ARRIVE_FIRST_RE.sub("", action.description, count=1)
+            self._note_trip(action.description, nearest, maze)
             act_address = nearest
         if self._slot_waits(social, toilet, action, act_address, maze,
                             self._in_earshot(nearby_personas, maze, personas)):
@@ -2410,7 +2565,8 @@ class Persona:
                     f"{s.act_description or ''} @ {s.act_address or ''}")
         own_address = act_address
         act_address = self._kept_departure(act_address, toilet, social, maze)
-        act_address = self._kept_walk(action, own_address, act_address, toilet, social, maze)
+        act_address = self._kept_walk(action, own_address, act_address, toilet, social, maze,
+                                      nearby_personas)
         self._keep_promises(action.description)
 
         # Validate social target is actually within earshot (seeing someone 8
@@ -2502,6 +2658,8 @@ class Persona:
             chat.append(self._line(social.conversation_line, targets or self.scratch.chatting_with))
             cli.print_conversation_line(self.name, social.conversation_line)
 
+        if kept_toilet:
+            approach = None  # the toilet first; the line waits for earshot
         farewell = self._farewell_slot(was_with, chatting_with, social, toilet, action,
                                        act_address, maze, nearby_names)
         if farewell:
@@ -3077,14 +3235,68 @@ class Persona:
                 out.append(name)
         return sorted(out)
 
-    def _nearest_toilet(self, act_address, maze):
+    def _note_trip(self, description, toilet, maze):
+        """A toilet decided on a walk to another building, not at its end: the walk is
+        kept for after it (_resume_trip). Run 24, 16:32: Klaus's walk to the dorm ended
+        in the cafe's toilet and nothing took him home (hakem-kosu24 #4)."""
+        s = self.scratch
+        self._trip_after_toilet = None
+        walk, address = s.act_description or "", s.act_address or ""
+        if not is_travel(walk) or not address or ARRIVE_FIRST_RE.search(description or "") \
+                or needs.toilet_trip(walk, address) or not s.curr_time \
+                or address.split(":")[1:2] == toilet.split(":")[1:2] \
+                or self._at_destination(address, maze):
+            return
+        self._trip_after_toilet = (address, s.act_pronunciatio, s.act_event, toilet,
+                                   s.curr_time, s.act_duration)
+
+    def _resume_trip(self, maze, personas):
+        """The toilet of a detour done: the walk it was taken off goes on, unasked; the
+        first step, or None."""
+        trip = getattr(self, "_trip_after_toilet", None)
+        s = self.scratch
+        if not trip:
+            return None
+        address, emoji, event, toilet, since, minutes = trip
+        if s.act_address != toilet or not s.curr_time or s.curr_time - since > TRIP_KEPT:
+            self._trip_after_toilet = None  # another decision, or long ago
+            return None
+        if s.chatting_with or needs._held(s) \
+                or (getattr(s, "needs", None) or {}).get("bladder", 0.0) >= 1:
+            return None  # not done there yet
+        self._trip_after_toilet = None
+        sector = address.split(":")[1]
+        description = f"yoluna devam edip {_dative(sector)} yürüyor"
+        cli.print_info(f"  {self.name} walks on after the toilet: {sector}")
+        s.add_new_action(
+            action_address=address,
+            action_duration=max(minutes or 0, 10),
+            action_description=description,
+            action_pronunciatio=emoji or "🚶",
+            action_event=tuple(event) if event else (self.name, "is", "walking"),
+            chatting_with=None,
+            chat=None,
+            chatting_with_buffer=None,
+            chatting_end_time=None,
+            act_obj_description=None,
+            act_obj_pronunciatio=None,
+            act_obj_event=(None, None, None),
+        )
+        s.planned_path, s.act_path_set = [], False
+        tile = self._resolve_location_to_tile(address, maze, personas)
+        return (tile or s.curr_tile, s.act_pronunciatio, f"{description} @ {address}")
+
+    def _nearest_toilet(self, act_address, maze, description=""):
         """The known toilet nearest by path from here, in any building we know.
 
         Klaus walked 7 minutes to the "man's bathroom" with the east bathroom 8
         tiles from his bed, and 18 minutes from the library past the dorm's toilet
         to the cafe's (run 14). The chosen building stays when the plan goes
-        there next. Not in someone else's home. A man's/woman's bathroom is only
-        swapped for one of the same kind or an unmarked one.
+        there next, or when the decision gets there first ("yurda varıp erkek
+        banyosuna gidiyor": run 24, 16:32, the cafe's was 51 tiles to the dorm's 54
+        and his walk home ended in the cafe, hakem-kosu24 #4). Not in someone else's
+        home. A man's/woman's bathroom is only swapped for one of the same kind or an
+        unmarked one.
         """
         tiles_of = getattr(maze, "address_tiles", None)
         curr = self.scratch.curr_tile
@@ -3103,16 +3315,24 @@ class Persona:
         chosen = parts[1] if len(parts) > 1 else ""
         home = (self.scratch.living_area or "").split(":")[1:2]
         private = re.compile(r"'s (house|apartment|home|room)\b|\bfamily\b|co-living", re.I)
-        sectors = [chosen, here[1]]
-        if not (chosen and chosen.lower() in self._next_slots().lower()):
-            sectors += [x for x in tree if x in home or not private.search(x)]
-        options = []
-        for sector in dict.fromkeys(x for x in sectors if x):
-            for arena, objects in (tree.get(sector) or {}).items():
-                address = f"{world}:{sector}:{arena}:toilet"
-                if isinstance(objects, list) and "toilet" in objects and address in tiles_of \
-                        and kind(arena) in (None, want):
-                    options.append(address)
+        anywhere = [x for x in tree if x in home or not private.search(x)]
+
+        def toilets(sectors):
+            out = []
+            for sector in dict.fromkeys(x for x in sectors if x):
+                for arena, objects in (tree.get(sector) or {}).items():
+                    address = f"{world}:{sector}:{arena}:toilet"
+                    if isinstance(objects, list) and "toilet" in objects \
+                            and address in tiles_of and kind(arena) in (None, want):
+                        out.append(address)
+            return out
+
+        if chosen and ARRIVE_FIRST_RE.search(description or ""):
+            options = toilets([chosen]) or toilets([chosen, here[1]] + anywhere)
+        elif chosen and chosen.lower() in self._next_slots().lower():
+            options = toilets([chosen, here[1]])
+        else:
+            options = toilets([chosen, here[1]] + anywhere)
         if not options:
             return act_address
         best, best_len = act_address, None
@@ -3169,6 +3389,14 @@ class Persona:
         for name in here:
             if _looks_for(name, description) and self._far_from(name, personas):
                 return self._may_approach(name)
+        # ... or keeps them company or waits for them: to them, if they may be walked in
+        # on (run 24, 21:43 "kanepeye oturup Maria'yı bekliyor", her two doors away)
+        for name in here:
+            other = personas[name]
+            if _keeps_company(name, description) and self._far_from(name, personas) \
+                    and getattr(other, "_approaching", None) != self.name \
+                    and self._may_walk_in(name, personas):
+                return self._may_approach(name, personas)
         return None
 
     def _is_occupiable_object(self, object_name):

@@ -72,12 +72,14 @@ def describe(persona, interlocutor=None):
     return "\n".join(keep).strip()
 
 
-def feel(persona, feelings, present=(), visitors=()):
+def feel(persona, feelings, present=(), visitors=(), unsaid=None):
     """Feed the persona's own appraisals into limbic; malformed items are skipped.
 
     present: townspeople with the persona right now; visitors: out-of-town
     people talking to them. Only a feeling about one of them is contact; a
-    feeling about anyone or anything else is just a thought.
+    feeling about anyone or anything else is just a thought. unsaid: the one we
+    are walking over to with a line not said yet; what it says to them is no feeling yet
+    (_about_unsaid).
     """
     m = mind(persona)
     now = _now(persona)
@@ -87,7 +89,7 @@ def feel(persona, feelings, present=(), visitors=()):
             _log_dropped(persona, {}, "not an object")
             continue
         item = _english_event(item)
-        why = _felt_lately(persona, item)
+        why = _about_unsaid(item, unsaid) or _felt_lately(persona, item)
         if why:
             _log_dropped(persona, item, why)
             continue
@@ -118,6 +120,23 @@ def feel(persona, feelings, present=(), visitors=()):
             m.note_channel(target, "in person", now)
             if not m.state.relationships[target].get("reachable"):
                 m.set_relationship(target, reachable=True)
+
+
+# What a feeling says was said to someone: run 24, 21:25:50 Maria walking over to Klaus
+# filed "Klaus'a davet ettim, cevabını bilmiyorum"; the invitation was said at 21:26:30
+# (hakem-kosu24 #3). Said, or its answer awaited: not "sormak istiyorum" (still to come)
+SAID_RE = re.compile(r"\b(davet|teklif|itiraf) ett(im|ik)\b|\b(sordum|söyledim|dedim|çağırdım)\b"
+                     r"|\bdavetim|\bteklifim|cevap (vermedi|gelmedi)"
+                     r"|\bI (asked|told|said|invited)\b", re.I)
+
+
+def _about_unsaid(item, unsaid):
+    """Why a feeling about `unsaid` (walked over to, the line not said yet) is early, or
+    "": it is about what was said to them."""
+    if not unsaid or str(item.get("target") or "") != unsaid \
+            or not SAID_RE.search(str(item.get("summary") or "")):
+        return ""
+    return f"about a line to {unsaid.split()[0]} not said yet"
 
 
 REPEAT_WINDOW = datetime.timedelta(minutes=60)
@@ -207,13 +226,30 @@ POLITE_NO_RE = re.compile(
     r"\bhayır\b[^.!?]{0,25}(teşekkür|sağ ?ol)|\byok\b[,\s]+(teşekkür|sağ ?ol)"
     r"|(?:^|[.!?]\s*)\w+\s+yok\b|düşüneceğim|düşünürüm|düşüneyim|bakarım|bakarız|bakacağım"
     r"|şimdilik (yok|kalsın|almayayım)|almayayım|\bgerek yok|\bkalsın\b|\bno,? thanks"
-    r"|\bnot now\b", re.I)
+    r"|\bnot now\b"
+    # run 25: "tok sayılırım", "bir dahakine kesin", "bugünlük yetti" (hakem-kosu25 #7)
+    r"|\btok\b|\bdoydum\b|bir dahaki(ne| sefere)|bugünlük yet|\bbelki sonra\b"
+    r"|\bsonra (alırım|yerim|içerim|alayım|yiyeyim|içeyim)\b", re.I)
+# ... and a yes to it is no wound at all: "tok sayılırım. Yine de bir tane alıp"
+# (taking one, not any "tamam": run logs 1-25 had 315 such lines)
+YES_RE = re.compile(r"\byine de\b[^.!?]{0,30}\bal(ayım|ırım|ıp)\b"
+                    r"|\bbir (tane|dilim|parça|fincan|bardak)\w*\s+al(ayım|ırım|ıp)\b", re.I)
+# A plate offered by anyone (Maria's to Klaus, run 25, 16:21) is no service but is a plate
+FOOD_RE = re.compile(r"\b(?:" + "|".join(needs.MEAL_WORDS + needs.FOOD_WORDS
+                                         + needs.SNACK_WORDS + needs.DRINK_WORDS)
+                     + r"|ikram)", re.I)
 # Rude, not "X yeter" (enough X), "karışmam" or "chat beni bırakmadı" (run logs 1-23)
 RUDE_RE = re.compile(
     r"(beni|bizi) rahat bırak|rahat bırak\w* (beni|bizi)|\bbeni bırak\b|başımdan|\bkarışma\b"
     r"|\bsus\b|\bkes (artık|şunu|sesini)|defol|\b(bana|sana) ne\s*([!?.,]|$)|yeter artık"
     r"|artık yeter|bıktım|sıktın|ısrar etme|aptal|salak|saçmalama\b|saçmalıyorsun|çek git"
-    r"|leave me alone|shut up", re.I)
+    r"|leave me alone|shut up"
+    # her coffee or food run down: "Kahven berbat olmuş, yok teşekkürler" (inceleme-b30 #6)
+    r"|\b(kahve|çay|yemek|yemeğ|kurabiye|tost|sandviç|pasta|tatlı)\w*\s+(\w+\s+)?"
+    r"(berbat|iğrenç|rezalet|kötü)", re.I)
+# A no to an invitation or a plan is no service: "Partiye gelemem, bakarım", "bu akşam
+# başka planım var" (inceleme-b30 #6); the owner's disappointment there is real
+NOT_SERVICE_RE = re.compile(r"\b(parti|pub|davet|plan|oyun|film|maç|buluş|gel)", re.I)
 HEARD_KEPT = 5  # lines per speaker kept for the check above
 # limbic weighs a feeling by valence and intensity both, so a mild worry (-0.3,
 # 0.4) left sadness at 0.03-0.06 and nobody below "sakin" after 11 bad things.
@@ -327,19 +363,26 @@ def _came_after_all(persona, item, when):
 
 
 def _polite_no(persona, item, when):
-    """Why a rejection, rebuff or disappointment about someone is no wound, or "": we own
-    the place and their last lines to us (within DECLINE_WITHIN) turned an offer down
-    politely, none rudely (POLITE_NO_RE, RUDE_RE). Others are not affected: Maria's
-    "pub teklifime net bir cevap vermemesi" is hers (run 23, 12:39)."""
+    """Why a rejection, rebuff or disappointment (or a feeling marked rebuff) about someone
+    is no wound, or "": their last lines to us (within DECLINE_WITHIN) turned an offer down
+    politely, put it off or said yes (POLITE_NO_RE, YES_RE), none rudely and none about an
+    invitation or a plan (RUDE_RE, NOT_SERVICE_RE), and the offer was our service (we are
+    in the place we own) or something to eat or drink (FOOD_RE: anyone's plate, run 25
+    16:21). Maria's "pub teklifime net bir cevap vermemesi" is a plan (run 23, 12:39);
+    at the pub "Yok, teşekkürler" with nothing named is not the owner's service
+    (inceleme-b30 #6)."""
     event = str(item.get("event") or "").lower().strip()
     target = str(item.get("target") or "")
-    owns = (getattr(persona.scratch, "job", None) or {}).get("owns")
-    if event not in DECLINE_EVENTS or not target or not owns:
+    if (event not in DECLINE_EVENTS and not item.get("rebuff")) or not target:
         return ""
     lines = [text for t, text in (getattr(persona, "_heard_from", None) or {}).get(target, [])
              if datetime.timedelta(0) <= when - t <= DECLINE_WITHIN]
-    if not lines or any(RUDE_RE.search(x) for x in lines) \
-            or not any(POLITE_NO_RE.search(x) for x in lines):
+    if not lines or any(RUDE_RE.search(x) or NOT_SERVICE_RE.search(x) for x in lines) \
+            or not any(POLITE_NO_RE.search(x) or YES_RE.search(x) for x in lines):
+        return ""
+    owns = (getattr(persona.scratch, "job", None) or {}).get("owns") or []
+    place = getattr(persona.scratch, "act_address", None) or ""
+    if not any(p in place for p in owns) and not any(FOOD_RE.search(x) for x in lines):
         return ""
     return f"a polite no from {target.split()[0]} to an offer"
 
