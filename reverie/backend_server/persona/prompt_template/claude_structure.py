@@ -171,6 +171,8 @@ EVENING_ALONE_RE = re.compile(r"yayın|\bders|makale|ödev|servis|tezgah|tezgâh
                               r"|yata[kğ]|telefon|\bara(yıp|r|ma)|\barıyor|stream", re.I)
 # After a serving the owner gets no offer lines this long (_just_served)
 SERVED_NO_OFFERS = datetime.timedelta(minutes=20)
+# An order unserved this long is named with its time to the owner ("17:14'te sandviç istedi")
+ORDER_WAIT = datetime.timedelta(minutes=10)
 # The "already shopped here" note waits this long after the purchase (still at the till)
 SHOPPED_QUIET = datetime.timedelta(minutes=10)
 # What a compaction replays: the summary (capped), the day's ledger, the last 3 talks
@@ -450,6 +452,15 @@ def _served_thing(scratch, guest, served) -> str:
                 return word
         break
     return {"coffee": "kahve", "a drink": "içecek"}.get(served.get("what"), "")
+
+
+def _order_thing(entry) -> str:
+    """ "sandviç": the first food or drink the guest's order names, else "bir şey"."""
+    for m in money.FOOD_THING_RE.finditer(entry.get("order") or ""):
+        word = _SERVED_WORDS.get(m.group(0).lower(), m.group(0).lower())
+        if word:
+            return word
+    return "bir şey"
 
 
 def _eating_now(guest_scratch) -> str:
@@ -838,6 +849,11 @@ yourself - you do not know this person unless they tell you who they are.
     # activity stays listed next to it (in_room puts them in close_personas).
     waiting = [(guest, since) for guest, since in money.unserved(scratch)
                if guest in in_room and scratch.curr_time]
+    guests = money.guests_here(scratch)
+    # A guest's caption eating what nobody served reads as waiting for it, also on the
+    # step it was decided (run 17: "Sandviçi sen aldın ya" for a sandwich never served)
+    held = {guest: money.waiting_caption(entry["who"]) for guest, entry in guests.items()
+            if entry.get("who") is not None}
 
     for item in nearby_personas:
         # Handle both old format (name, activity) and new format (name, activity, distance)
@@ -846,6 +862,7 @@ yourself - you do not know this person unless they tell you who they are.
         else:
             name, activity = item
             distance = 0  # Assume close if no distance provided
+        activity = held.get(name) or activity
 
         if distance <= CONVERSATION_INIT_RANGE or name in in_room:
             close_personas.append((name, activity))
@@ -854,6 +871,13 @@ yourself - you do not know this person unless they tell you who they are.
 
     nearby_lines = [f"- {name}: {activity}" for name, activity in close_personas]
     for guest, since in waiting:
+        # Run 17: ordered 17:14, served 17:42, 28 minutes of "servis hazırlıyor"
+        asked = (guests.get(guest) or {}).get("order_at")
+        if asked and scratch.curr_time - asked > ORDER_WAIT:
+            nearby_lines.append(
+                f"- {_first(guest)} {_at_clock(asked)} {_order_thing(guests[guest])} istedi, "
+                "hâlâ bekliyor; ona henüz servis etmedin.")
+            continue
         # A rough wait, not a counter: "Dört dakikadır oturuyorsun" (run 16) was the clock
         minutes = (scratch.curr_time - since).total_seconds() / 60
         how_long = "az önce geldi ve" if minutes < money.SERVE_WALK_UP else "bir süredir"

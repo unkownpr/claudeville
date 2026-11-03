@@ -338,7 +338,9 @@ def _unpromised(clause):
 def _serving(text, handing=False):
     """The clauses of a line or an action that hand something over ([] if none).
 
-    handing: the speaker's own action hands something over; then "hazır" serves too.
+    handing: the speaker's own action hands something over; then "hazır" and "geldi"
+    serve too. "Tamam, sandviçin geldi ya" from behind the counter billed 60 TL (run 17).
+    None: the speaker's action is not known; "geldi" alone serves.
     """
     out = []
     for clause in _SENTENCE_RE.split(text or ""):
@@ -354,12 +356,50 @@ def _serving(text, handing=False):
             continue
         if NOT_FOOD_RE.search(clause) and not FOOD_THING_RE.search(clause):
             continue  # the salt, a napkin, a spoon
-        ready = READY_RE.search(clause) or (handing and READY_HERE_RE.search(clause))
+        ready = (handing is not False and READY_RE.search(clause)) \
+            or (handing and READY_HERE_RE.search(clause))
         if SERVE_RE.search(clause) or (BUYUR_RE.search(clause) and SERVED_THING_RE.search(clause)) \
                 or ((ready or HANDOVER_RE.search(clause)) and FOOD_THING_RE.search(clause)) \
                 or ON_TABLE_RE.search(clause):
             out.append(clause)
     return out
+
+
+# A price the owner names: "Sandviç 25 lira" (run 17: said twice, the till took 60 twice,
+# "60 lira mı verdin?"). Kept for this visit's guest and billed instead of PRICES when
+# within PRICE_RANGE of the usual price.
+PRICE_RE = re.compile(r"\b(\d{1,4})\s*(?:lira\b|tl\b|₺)", re.I)
+PRICE_RANGE = (0.3, 2.0)
+
+
+def _note_price(scratch, text, to, owners):
+    """The owner names a price in their place: entry["prices"][kind] for that guest.
+
+    The thing is named beside the price, else in its sentence, else it is the order.
+    The guest is the one named in the sentence, else whom it was said to. Not in a
+    question ("60 lira mı verdin?").
+    """
+    address = getattr(scratch, "act_address", None) or ""
+    for place, owner in owners.items():
+        if owner != scratch.name or place not in address:
+            continue
+        guests = _guests.get(place) or {}
+        for sentence in _SENTENCE_RE.split(text or ""):
+            if "?" in sentence or not PRICE_RE.search(sentence):
+                continue
+            named = [g for g in guests if _named_in(g, [sentence])]
+            for guest in named or [g for g in guests if g in str(to or "")]:
+                entry = guests[guest]
+                for part in _PART_RE.split(sentence):
+                    price = PRICE_RE.search(part)
+                    what = price and (_named(part) or _named(sentence)
+                                      or _named(entry.get("order")))
+                    if not what:
+                        continue
+                    kind, amount = _kind_of(what), int(price.group(1))
+                    low, high = PRICE_RANGE
+                    if low * PRICES[kind] <= amount <= high * PRICES[kind]:
+                        entry.setdefault("prices", {})[kind] = amount
 
 
 def _named_in(guest, clauses):
@@ -376,7 +416,9 @@ def served(scratch, text, to=None, owners=None):
     guest is named there is it whom the line was said to (to: "Buyurun, afiyet olsun").
     """
     owners = OWNERS if owners is None else owners
-    clauses = _serving(text, handing=bool(_serving(getattr(scratch, "act_description", None))))
+    _note_price(scratch, text, to, owners)
+    action = getattr(scratch, "act_description", None)
+    clauses = _serving(text, handing=bool(_serving(action)) if action else None)
     if not clauses:
         return
     address = getattr(scratch, "act_address", None) or ""
@@ -422,6 +464,8 @@ def ordered(scratch, text, to=None, owners=None):
         entry, owner = guests.get(scratch.name), owners.get(place)
         if entry and owner and (not to or owner in str(to)):
             entry["order"] = text
+            # When it was first asked for: "Benim sandviç nerede?" is no new order
+            entry.setdefault("order_at", getattr(scratch, "curr_time", None))
 
 
 def only_drinks(scratch, owners=None):
@@ -532,8 +576,11 @@ def _mark_paid(scratch, kinds):
 
 
 def _charge(scratch, kind, what, place, owner):
-    """Take the price of `kind` from the persona; the place's owner is credited."""
-    price = PRICES[kind]
+    """Take the price of `kind` from the persona; the place's owner is credited.
+
+    The price the owner named for it this visit, if any (_note_price)."""
+    entry = (_guests.get(place) or {}).get(scratch.name) or {}
+    price = (entry.get("prices") or {}).get(kind, PRICES[kind])
     scratch.money -= price
     # "you now have 440 TL" right after paying read as good news ("relief")
     scratch.money_spent = f"you just paid {price} TL for {what} at {place or 'the place'}"
@@ -588,6 +635,80 @@ def may_eat(scratch, kind, action=None, owners=None):
                 and _RANK[kind] <= _RANK[_kind_of(served["what"])])
 
 
+# What a guest eats that nobody served is what they wait for: run 17, 12:05-12:16 Klaus
+# "Isabella'nın hazırladığı sandviçi alıp ... yavaş yavaş yiyor" was fed nothing, but
+# Isabella read it in NEARBY and said "Sandviçi sen aldın ya".
+_POSSESSIVE = {"su": "suyunu", "suyu": "suyunu", "simit": "simidini",
+               "yoğurt": "yoğurdunu", "yemeğ": "yemeğini", "kahvalt": "kahvaltısını"}
+_HARMONY = {"a": "ı", "ı": "ı", "e": "i", "i": "i", "o": "u", "u": "u", "ö": "ü", "ü": "ü"}
+_VESSELS = ("tabak", "fincan", "bardak")
+
+
+def _his(word):
+    """ "sandviç" -> "sandviçini", "çorba" -> "çorbasını", "yemek" -> "yemeğini"."""
+    if word in _POSSESSIVE:
+        return _POSSESSIVE[word]
+    vowels = [c for c in word if c in _HARMONY]
+    v = _HARMONY[vowels[-1]] if vowels else "i"
+    if word[-1] in _HARMONY:
+        return f"{word}s{v}n{v}"
+    if word.endswith("k") and len(vowels) > 1:
+        word = word[:-1] + "ğ"
+    return f"{word}{v}n{v}"
+
+
+def _waiting_for(action, kind):
+    """ "sandviçini bekliyor": the thing of `kind` the action names (else the first)."""
+    things = [m.group(0).lower() for m in FOOD_THING_RE.finditer(action or "")]
+    things = [t for t in things if t not in _VESSELS]
+    pick = next((t for t in things if _kind_of(_named(t) or "") == kind),
+                things[0] if things else None)
+    return f"{_his(pick)} bekliyor" if pick else "siparişini bekliyor"
+
+
+def _unserved_kind(scratch, owners):
+    """The kind a guest's action eats or drinks that may not be eaten here, else None.
+
+    In someone else's place, on site and not on the way, not taken at the counter.
+    """
+    action = getattr(scratch, "act_description", None) or ""
+    if not _host(scratch, owners)[0] or not _on_site(scratch) or is_travel(action):
+        return None
+    low = action.lower()
+    kind = hunger_kind(action) or (
+        "drink" if _matches(COFFEE_WORDS, low) and EATING_NOW_RE.search(low) else None)
+    if not kind or _counter_take(low, kind) or may_eat(scratch, kind, low, owners):
+        return None
+    return kind
+
+
+def waiting_caption(scratch, owners=None):
+    """ "sandviçini bekliyor" while a guest's action eats what was not served, else None."""
+    kind = _unserved_kind(scratch, owners)
+    return _waiting_for(scratch.act_description, kind) if kind else None
+
+
+def _hold_caption(scratch, guest, owners):
+    """Rewrite an unserved guest's eating caption to waiting; back once it is served.
+
+    guest["held_caption"]: (waiting, the action as decided, kind); guest["blocked"] as
+    for any meal nobody brought (nothing_brought).
+    """
+    held = guest.get("held_caption")
+    if held and scratch.act_description == held[0]:
+        if may_eat(scratch, held[2], held[1].lower(), owners):
+            scratch.act_description = held[1]  # served now: the meal as decided
+            guest.pop("held_caption")
+        return
+    guest.pop("held_caption", None)
+    kind = _unserved_kind(scratch, owners)
+    if kind:
+        waiting = _waiting_for(scratch.act_description, kind)
+        guest["held_caption"] = (waiting, scratch.act_description, kind)
+        guest["blocked"] = kind
+        scratch.act_description = waiting
+
+
 def served_here(scratch, kind, owners=None):
     """In someone else's place and `kind` was handed over, paid or taken there (may_eat)."""
     place, _owner = _host(scratch, owners)
@@ -614,6 +735,9 @@ def _pay(scratch, action, owners):
     address = scratch.act_address or ""
     visit = _visit(scratch, action, address)
     guest = _note_guest(scratch, visit, address, owners)
+    if guest is not None:
+        _hold_caption(scratch, guest, owners)
+        action = (scratch.act_description or "").lower()
     if not _on_site(scratch) or is_travel(action):
         # Still on the way: "Kahvesini alıp Hobbs Cafe'ye yürüyor" is a coffee
         # carried from home, not a meal bought at the cafe
@@ -627,7 +751,8 @@ def _pay(scratch, action, owners):
         return  # your own cafe is free
     place = visit[0] if visit else ""
     sector = address.split(":")[1] if address.count(":") >= 1 else ""
-    kind = hunger_kind(action) or (
+    # As written: a name before "yerken" is someone else's meal (needs._own_meal)
+    kind = hunger_kind(scratch.act_description or action) or (
         "drink" if _matches(COFFEE_WORDS, action) and EATING_NOW_RE.search(action) else None)
     if guest is not None and _counter_take(action, kind):
         # "tezgâhtan bir kurabiye alıyor": bought at the counter, then eaten

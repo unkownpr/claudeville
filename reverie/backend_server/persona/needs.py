@@ -158,9 +158,27 @@ def is_travel(description):
     return bool(TRAVEL_RE.search(_now_part(description)))
 
 
+# Run 17, 17:35: "Klaus yemeğini yerken tezgahın arkasından kafeyi izliyor" fed Isabella
+# 49 -> 0. "yerken" after someone's name is their meal. Not "Akşam yemeğini yerken",
+# "Maria ile yerken" nor "Isabella'nın getirdiği tostu yerken" (a genitive); without a
+# name it is one's own ("tostunu yerken telefonuna bakıyor" still eats).
+_OTHERS_MEAL_RE = re.compile(
+    r"\b(?P<name>[A-ZÇĞİÖŞÜ]\w*)\s+(?!ile\b|ve\b|için\b)(?:\w+\s+){0,2}?yerken\b")
+_NOT_A_NAME = MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WORDS + (
+    "akşam", "öğle", "sabah", "gece")
+
+
+def _own_meal(action):
+    """The action without a "yerken" that is someone else's meal (a name before it)."""
+    other = _OTHERS_MEAL_RE.search(action)
+    if other and not matches(_NOT_A_NAME, other.group("name").lower()):
+        return re.sub(r"\byerken\b", "", action, flags=re.I)
+    return action
+
+
 def hunger_kind(action):
     """"meal", "snack" or "drink" being eaten or drunk now, else None."""
-    text = (action or "").lower()
+    text = _own_meal(action or "").lower()
     if not EATING_NOW_RE.search(text):
         return None
     if NOT_EATING_RE.search(text) and not _CHEWING_RE.search(text):
@@ -305,14 +323,15 @@ def update(scratch):
     if scratch.needs_time:
         minutes = (scratch.curr_time - scratch.needs_time).total_seconds() / 60
         action = (scratch.act_description or "").lower()
+        said = scratch.act_description or ""  # as written: a name before "yerken" (_own_meal)
         here = _on_site(scratch)
         asleep = here and is_asleep(scratch, action)
         held = _held(scratch)
-        eats_here = here or _eating_in_room(scratch, action)
+        eats_here = here or _eating_in_room(scratch, said)
         for need, level in scratch.needs.items():
             relief = 0.0
             if need == "hunger" and eats_here:
-                kind = eating_kind(scratch, action) or (
+                kind = eating_kind(scratch, said) or (
                     (hunger_kind(scratch.relief_hold[2]) or "meal") if held == "hunger" else None)
                 if kind and not _may_eat(scratch, kind):
                     kind = None  # a guest eating what nobody brought (run 14)
