@@ -200,7 +200,7 @@ class TalkTempoTest(FreshMinds):
     # (the group cap was removed in tur6 #11: LINE_GAP alone paces a talk)
 
     def test_lone_question_stays_open_five_minutes(self):
-        isa, maria = make_persona(ISA, (1, 1)), make_persona(MARIA, (4, 1))  # not side by side
+        isa, maria = make_persona(ISA, (1, 1)), make_persona(MARIA, (7, 1))  # not side by side
         line = [ISA, "Kurabiyeni ısıtayım mı?", MARIA]
         talking(isa, MARIA, [line], end_in_min=1)
         talking(maria, ISA, [line], end_in_min=1)
@@ -707,8 +707,8 @@ class SittingTogetherTest(FreshMinds):
 
     def side_by_side(self, far=False):
         server, group, klaus, maria = pinned_pair()
-        if far:
-            maria.scratch.curr_tile = server.personas_tile[MARIA] = (4, 1)
+        if far:  # side by side is <= 5 tiles since tur7 #7
+            maria.scratch.curr_tile = server.personas_tile[MARIA] = (7, 1)
         for p in (klaus, maria):
             p.scratch.chatting_end_time = T0 + MIN
         return server, group, klaus, maria

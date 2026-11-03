@@ -15,6 +15,7 @@ import re
 
 from limbic import Limbic, Store
 
+import cli_interface as cli
 from persona import needs
 
 DB_PATH = ":memory:"  # ReverieServer points this at <sim_folder>/limbic.db
@@ -82,7 +83,10 @@ def feel(persona, feelings, present=(), visitors=()):
     now = _now(persona)
     here = set(present) | set(visitors)
     for item in feelings or []:
-        if not isinstance(item, dict) or _felt_lately(persona, item):
+        if not isinstance(item, dict):
+            continue
+        item = _english_event(item)
+        if _felt_lately(persona, item):
             continue
         target = item.get("target")
         target = str(target).strip() if isinstance(target, str) else ""
@@ -92,7 +96,7 @@ def feel(persona, feelings, present=(), visitors=()):
         if absent:
             item = {**item, "interaction": False}
         try:
-            m.feel(item, now=now, speaker=None if absent else target)
+            m.feel(_felt_strength(item), now=now, speaker=None if absent else target)
         except (TypeError, ValueError):
             continue
         _log_feeling(persona, item)
@@ -115,6 +119,107 @@ REPEAT_WINDOW = datetime.timedelta(minutes=60)
 # Felt at most once a day about the same person: the till wrote four
 # "X paid, after the empty room" successes for Isabella in one day.
 ONCE_A_DAY = ("success", "praise")
+
+# Event labels the model writes in Turkish, as limbic's English events. limbic
+# picks the emotion from valence/agency/prospective, so a label also brings
+# the appraisal hints its English word implies (EVENT_HINTS).
+TR_EVENTS = {
+    "endişe": "worry", "kaygı": "worry", "korku": "fear", "teşekkür": "gratitude",
+    "minnet": "gratitude", "şükran": "gratitude", "hayal kırıklığı": "disappointment",
+    "utanç": "shame", "mahcubiyet": "embarrassment", "sevinç": "joy", "mutluluk": "joy",
+    "neşe": "joy", "gurur": "pride", "rahatlama": "relief", "rahatlık": "relief",
+    "üzüntü": "sadness", "keder": "sadness", "yalnızlık": "loneliness", "öfke": "anger",
+    "kızgınlık": "anger", "sinir": "anger", "can sıkıntısı": "boredom", "sıkıntı": "boredom",
+    "umut": "hope", "özlem": "longing", "heyecan": "excitement", "şaşkınlık": "surprise",
+    "kıskançlık": "jealousy", "suçluluk": "guilt", "başarı": "success",
+    "başarısızlık": "failure", "kayıp": "loss", "övgü": "praise", "hakaret": "insult",
+    "şaka": "joke", "espri": "joke", "ret": "rejection", "reddedilme": "rejection",
+    "davet": "invitation", "iyilik": "kindness", "şefkat": "tenderness", "sevgi": "affection",
+    "hayranlık": "admiration", "merak": "curiosity", "gerginlik": "nervousness",
+    "tedirginlik": "nervousness", "huzur": "contentment", "sıcaklık": "warmth",
+    "borç": "debt", "aidiyet": "belonging", "cesaret": "courage", "hüzün": "sadness",
+}
+KNOWN_EVENTS = set(TR_EVENTS.values()) | {
+    "praise", "insult", "success", "failure", "loss", "worry", "joke", "rejection", "rebuff",
+    "threat", "affection", "flirt", "thanks", "chat", "amusement", "frustration", "anger",
+    "comfort", "crush", "awkwardness", "anticipation", "annoyance", "attraction", "tension",
+}
+EVENT_HINTS = {
+    "worry": {"prospective": True}, "fear": {"prospective": True},
+    "loss": {"loss": True}, "disappointment": {"blocked": True},
+    "shame": {"agency": "self"}, "embarrassment": {"agency": "self"},
+    "guilt": {"agency": "self"}, "gratitude": {"agency": "other"},
+}
+_warned_events: set = set()
+
+# Target-less low moods are one family: "the cafe is empty" came back seven
+# times a day as worry, endişe, loss and disappointment. Within LOW_WINDOW a new
+# one is dropped if it shares LOW_OVERLAP of its words with a recent one (any
+# target-less negative: SAME_OVERLAP). A different worry (money) still counts.
+LOW_FAMILY = {"worry", "fear", "loss", "disappointment", "loneliness", "sadness", "boredom",
+              "anxiety", "nervousness"}
+LOW_WINDOW = datetime.timedelta(hours=3)
+LOW_OVERLAP, SAME_OVERLAP = 0.2, 0.6
+_STOP = {"ve", "bu", "da", "de", "ama", "için", "diye", "beni", "bana", "çok", "biraz", "bir",
+         "gibi", "daha", "ile", "hâlâ", "the", "and", "is", "my", "me", "of"}
+# limbic weighs a feeling by valence and intensity both, so a mild worry (-0.3,
+# 0.4) left sadness at 0.03-0.06 and nobody below "sakin" after 11 bad things.
+NEGATIVE_GAIN = 1.5
+
+
+def _english_event(item):
+    """The item with its event label in limbic's English and the hints it implies."""
+    event = " ".join(str(item.get("event") or "").lower().split())
+    english = TR_EVENTS.get(event, event)
+    if english and english not in KNOWN_EVENTS and english not in _warned_events:
+        _warned_events.add(english)
+        cli.print_warning(f"  feeling label '{english}' has no limbic mapping")
+    out = {**item, "event": english} if english else dict(item)
+    for key, value in EVENT_HINTS.get(english, {}).items():
+        out.setdefault(key, value)
+    return out
+
+
+def _felt_strength(item):
+    """What limbic gets: a negative feeling weighs at least its own intensity."""
+    try:
+        valence = float(item.get("valence") or 0)
+        intensity = float(item.get("intensity") or 0)
+    except (TypeError, ValueError):
+        return item
+    if valence >= 0:
+        return item
+    return {**item, "intensity": min(1.0, intensity * NEGATIVE_GAIN),
+            "valence": -min(1.0, max(-valence, intensity))}
+
+
+def _words(summary):
+    return {w[:4] for w in re.findall(r"\w+", summary) if w not in _STOP and len(w) > 1}
+
+
+def _low_repeat(persona, item, when):
+    """A target-less negative like one felt in the last LOW_WINDOW (see LOW_FAMILY)."""
+    try:
+        negative = float(item.get("valence") or 0) < 0
+    except (TypeError, ValueError):
+        negative = False
+    if item.get("target") or not negative:
+        return False
+    event = str(item.get("event") or "")
+    words = _words(" ".join(str(item.get("summary") or "").lower().split()))
+    recent = [(t, e, w) for t, e, w in getattr(persona, "_low_recent", [])
+              if when - t < LOW_WINDOW]
+    hit = False
+    for _, e, w in recent:
+        shared = len(words & w)
+        ratio = shared / max(1, min(len(words), len(w)))
+        family = event in LOW_FAMILY and e in LOW_FAMILY
+        if shared >= 2 and ratio >= (LOW_OVERLAP if family else SAME_OVERLAP):
+            hit = True
+            break
+    # A dropped one still counts as felt: the worry is still there
+    persona._low_recent = recent + [(when, event, words)]
+    return hit
 
 
 def _felt_lately(persona, item):
@@ -144,6 +249,8 @@ def _felt_lately(persona, item):
               if (k[3] == when.date() if k[0] == "day" else when - t < REPEAT_WINDOW)}
     persona._felt_recent = recent
     if any(k in recent for k in keys):
+        return True
+    if _low_repeat(persona, item, when):
         return True
     for k in keys:
         recent[k] = when
@@ -260,9 +367,12 @@ def _drive_urges(persona, present=()):
     if started and doing:
         minutes = (s.curr_time - started).total_seconds() / 60
         if minutes >= DRIFT_AFTER_MIN:
+            # Klaus wrote for six hours and felt nothing: ask once how it is going
             out.append((f"drift@{started}",
                         f"You have been at this ({doing}) for over "
-                        f"{int(minutes // 60)} hours; your attention keeps drifting."))
+                        f"{int(minutes // 60)} hours; your attention keeps drifting. "
+                        "How is it going, and how do you feel about it? If something "
+                        "stirs, add one feeling."))
     goals = getattr(s, "daily_req", None) or []
     slot = max((h for h in GOALS_REVIEW_HOURS if s.curr_time.hour >= h), default=None)
     if goals and slot is not None:
@@ -381,6 +491,34 @@ def urge_lines(persona, present=()):
     shown = datetime.timedelta(minutes=URGE_SHOWN_MIN)
     return lines + [line for key, line in _drive_urges(persona, present)
                     if key in fired and now - fired[key] <= shown]
+
+
+# Something happened (a talk ended, a plan fell through) and no feeling was
+# named since: the next prompt brings it up once, within MOMENT_WINDOW. Klaus
+# talked with Maria at 11:09 and then wrote for six hours with zero feelings.
+MOMENT_WINDOW = datetime.timedelta(minutes=60)
+
+
+def note_moment(persona, what):
+    """Remember that something just happened to the persona (Turkish, e.g. 'Maria ile konuştun')."""
+    when = persona.scratch.curr_time
+    if when and what:
+        persona._moment = (when, what)
+
+
+def moment_line(persona):
+    """Once: 'something just happened and you did not say how it felt', or ''."""
+    moment = getattr(persona, "_moment", None)
+    now = persona.scratch.curr_time
+    if not moment or not now or getattr(persona, "_moment_told", None) == moment[0]:
+        return ""
+    when, what = moment
+    felt = getattr(persona, "_last_felt", None)
+    if now - when > MOMENT_WINDOW or (felt and felt[0] and felt[0] >= when):
+        return ""
+    persona._moment_told = when
+    return (f"Az önce bir şey oldu ({what}) ve nasıl hissettirdiğini söylemedin. Bir şey "
+            "kıpırdadıysa \"feelings\"e bir satır yaz; kıpırdamadıysa boş bırak.")
 
 
 def acted_on(persona, target):

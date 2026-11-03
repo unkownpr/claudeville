@@ -82,6 +82,44 @@ GOES_TO_EN = r"(approach\w*|walk(s|ing)? (over|up)( to)?)"
 _WORD = r"(?![^\s,;.]*(ıp|ip|up|üp|arak|erek)\b)[^\s,;.]+"  # not "-ıp/-arak": a clause ends
 
 
+# Own lines that promise something or invite someone: the dessert promised at
+# 11:17 was mentioned ten times and never served; Klaus was invited again at
+# 16:40 after "Tamam, uğrarım" at 11:18.
+PROMISE_RE = re.compile(r"ikram|getirey|getiririm|getireceğim|söz veriyorum|\bsöz\b|\bpromise",
+                        re.I)
+INVITE_RE = re.compile(r"davet|gelir misin|gelirsen|gelsene|gelmeni|uğrar mısın|uğrarsan"
+                       r"|\binvit", re.I)
+DECLINE_RE = re.compile(r"\b(gelemem|olmaz|maalesef|hayır|can't|cannot)", re.I)
+MAYBE_RE = re.compile(r"\b(belki|bakarız|bakalım|emin değilim|söz veremem|maybe)", re.I)
+ACCEPT_RE = re.compile(r"\b(tamam|olur|gelirim|uğrarım|tabii|tabi|memnuniyetle|kesinlikle"
+                       r"|seve seve|elbette|sure|okay|of course)", re.I)
+# An action that hands something over keeps a promise that names the same thing
+GIVE_RE = re.compile(r"getir|ver(iyor|ip|erek)|ikram|servis|uzat|götür|bırak(ıyor|ıp)"
+                     r"|bring|give|serv", re.I)
+# Words of a promise that are not the thing promised
+_PROMISE_STOP = {"ikra", "geti", "söz", "veri", "edey", "edec", "yapa", "heme", "sonr", "şimd",
+                 "bira", "için", "sana", "bana", "seni", "beni", "kesi", "tama", "ayır", "bugü",
+                 "yarı", "unut", "mera", "etme", "bir", "çok", "ben", "sen", "biz", "siz", "var",
+                 "yok", "ama", "şey", "bunu", "şunu", "onu"}
+
+
+def _things(text, skip=()):
+    """Four-letter word starts that name things (Turkish suffixes vary)."""
+    return {w[:4] for w in re.findall(r"\w+", (text or "").lower())
+            if len(w) >= 3 and w[:4] not in _PROMISE_STOP and w[:4] not in skip}
+
+
+def _answer(text):
+    """kabul etti / belki dedi / reddetti for a reply to an invitation, or None."""
+    if DECLINE_RE.search(text or ""):
+        return "reddetti"
+    if MAYBE_RE.search(text or ""):
+        return "belki dedi"
+    if ACCEPT_RE.search(text or ""):
+        return "kabul etti"
+    return None
+
+
 def _goes_to(name, description):
     """Does the action go to `name` (first name enough)?"""
     n = re.escape(name.split()[0])
@@ -223,6 +261,7 @@ class Persona:
         perceived_nodes = self.perceive(maze)
         perceptions = self._build_perception_strings(maze, perceived_nodes)
         nearby_personas = self._get_nearby_personas(maze, personas, personas_tile)
+        self._in_room = self._people_in_room(maze, personas, personas_tile)
         self._note_seen(nearby_personas)
         self._hear_new_lines()
 
@@ -374,7 +413,7 @@ class Persona:
         money.update(self.scratch)
         present = {name for name, *_ in nearby_personas or []}
         if (needs.urgent(self.scratch) or emotions.new_urges(self, present=present)
-                or self.scratch.player_inbox):
+                or self.scratch.player_inbox or money.stream_event_due(self.scratch)):
             self.scratch.planned_path = []
             self.scratch.act_path_set = False
             return None
@@ -564,9 +603,14 @@ class Persona:
         sleep ended at 04:20 once fatigue was gone.
         """
         s = self.scratch
-        if s.planned_path or s.chatting_with or not is_travel(s.act_description or ""):
+        # An open talk does not keep the bladder full: Klaus sat 36 min at 85-91
+        # five tiles from the toilet while the talk held him.
+        if s.planned_path or not is_travel(s.act_description or ""):
             return False
         found = needs.relief_after_walk(s.act_description)
+        if not found and (s.act_address or "").endswith(":toilet"):
+            # "Yurttaki erkek banyosuna gidiyor" names no later clause; the place does
+            found = ("bladder", needs.TOILET_ACTION)
         if not found:
             return False
         if maze is not None and not self._at_destination(s.act_address or "", maze):
@@ -773,6 +817,7 @@ class Persona:
             return
         heard = getattr(self, "_heard_lines", set())
         new = []
+        entries = []
         for entry in chat:
             if not isinstance(entry, (list, tuple)) or len(entry) < 2:
                 continue
@@ -780,8 +825,10 @@ class Persona:
             if entry[0] != self.name and key not in heard:
                 heard.add(key)
                 new.append(key)
+                entries.append(entry)
         self._heard_lines = heard
         if new:
+            self._hear_social(entries)
             emotions.hear(self, new)
 
     def _has_unheard_dialogue(self, nearby_personas, personas) -> bool:
@@ -796,6 +843,10 @@ class Persona:
             nearby_personas: List of (name, activity) tuples for currently nearby personas
             personas: Dict of all personas
         """
+        # Someone else in our talk has the floor this step (ReverieServer._give_the_floor):
+        # three people answering the same line at once sounded like a chat room
+        if getattr(self, "_hushed", False):
+            return False
         # Not yet: our own last line still takes its time
         now = self.scratch.curr_time
         spoke = getattr(self, "_last_spoke_at", None)
@@ -1185,7 +1236,7 @@ class Persona:
         """
         social = step_response.social
         self._left_conversation = None  # stored by this step's sync or never
-        self._leaving_talk = False
+        self._leaving_talk = self._stepping_away = False
 
         # Handle "continuing" flag - stay in place, keep doing what we're doing
         if step_response.continuing:
@@ -1218,6 +1269,10 @@ class Persona:
         act_address = (
             f"{curr_world}:{action.sector}:{action.arena}:{action.game_object}"
         )
+        toilet = needs.toilet_trip(action.description, act_address)
+        if toilet:
+            act_address = self._nearest_toilet(act_address, maze)
+        self._keep_promises(action.description)
 
         # Validate social target is actually within earshot (seeing someone 8
         # tiles away is not enough: such lines were dropped after the move)
@@ -1244,6 +1299,7 @@ class Persona:
         nearby_targets = [
             t for t in targets if t in nearby_names
             or (self.scratch.chatting_with == t and self._same_room(maze, personas, t))
+            or (self.scratch.chatting_with == t and self._stepped_out(t, maze, personas))
         ]
         missing_targets = [t for t in targets if t not in nearby_targets]
 
@@ -1342,6 +1398,12 @@ class Persona:
         # The conversation takes priority over the action destination
         goes_to = None if chatting_with or approach or social.conversation_line else \
             self._named_nearby(action.description, nearby_personas, personas)
+        # A walk to the toilet with a line ("Bir dakika, tuvalete gideceğim") is
+        # a short leave: Klaus said it three times and moved zero tiles.
+        stepping_away = bool(chatting_with) and toilet and not self._leaving_talk \
+            and not self._at_destination(act_address, maze)
+        if stepping_away:
+            self._leaving_talk = self._stepping_away = True
         if chatting_with and self._leaving_talk:
             # A goodbye: the line is delivered this step, then the speaker
             # walks off (Klaus said goodbye and sat pinned for 15 minutes)
@@ -1382,6 +1444,7 @@ class Persona:
         self._last_spoke_at = self.scratch.curr_time
         if isinstance(to, (list, tuple, set)):
             to = ", ".join(t for t in to if t)
+        self._note_own_line(text or "", to or self.scratch.chatting_with)
         # "İyi akşamlar" opening a talk is a greeting, not a goodbye: only those
         # who have spoken in this talk can be said goodbye to ("İyi günler
         # Klaus, hoş geldin!" in Isabella's talk with Maria ended that talk)
@@ -1391,6 +1454,130 @@ class Persona:
         if answered and emotions.FAREWELL_RE.search(text or ""):
             self._leaving_talk = True
         return [self.name, text, to] if to else [self.name, text]
+
+    def _note_own_line(self, text, to):
+        """Promises, invitations and answers to an invitation in our own line.
+
+        scratch.promises: [{what, to, at, done, reminded}]; scratch.invites:
+        {name: {at, answer}} (who we invited); scratch.invited_by: {name: {at,
+        line, reply}} (who invited us). The prompt shows them (TODAY SO FAR).
+        """
+        s = self.scratch
+        now = s.curr_time
+        if not now or not text:
+            return
+        names = [t.strip() for t in str(to or "").split(",") if t.strip()]
+        invited_by = getattr(s, "invited_by", None) or {}
+        for who, inv in invited_by.items():
+            if inv.get("reply") is None and (not names or who in names):
+                inv["reply"] = " ".join(text.split())[:60]
+        s.invited_by = invited_by
+        if INVITE_RE.search(text):
+            invites = getattr(s, "invites", None) or {}
+            for who in names:
+                old = invites.get(who)
+                if not old or old["at"].date() != now.date():
+                    invites[who] = {"at": now, "answer": None}
+            s.invites = invites
+        elif PROMISE_RE.search(text) and not (MAYBE_RE.search(text) or DECLINE_RE.search(text)):
+            promise = {"what": " ".join(text.split())[:80], "to": names[0] if names else None,
+                       "at": now, "done": False, "reminded": False}
+            s.promises = ((getattr(s, "promises", None) or []) + [promise])[-10:]
+
+    def _hear_social(self, entries):
+        """Invitations to us, and answers to our invitations, in lines we just heard."""
+        s = self.scratch
+        now = s.curr_time
+        if not now:
+            return
+        invites = getattr(s, "invites", None) or {}
+        invited_by = getattr(s, "invited_by", None) or {}
+        for entry in entries:
+            speaker, text = entry[0], str(entry[1])
+            to = str(entry[2]) if len(entry) > 2 and entry[2] else ""
+            if speaker in invites and invites[speaker]["answer"] is None:
+                invites[speaker]["answer"] = _answer(text)
+            if INVITE_RE.search(text) and (not to or self.name in to):
+                old = invited_by.get(speaker)
+                if not old or old["at"].date() != now.date():
+                    invited_by[speaker] = {"at": now, "line": text, "reply": None}
+        s.invites, s.invited_by = invites, invited_by
+
+    def _keep_promises(self, description):
+        """An action handing over what a promise named keeps that promise."""
+        if not GIVE_RE.search(description or ""):
+            return
+        for promise in getattr(self.scratch, "promises", None) or []:
+            to = promise.get("to") or ""
+            skip = {to.split()[0].lower()[:4]} if to else set()
+            if not promise["done"] and _things(promise["what"], skip) & _things(description, skip):
+                promise["done"] = True
+
+    def _stepped_out(self, name, maze=None, personas=None) -> bool:
+        """`name` has gone to the toilet next door (same building): a line can wait."""
+        other = personas.get(name) if personas else None
+        if maze is None or other is None or not other.scratch.curr_tile \
+                or not self.scratch.curr_tile:
+            return False
+        o = other.scratch
+        if not needs.toilet_trip(o.act_description or "", o.act_address or ""):
+            return False
+        return self._room(maze, self.scratch.curr_tile)[:2] == self._room(maze, o.curr_tile)[:2]
+
+    def _people_in_room(self, maze, personas, personas_tile):
+        """Others awake in our room now; the vision radius misses the far end of a cafe."""
+        if not self.scratch.curr_tile or not hasattr(maze, "access_tile"):
+            return []
+        room = self._room(maze, self.scratch.curr_tile)
+        if not room[2]:
+            return []
+        out = []
+        for name, other in (personas or {}).items():
+            tile = (personas_tile or {}).get(name)
+            if name != self.name and tile and self._room(maze, tile) == room \
+                    and not needs.is_asleep(other.scratch):
+                out.append(name)
+        return sorted(out)
+
+    def _nearest_toilet(self, act_address, maze):
+        """The known toilet nearest by path, in the chosen building or the one we are in.
+
+        Klaus walked 7 minutes to the "man's bathroom" with the east bathroom 8
+        tiles from his bed. A man's/woman's bathroom is only swapped for one of
+        the same kind or an unmarked one.
+        """
+        tiles_of = getattr(maze, "address_tiles", None)
+        curr = self.scratch.curr_tile
+        if not isinstance(tiles_of, dict) or not curr:
+            return act_address
+        parts = act_address.split(":")
+        world = parts[0]
+        here = self._room(maze, curr)
+        tree = (getattr(getattr(self, "s_mem", None), "tree", None) or {}).get(world) or {}
+
+        def kind(arena):
+            found = re.search(r"\b(wo)?man's\b", arena or "", re.I)
+            return found.group(0).lower() if found else None
+
+        want = kind(parts[2] if len(parts) > 2 else "")
+        options = []
+        for sector in dict.fromkeys(x for x in (parts[1] if len(parts) > 1 else "", here[1]) if x):
+            for arena, objects in (tree.get(sector) or {}).items():
+                address = f"{world}:{sector}:{arena}:toilet"
+                if isinstance(objects, list) and "toilet" in objects and address in tiles_of \
+                        and kind(arena) in (None, want):
+                    options.append(address)
+        if not options:
+            return act_address
+        best, best_len = act_address, None
+        for address in options:
+            tiles = set(tiles_of[address])
+            spots = self._get_adjacent_walkable_tiles(tiles, maze) or list(tiles)
+            path, _ = PathFinder(maze.collision_maze, collision_block_id, tiles) \
+                .find_path_to_nearest(curr, spots)
+            if path and (best_len is None or len(path) < best_len):
+                best, best_len = address, len(path)
+        return best
 
     def _named_nearby(self, description, nearby_personas, personas):
         """Someone in sight the action goes to by name, out of talking distance, or None."""
@@ -1733,6 +1920,7 @@ class Persona:
         nearby_targets = [
             t for t in targets if t in nearby_names
             or (self.scratch.chatting_with == t and self._same_room(maze, personas, t))
+            or (self.scratch.chatting_with == t and self._stepped_out(t, maze, personas))
         ]
 
         if social.wants_to_talk and targets and social.conversation_line:

@@ -94,6 +94,14 @@ WAIT_CHECK_MIN = 20
 # The day's ledger after a compaction: lines per kind, characters per line.
 LEDGER_PER_KIND = 8
 LEDGER_LINE_CHARS = 120
+# The short "today so far" in every step prompt (header + TODAY_LINES lines)
+TODAY_LINES = 5
+TODAY_LINE_CHARS = 100
+PROMISE_REMIND = datetime.timedelta(minutes=30)  # an open promise is recalled once
+# A persona in a talk is not compacted mid-sentence, for at most this long (sim time)
+COMPACTION_DEFER = datetime.timedelta(minutes=10)
+# What a compaction replays: the summary (capped), the day's ledger, the last 3 talks
+SUMMARY_MAX_CHARS = 6000
 
 # Track last printed action per persona (to avoid duplicate output)
 # Format: {persona_name: action_description}
@@ -336,10 +344,18 @@ def build_initial_prompt(
 === WHAT CERTAINLY HAPPENED TODAY (trust this over your memories) ===
 {ledger}
 """ if ledger else ""
+        talks = _last_talks(persona)
+        talks_section = f"""
+=== YOUR LAST CONVERSATIONS ===
+{talks}
+""" if talks else ""
+        summary = compaction_summary.strip()
+        if len(summary) > SUMMARY_MAX_CHARS:
+            summary = summary[:SUMMARY_MAX_CHARS - 1] + "…"
         memory_section = f"""
 === YOUR MEMORIES ===
-{compaction_summary}
-{ledger_section}
+{summary}
+{ledger_section}{talks_section}
 === RIGHT NOW ===
 You wrote these memories a little while ago; what is around you now counts more.
 {f"People with you right now: {people}." if people else "Nobody else is with you right now."}
@@ -577,11 +593,20 @@ def build_step_prompt(
     if meal:
         body_str += f"; {meal}"
     money.update(scratch)
+    stream = money.stream_event(scratch)
+    if stream:
+        perceptions = list(perceptions or []) + [f"Yayında: {stream}"]
     money_str = money.describe(scratch)
     feel_str = emotions.describe(persona) or "nothing special"
     urges = emotions.urge_lines(persona, present={n for n, *_ in nearby_personas or []})
     if urges:
         feel_str += "\nUrges:\n" + "\n".join(f"- {u}" for u in urges)
+    on_mind = [x for x in (emotions.moment_line(persona), _shopped_here(scratch))
+               + tuple(_promise_lines(scratch)) if x]
+    mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
+                    if on_mind else "")
+    today = today_so_far(persona)
+    today_section = f"\n=== TODAY SO FAR (this certainly happened) ===\n{today}\n" if today else ""
 
     # A visitor (the player) talking to this persona
     visitor_section = ""
@@ -772,14 +797,21 @@ Give a new action only if something here really changes your plan, and then writ
 reason in "thoughts"."""
     elif waited >= WAIT_CHECK_MIN:
         persona._wait_told = scratch.act_start_time
+        if not is_service_activity:  # an empty cafe is already felt plenty (#3)
+            emotions.note_moment(persona, f"{waited} dakika bekledin ve beklediğin olmadı")
         decision_guidance = f"""
 === REALITY CHECK ===
 You have been waiting for {waited} minutes and nothing has come of it.
 Do something else now: an errand, a walk, something from your goals or your own life.
 Waiting longer is only right if someone has said they are coming."""
-    elif not nearby_personas and (is_social_activity or is_service_activity):
-        # Nobody's here but the activity usually involves people
+    elif not nearby_personas and not getattr(persona, "_in_room", None) and (
+            is_social_activity or is_service_activity):
+        # Nobody's here but the activity usually involves people (and nobody in
+        # the room either: "the cafe is empty" was felt with Klaus at a table)
         if is_social_activity:
+            if getattr(persona, "_empty_told", None) != scratch.act_start_time:
+                persona._empty_told = scratch.act_start_time
+                emotions.note_moment(persona, "planladığın şey için kimse gelmedi")
             decision_guidance = """
 === REALITY CHECK ===
 You're at a location for a social activity, but NO ONE ELSE is here.
@@ -788,12 +820,15 @@ You're at a location for a social activity, but NO ONE ELSE is here.
 - Consider: Is class cancelled? Am I early? Wrong room? Should I leave?
 - Your thoughts should reflect this unexpected situation"""
         else:
-            decision_guidance = """
+            decision_guidance = f"""
 === REALITY CHECK ===
-You're working but there are NO CUSTOMERS or people around.
+You're working but there are NO CUSTOMERS or people around right now.
+- {_day_visitors(persona)}
 - It's quiet. Acknowledge the reality - don't pretend it's busy
 - Your thoughts should reflect the actual slow/quiet situation
-- Consider: organizing, cleaning, taking a break, reading, etc."""
+- Consider: organizing, cleaning, taking a break, reading, etc.
+- Smallville is small: the people you know are all there is. Don't go looking for
+  made-up regulars or customers elsewhere (a pub, the street)."""
     elif nearby_personas:
         decision_guidance = """
 === DECISION ===
@@ -823,10 +858,10 @@ CURRENT LOCATION: {where}
 CURRENT ACTIVITY: {current_action}{action_context}
 YOUR BODY: you feel {body_str}
 YOUR MONEY: {money_str}
-
+{today_section}
 === HOW YOU FEEL INSIDE (let it colour you, never recite it) ===
 {feel_str}
-
+{mind_section}
 === PERCEPTIONS ===
 {perception_str}
 {visitor_section}
@@ -933,6 +968,9 @@ IMPORTANT:
 - Write goals and activities in Turkish, concretely, as YOU would do them (what,
   where, with whom) - never generic labels like "work" or "afternoon activities"
 - Your every-day routine above goes into the schedule at its real time
+- Evenings in a small town are usually spent with someone: plan at least one evening
+  slot together with someone you actually know (a common room, the pub, the cafe) -
+  a real person from your memories, never an invented one
 - Build only on what really happened: do not plan to fix, finish or go on with
   something from last night or yesterday unless your memories say you did it
 - Schedule activities should add up to 1440 minutes (24 hours)
@@ -1310,18 +1348,57 @@ class UnifiedPersonaClient:
                 + usage.get("cache_creation_input_tokens", 0)
                 + usage.get("input_tokens", 0)
             )
-            _persona_usage[self.persona_name] = {"context_tokens": context_tokens}
+            _persona_usage.setdefault(self.persona_name, {})["context_tokens"] = context_tokens
 
             # Check for compaction (not for the summary call itself, and not once
             # the budget is gone: this step's answer is already paid for)
             if (
                 check_compaction
-                and context_tokens >= COMPACTION_TOKEN_LIMIT
                 and not over_budget()
+                and self._compaction_due(context_tokens)
             ):
                 await self._trigger_compaction()
 
         return result_text, usage
+
+    def _compaction_due(self, context_tokens: int) -> bool:
+        """Over the limit, and not in the middle of a talk (for up to COMPACTION_DEFER).
+
+        Isabella was compacted at 12:29 and 12:47 inside the day's one real
+        scene. Past MAX_CONTEXT_TOKENS nothing waits.
+        """
+        if context_tokens < COMPACTION_TOKEN_LIMIT:
+            self._deferred_since = None
+            return False
+        s = getattr(self.persona, "scratch", None)
+        now = getattr(s, "curr_time", None)
+        if getattr(s, "chatting_with", None) and now and context_tokens < MAX_CONTEXT_TOKENS:
+            since = getattr(self, "_deferred_since", None) or now
+            if since == now and DEBUG_VERBOSITY >= 1:
+                print(cli.c(f"  ⏸ {self.persona_name} compaction waits for the talk "
+                            f"({context_tokens:,} tokens)", cli.Colors.DIM))
+            self._deferred_since = since
+            if now - since < COMPACTION_DEFER:
+                return False
+        self._deferred_since = None
+        return True
+
+    def _note_prompt_size(self, prompt: str) -> None:
+        """Record the step prompt's size (chars, ~tokens) for the step line and prompt_sizes.log."""
+        chars = len(prompt or "")
+        usage = _persona_usage.setdefault(self.persona_name, {"context_tokens": 0})
+        usage["prompt_chars"] = chars
+        path = _dreams_path()
+        if not path:
+            return
+        when = getattr(self.persona.scratch, "curr_time", None)
+        try:
+            with open(os.path.join(os.path.dirname(path), "prompt_sizes.log"), "a",
+                      encoding="utf-8") as f:
+                f.write(f"[{when}] {self.persona_name}: {chars} chars ~{chars // 4} tokens, "
+                        f"context {usage.get('context_tokens', 0)}\n")
+        except OSError:
+            pass
 
     async def _trigger_compaction(self):
         """Trigger context compaction."""
@@ -1344,7 +1421,7 @@ class UnifiedPersonaClient:
 7. What you already said, gave, thanked someone for, ate or did today, so that
    you do not do or say it again
 
-Write this as your internal thoughts, not a list."""
+Write this as your internal thoughts, not a list, in at most 300 words."""
         ledger = day_ledger(self.persona)
         if ledger:
             summary_prompt += (
@@ -1495,6 +1572,7 @@ Write this as your internal thoughts, not a list."""
             conversation_context,
             nearby_conversations,
         )
+        self._note_prompt_size(prompt)
 
         # Send and parse
         response_text, usage = await self._send_prompt(prompt)
@@ -1621,7 +1699,8 @@ Write this as your internal thoughts, not a list."""
         if result.action:
             emoji = result.action.emoji
             desc = result.action.description
-            tokens_part = cli.c(f" ({tokens/1000:.1f}K)", cli.Colors.DIM)
+            chars = _persona_usage.get(self.persona_name, {}).get("prompt_chars", 0)
+            tokens_part = cli.c(f" ({tokens/1000:.1f}K, prompt {chars/1000:.1f}K)", cli.Colors.DIM)
             print(f"{name_part}{time_part} {emoji} {desc}{tokens_part}")
         else:
             print(f"{name_part}{time_part} (no action)")
@@ -2018,6 +2097,122 @@ def day_ledger(persona: Persona) -> str:
                 for name, v in people]
     out += [_one_line(f"- {t:%H:%M} ate: {x}")
             for t, x in todays(getattr(s, "meals_eaten", None))]
+    return "\n".join(out)
+
+
+def _first(name) -> str:
+    return str(name or "").split()[0] if name else "?"
+
+
+def _meal_label(when, description) -> str:
+    """'öğle yemeğini yedin' for a meal: by its words, else by the hour."""
+    d = (description or "").lower()
+    if re.search(r"kahvalt|breakfast", d):
+        return "kahvaltını yaptın"
+    if re.search(r"öğle yemeğ|\blunch", d):
+        return "öğle yemeğini yedin"
+    if re.search(r"akşam yemeğ|\bdinner", d):
+        return "akşam yemeğini yedin"
+    if when.hour < 11:
+        return "kahvaltını yaptın"
+    if when.hour < 15:
+        return "öğle yemeğini yedin"
+    return "akşam yemeğini yedin" if when.hour >= 17 else "bir şeyler atıştırdın"
+
+
+def today_so_far(persona: Persona) -> str:
+    """The day's last few certain things (payments, meals, invitations), short.
+
+    In every step prompt, not only after a compaction: the ledger said "paid
+    150 TL" at 09:47 and the same balloons were bought again at 14:12;
+    Isabella had a second "öğle yemeği" at 13:27.
+    """
+    s = getattr(persona, "scratch", None)
+    now = getattr(s, "curr_time", None)
+    if not now:
+        return ""
+    today = now.date()
+    items = [(t, x) for t, x in getattr(s, "money_ledger", None) or [] if t and t.date() == today]
+    items += [(t, _meal_label(t, d)) for t, d in getattr(s, "meals_eaten", None) or []
+              if t and t.date() == today]
+    for who, inv in (getattr(s, "invites", None) or {}).items():
+        if inv["at"].date() == today:
+            items.append((inv["at"], f"davet ettin: {_first(who)} — "
+                                     f"{inv['answer'] or 'henüz cevap vermedi'} (tekrar davet etme)"))
+    for who, inv in (getattr(s, "invited_by", None) or {}).items():
+        if inv["at"].date() == today:
+            reply = f"'{inv['reply'][:40]}' dedin" if inv.get("reply") else "henüz cevap vermedin"
+            items.append((inv["at"], f"{_first(who)} seni davet etti — {reply}"))
+    items.sort(key=lambda tx: tx[0])
+    return "\n".join(_short(f"- {t:%H:%M} {x}") for t, x in items[-TODAY_LINES:])
+
+
+def _short(text: str, limit: int = TODAY_LINE_CHARS) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _shopped_here(scratch) -> str:
+    """One line when the persona is about to shop where they already shopped today."""
+    now = getattr(scratch, "curr_time", None)
+    address = getattr(scratch, "act_address", None) or ""
+    sector = address.split(":")[1] if address.count(":") >= 1 else ""
+    action = (getattr(scratch, "act_description", None) or "").lower()
+    if not now or not (money.SHOP_RE.search(sector) or money._matches(money.BUY_WORDS, action)):
+        return ""
+    for when, venue, what in reversed(getattr(scratch, "purchases", None) or []):
+        if when and when.date() == now.date() and venue and venue == sector:
+            return (f"Not: bugün zaten alışveriş yaptın — {when:%H:%M}, {venue}, "
+                    f"{money.PURCHASE_PRICE} TL (\"{_short(what, 60)}\"). Aynı şeyleri yeniden alma.")
+    return ""
+
+
+def _promise_lines(scratch) -> list[str]:
+    """Each open promise, once, PROMISE_REMIND after it was made (same day)."""
+    now = getattr(scratch, "curr_time", None)
+    out = []
+    for promise in getattr(scratch, "promises", None) or []:
+        at = promise["at"]
+        if (not now or promise["done"] or promise["reminded"] or at.date() != now.date()
+                or now - at < PROMISE_REMIND):
+            continue
+        promise["reminded"] = True
+        out.append(f"Söz vermiştin ({_first(promise['to'])}, {at:%H:%M}): "
+                   f"\"{_short(promise['what'], 60)}\" — henüz yapmadın.")
+    return out
+
+
+def _day_visitors(persona: Persona) -> str:
+    """Who came by today, from the people seen and the till ('Bugün Maria ve Klaus geldi')."""
+    s = persona.scratch
+    now = s.curr_time
+    came = {}
+    if now and getattr(persona, "_seen_day", None) == now.date():
+        for name, seen in (getattr(persona, "_seen_people", None) or {}).items():
+            came[name] = seen["last"]
+    for t, text in getattr(s, "money_ledger", None) or []:
+        paid = re.match(r"(.+?) paid you ", text or "")
+        if paid and t and now and t.date() == now.date():
+            came[paid.group(1)] = max(came.get(paid.group(1), t), t)
+    if not came:
+        return "Bugün henüz kimse gelmedi."
+    names = [_first(n) for n in sorted(came, key=came.get)]
+    who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " ve " + names[-1]
+    return f"Bugün {who} geldi (son {max(came.values()):%H:%M}); o zamandan beri yeni kimse yok."
+
+
+def _last_talks(persona: Persona, count: int = 3, lines: int = 4) -> str:
+    """The last `count` conversations, their last `lines` lines each (oldest first)."""
+    chats = getattr(getattr(persona, "a_mem", None), "seq_chat", None)
+    out = []
+    for node in reversed(chats[:count] if isinstance(chats, list) else []):  # newest-first
+        created = getattr(node, "created", None)
+        filling = getattr(node, "filling", None)
+        if not isinstance(filling, list) or not filling:
+            continue
+        out.append(f"[{created:%H:%M}] Conversation with {getattr(node, 'object', 'someone')}:"
+                   if created else f"Conversation with {getattr(node, 'object', 'someone')}:")
+        out += [f'  {e[0]}: "{e[1]}"' for e in filling[-lines:] if len(e) >= 2]
     return "\n".join(out)
 
 

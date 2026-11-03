@@ -328,7 +328,7 @@ class OpenTalksAreStoredTest(FreshMinds):
             for p in (klaus, maria):
                 p.scratch.chat = [list(x) for x in group.chat]
                 p.scratch.chatting_end_time = T0 + MIN
-            maria.scratch.curr_tile = server.personas_tile[MARIA] = (5, 1)  # not side by side
+            maria.scratch.curr_tile = server.personas_tile[MARIA] = (7, 1)  # not side by side
             sync(server, T0 + 10 * MIN)  # silence ends it
         recs = self.records()
         self.assertNotIn(group.id, server.active_conversations)

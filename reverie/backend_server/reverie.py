@@ -49,11 +49,15 @@ ERRAND_RE = re.compile(
     r"|prepar|bring|serv|cook|pour|mak(e|es|ing)\b", re.I)
 # A lone line (a question) waits this long for an answer before the talk ends.
 UNANSWERED_OPEN = datetime.timedelta(minutes=5)
-# Two people side by side (same room, <= SIDE_BY_SIDE tiles, nobody walking)
+# People together (same building, <= SIDE_BY_SIDE tiles, nobody walking)
 # keep their talk this long in silence, and are nudged once after
 # CONVERSATION_SILENCE: talks were 10-second bursts, then dead in 3 minutes.
+# Same room and 2 tiles let 9 of 11 talks die within 100 s.
 TOGETHER_OPEN = datetime.timedelta(minutes=10)
-SIDE_BY_SIDE = 2
+SIDE_BY_SIDE = 5
+# Someone who steps out to the toilet next door stays in the talk this long;
+# what is said meanwhile reaches them when they are back.
+AWAY_OPEN = datetime.timedelta(minutes=5)
 
 
 def _private(room):
@@ -104,6 +108,7 @@ class ConversationGroup:
     nudged: bool = False  # "still sitting with ..." was said once
     said_goodbye: set = field(default_factory=set)  # left with a goodbye; not pulled back in
     stored: int = 0  # lines already written to conversations.jsonl
+    away: dict = field(default_factory=dict)  # name -> since: stepped out to the toilet
 
     def __post_init__(self):
         self.everyone |= set(self.participants)
@@ -609,6 +614,7 @@ class ReverieServer:
         # Initiative is determined by: alphabetical order, flipped on odd steps.
         new_encounter_pairs = self._detect_new_encounters()
         handled_personas = set()  # Personas already processed via sequential initiative
+        self._give_the_floor()
 
         if new_encounter_pairs:
             sequential_results = _run_async(
@@ -1048,6 +1054,19 @@ class ReverieServer:
             if persona.scratch.chatting_with and persona.scratch.chat:
                 active_chatters_quick.add(name)
 
+        # Step 0a: whoever stepped out to the toilet and is back within earshot
+        # rejoins; Step 4 hands them what was said meanwhile
+        for group_id, group in self.active_conversations.items():
+            for name in list(self._fresh_away(group)):
+                persona = self.personas.get(name)
+                tile = self.personas_tile.get(name)
+                if persona is None or persona.scratch.chatting_with:
+                    continue
+                if any(can_converse(tile, self.personas_tile.get(o)) for o in group.participants):
+                    group.away.pop(name, None)
+                    group.add_participant(name)
+                    persona.scratch.conversation_group_id = group_id
+
         # Step 0b: Remove out-of-range participants from existing groups
         # BUT only if they're not actively chatting (still engaged in conversation)
         for group_id, group in list(self.active_conversations.items()):
@@ -1087,13 +1106,23 @@ class ReverieServer:
                     to_remove.append(participant)
 
             # Remove out-of-range participants and end their conversation
+            # Gone to the toilet next door is not "too far apart", and whoever
+            # stays behind is not out of range of anyone else
+            stepping = {p for p in to_remove if p in self.personas and self._steps_away(group, p)}
             for participant in to_remove:
+                if participant not in stepping and not [
+                        o for o in group.participants
+                        if o != participant and o not in stepping and o in self.personas]:
+                    continue
                 if participant in self.personas:
                     persona = self.personas[participant]
+                    away = participant in stepping
                     cli.print_info(
-                        f"  {participant} left conversation [{group_id}] (moved out of range)"
+                        f"  {participant} left conversation [{group_id}] "
+                        f"({'stepped out' if away else 'moved out of range'})"
                     )
-                    self._end_and_store_conversation(persona, "you are too far apart now")
+                    self._end_and_store_conversation(
+                        persona, None if away else "you are too far apart now")
                     persona.scratch.conversation_group_id = None
                 group.remove_participant(participant)
 
@@ -1184,7 +1213,10 @@ class ReverieServer:
                         # Update target's group reference
                         self.personas[target].scratch.conversation_group_id = group_id
 
-            # Merge this persona's chat lines into the group
+            # Merge this persona's chat lines into the group: one new line per
+            # group per step (three answers to one line in one step read like a
+            # chat room); a line said over someone else's is not heard
+            chat_lines = self._talked_over(group, name, chat_lines)
             group.merge_lines(chat_lines, self.curr_time)
 
         # Step 4: Synchronize all group members' chat lists
@@ -1247,6 +1279,8 @@ class ReverieServer:
             if not getattr(persona, "_leaving_talk", False):
                 continue
             persona._leaving_talk = False
+            stepping_away = getattr(persona, "_stepping_away", False)
+            persona._stepping_away = False
             leavers.add(name)
             group = self.active_conversations.get(persona.scratch.conversation_group_id or "")
             self._end_and_store_conversation(persona)
@@ -1254,7 +1288,10 @@ class ReverieServer:
             persona.scratch.conversation_group_id = None
             if group:
                 group.remove_participant(name)
-                group.said_goodbye.add(name)
+                if stepping_away:
+                    group.away[name] = self.curr_time  # "Bir dakika, tuvalete gideceğim"
+                else:
+                    group.said_goodbye.add(name)
 
         # Step 5: Handle one-sided conversations (A talks to B, B hasn't responded)
         # Validate proximity before delivering - LLM may hallucinate nearby personas
@@ -1264,6 +1301,8 @@ class ReverieServer:
             own = self.active_conversations.get(persona_to_group.get(name, ""))
             if own and partner in own.said_goodbye:
                 continue  # answering a goodbye does not pull the leaver back
+            if own and partner in self._fresh_away(own):
+                continue  # in the toilet next door: the line waits in the group
 
             persona_a = self.personas[name]
             persona_b = self.personas[partner]
@@ -1328,8 +1367,8 @@ class ReverieServer:
                     )
                     if group and self._errand_in(group):
                         continue  # still making the other one's toast
-                    if group and self._held_open(group):
-                        continue  # a question waits, or they sit side by side
+                    if group and (self._held_open(group) or self._fresh_away(group)):
+                        continue  # a question waits, they sit together, or one stepped out
 
                     # End just for this persona - remove them from the group
                     # Others can still respond; group cleaned up when empty
@@ -1359,6 +1398,7 @@ class ReverieServer:
                         inactive_participants.append(participant)
 
             for participant in inactive_participants:
+                self._steps_away(group, participant)
                 self._end_and_store_conversation(self.personas[participant])
                 self.personas[participant].scratch.conversation_group_id = None
                 group.remove_participant(participant)
@@ -1366,7 +1406,9 @@ class ReverieServer:
             # Clean up single-participant groups (everyone else left). A line
             # the one left has not had a turn after (a goodbye said this step)
             # waits one step: they never heard "Görüşürüz" nor said "güle güle".
-            if len(group.participants) < 2:
+            # Someone in the toilet next door still counts (AWAY_OPEN).
+            away = self._fresh_away(group)
+            if len(group.participants) + len(away) < 2:
                 last = group.chat[-1][0] if group.chat else None
                 if (len(group.participants) == 1 and self.curr_time
                         and group.last_activity == self.curr_time
@@ -1389,6 +1431,8 @@ class ReverieServer:
             if self._errand_in(group):
                 group.errand_at = self.curr_time
             silent_since = self._silent_since(group)
+            if away:
+                continue  # waiting for the one who stepped out
             if self._held_open(group):
                 if (not group.nudged and silent_since
                         and self.curr_time - silent_since >= CONVERSATION_SILENCE
@@ -1437,6 +1481,74 @@ class ReverieServer:
         except OSError as e:  # side record only; never break the step
             cli.print_error(f"Could not write conversation record: {e}")
 
+    def _fresh_away(self, group) -> dict:
+        """Who stepped out of this talk less than AWAY_OPEN ago (older entries drop)."""
+        now = self.curr_time
+        group.away = {n: t for n, t in group.away.items()
+                      if now and t and now - t < AWAY_OPEN and n not in group.participants}
+        return group.away
+
+    def _steps_away(self, group, name) -> bool:
+        """`name` leaves the talk for the toilet in the same building: note it as away.
+
+        Klaus stepped one tile into the cafe bathroom and the answers of both
+        women were dropped ("distance: 1 tiles - ignoring"); the talk died.
+        """
+        persona = self.personas.get(name)
+        if persona is None or not self.curr_time:
+            return False
+        s = persona.scratch
+        if not needs.toilet_trip(s.act_description or "", s.act_address or ""):
+            return False
+        parts = (s.act_address or "").split(":")
+        mine = {Persona._room(self.maze, self.personas_tile.get(name))[1] if
+                self.personas_tile.get(name) else None, parts[1] if len(parts) > 1 else None}
+        others = {Persona._room(self.maze, self.personas_tile[o])[1]
+                  for o in group.participants if o != name and self.personas_tile.get(o)}
+        if not (mine & others) - {None, ""}:
+            return False
+        group.away[name] = self.curr_time
+        return True
+
+    def _talked_over(self, group, name, lines):
+        """Drop `name`'s new lines when the group already got another's line this step."""
+        if not self.curr_time or not group.chat or not group.line_times \
+                or group.line_times[-1] != self.curr_time or group.chat[-1][0] == name:
+            return lines
+        said = {tuple(e[:2]) for e in group.chat}
+        mine = [e for e in lines if len(e) >= 2 and e[0] == name and tuple(e[:2]) not in said]
+        if not mine:
+            return lines
+        cli.print_info(f"  {name} spoke over someone in [{group.id}]; their line is lost")
+        persona = self.personas[name]
+        persona.scratch.chat = [e for e in persona.scratch.chat or [] if e not in mine]
+        return [e for e in lines if e not in mine]
+
+    def _give_the_floor(self):
+        """Before the moves: in each talk only one person may answer the last line.
+
+        The one spoken to has the floor, else whoever has been quiet longest;
+        everyone else in the talk is hushed for this step (Persona._hushed).
+        """
+        for persona in self.personas.values():
+            persona._hushed = False
+        for group in self.active_conversations.values():
+            names = [n for n in group.participants if n in self.personas]
+            if len(names) < 2 or not group.chat:
+                continue
+            last = group.chat[-1]
+            to = str(last[2]) if len(last) > 2 and last[2] else ""
+            others = [n for n in names if n != last[0]]
+            spoken_to = [n for n in others if n in to]
+
+            def quiet_for(n):
+                said = [k for k, e in enumerate(group.chat) if e[0] == n]
+                return said[-1] if said else -1
+
+            floor = (spoken_to or sorted(others, key=quiet_for) or [None])[0]
+            for n in names:
+                self.personas[n]._hushed = n != floor
+
     def _silent_since(self, group):
         """Last line, or the last time someone was busy for another participant."""
         return max(
@@ -1466,8 +1578,8 @@ class ReverieServer:
             s = self.personas[n].scratch
             if s.planned_path or needs.is_travel(s.act_description or ""):
                 return False
-        rooms = {Persona._room(self.maze, t) for t in tiles}
-        return len(rooms) == 1 and all(
+        buildings = {Persona._room(self.maze, t)[:2] for t in tiles}
+        return len(buildings) == 1 and all(
             _tile_distance(a, b) <= SIDE_BY_SIDE for a in tiles for b in tiles)
 
     def _nudge_sitters(self, group):
@@ -1551,6 +1663,8 @@ class ReverieServer:
         )
 
         cli.print_info(f"  Stored conversation: {s} <-> {partner} ({num_lines} lines)")
+        # A talk that ends is a moment: if nothing is felt about it, ask once (emotions)
+        emotions.note_moment(persona, " ve ".join(n.split()[0] for n in others) + " ile konuştun")
 
         # reason None: they walked off themselves; neither that nor a goodbye
         # is a talk that "stopped" to wonder about later

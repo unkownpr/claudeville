@@ -21,8 +21,20 @@ RELIEF_WORDS = {
                "kahvalt", "atıştır", r"yi(yor|yip|yerek)"),
     "fatigue": ("sleep", "nap", "go to bed", "uyuyor", "uyumak", "uyumaya", "uyuyakal",
                 "uyuklu", r"uyku\b", "uykuya", "uykuda", "yatağa"),
-    "bladder": ("bathroom", "toilet", "restroom", "tuvalet", "lavabo"),
+    # "banyo": a run counted 9 of 25 toilet trips, every missed one said "banyo"
+    "bladder": ("bathroom", "toilet", "restroom", "tuvalet", "lavabo", "banyo",
+                "ihtiyacını gider"),
 }
+# The toilet itself, whatever else the action says
+TOILET_RE = re.compile(r"ihtiyacını gider|tuvaleti kullan|tuvalete gir|us(e|es|ing) the "
+                       r"(toilet|bathroom)", re.I)
+# Leaving the bathroom, a shower, washing up or the morning routine there is not
+# the toilet ("banyodan çıkıp tezgâha dönüyor", "mutfak lavabosunda fincanları yıkıyor")
+NOT_TOILET_RE = re.compile(
+    r"\b(banyo|tuvalet|lavabo)\w*?(dan|den|tan|ten)\b|\bout of the (bathroom|toilet)"
+    r"|\bduş|\bshower|banyo yap|\bbath(e|es|ing)?\b|\byık(a|ıy|an)|\bdiş|fırçal|t[ıi]raş"
+    r"|\bbrush", re.I)
+TOILET_ACTION = "tuvaleti kullanıyor"  # what a walk to a toilet becomes on arrival
 # A dish on its own counts too ("yoğurt ve meyve"), unless it is being made,
 # served or bought for someone ("Maria için tost hazırlıyor").
 FOOD_WORDS = ("tost", "yoğurt", "sandviç", "çorba", "simit", "börek", "omlet", "salata",
@@ -82,6 +94,8 @@ def is_travel(description):
 
 
 def _relieving(need, action):
+    if need == "bladder" and not TOILET_RE.search(action) and NOT_TOILET_RE.search(action):
+        return False
     if matches(RELIEF_WORDS[need], action):
         return True
     return need == "hunger" and matches(FOOD_WORDS, action) and not NOT_EATING_RE.search(action)
@@ -109,6 +123,16 @@ def relief_after_walk(description):
     if _relieving("bladder", whole):
         return "bladder", later
     return None
+
+
+def toilet_trip(description, address=""):
+    """Going to (or using) a toilet: the action names it, or its place is a toilet."""
+    if (address or "").endswith(":toilet"):
+        return True
+    if _relieving("bladder", (description or "").lower()):
+        return True
+    found = relief_after_walk(description)
+    return bool(found and found[0] == "bladder")
 
 
 def _held(scratch):

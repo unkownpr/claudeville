@@ -86,8 +86,9 @@ class ConversationLifecycleTest(FreshMinds):
 
     def test_a_pause_of_a_minute_does_not_end_the_talk(self):
         server, isa, maria, group = self.pair()
-        # Not side by side (that keeps a silent talk 10 min, see test_yasam_tur5 #14)
-        maria.scratch.curr_tile = server.personas_tile[MARIA] = (4, 1)
+        # Not side by side (that keeps a silent talk 10 min, see test_yasam_tur5 #14;
+        # since tur7 #7 side by side is <= 5 tiles in one building)
+        maria.scratch.curr_tile = server.personas_tile[MARIA] = (7, 1)
         for _ in range(6):  # 60 sim-seconds of nobody speaking
             self.tick(server)
         self.assertIn(group.id, server.active_conversations)

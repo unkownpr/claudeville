@@ -5,6 +5,7 @@ becomes that owner's income, and the owner is told who paid.
 The persona sees the balance and a worry line, never the rules.
 """
 
+import random
 import re
 
 from persona.needs import _on_site, _relieving, is_travel
@@ -54,6 +55,7 @@ def update(scratch, owners=None):
         days = (scratch.curr_time.date() - scratch.money_time.date()).days
         scratch.money += days * (job.get("daily_income", 0) - job.get("rent_per_day", 0))
         _pay(scratch, action, owners)
+    _note_stream(scratch)
     if scratch.curr_time:
         scratch.money_time = scratch.curr_time
     income = _pending_income.pop(scratch.name, [])
@@ -133,9 +135,88 @@ def _pay(scratch, action, owners):
     # "you now have 440 TL" right after paying read as good news ("relief")
     scratch.money_spent = f"you just paid {price} TL for {what} at {visit[0] if visit else 'the place'}"
     _ledger(scratch, scratch.money_spent.replace("you just paid", "you paid"))
+    if price == PURCHASE_PRICE:
+        # What was bought, for "you already shopped here today" (the same
+        # balloons were bought at 09:47 and again at 14:12)
+        kept = getattr(scratch, "purchases", None) or []
+        scratch.purchases = (kept + [(scratch.curr_time, visit[0] if visit else "",
+                                      scratch.act_description or "")])[-10:]
     for place, owner in owners.items():
         if place in address and owner != scratch.name:
             _pending_income.setdefault(owner, []).append((scratch.name, price, place))
+
+
+# A stream is not seven silent hours: every STREAM_EVENT_MIN of streaming one
+# small thing happens (seeded per stretch, so a replay sees the same events).
+STREAM_WORDS = ("stream", "yayın")
+STREAM_EVENT_MIN = 90
+STREAM_GAP_MIN = 30  # off stream longer than this and the next stream is a new stretch
+STREAM_EVENTS = ("question", "donation", "regular")
+STREAM_DONATIONS = (20, 50, 100)
+STREAM_QUESTIONS = (
+    "bir izleyici sohbetten bu oyunu ilk kez mi oynadığını soruyor",
+    "bir izleyici fizik okumanın zor olup olmadığını soruyor",
+    "bir izleyici yayının kaçta biteceğini soruyor",
+    "bir izleyici en sevdiğin oyunun hangisi olduğunu soruyor",
+)
+STREAM_REGULARS = (
+    "her yayına gelen bir izleyici sohbete selam yazıyor",
+    "sohbette biri arkadaşlarını da yayına çağırdığını yazıyor",
+    "sohbette biri az önceki esprine kahkaha emojileri yağdırıyor",
+)
+
+
+def _streaming(scratch):
+    action = (getattr(scratch, "act_description", None) or "").lower()
+    job = getattr(scratch, "job", None) or {}
+    return _matches(STREAM_WORDS, action) and _working(scratch, job, action)
+
+
+def _note_stream(scratch):
+    """scratch.stream_since: start of the current streaming stretch (None off stream)."""
+    now = getattr(scratch, "curr_time", None)
+    if not now:
+        return
+    off = getattr(scratch, "stream_off", None)
+    if _streaming(scratch):
+        if not getattr(scratch, "stream_since", None) or (
+                off and (now - off).total_seconds() > STREAM_GAP_MIN * 60):
+            scratch.stream_since, scratch.stream_told = now, 0
+        scratch.stream_last, scratch.stream_off = now, None
+    elif getattr(scratch, "stream_since", None) and not off:
+        scratch.stream_off = now  # a toilet break does not start a new stream
+
+
+def _stream_slot(scratch):
+    since = getattr(scratch, "stream_since", None)
+    last = getattr(scratch, "stream_last", None)
+    if not since or not last or last != getattr(scratch, "curr_time", None):
+        return 0  # not streaming right now
+    return int((last - since).total_seconds() // (STREAM_EVENT_MIN * 60))
+
+
+def stream_event_due(scratch):
+    """A stream event is waiting to be told (wakes the persona once)."""
+    return _stream_slot(scratch) > (getattr(scratch, "stream_told", 0) or 0)
+
+
+def stream_event(scratch):
+    """The stream event that is due, as a Turkish line for the prompt, or ''.
+
+    A donation is income at once (and in the day's ledger).
+    """
+    slot = _stream_slot(scratch)
+    if slot <= (getattr(scratch, "stream_told", 0) or 0):
+        return ""
+    scratch.stream_told = slot
+    rng = random.Random(f"{scratch.name}|{scratch.stream_since:%Y%m%d%H%M}|{slot}")
+    kind = rng.choice(STREAM_EVENTS)
+    if kind == "donation":
+        amount = rng.choice(STREAM_DONATIONS)
+        scratch.money += amount
+        _ledger(scratch, f"a viewer donated {amount} TL on your stream")
+        return f"bir izleyici {amount} TL bağış yaptı ve sohbete teşekkür bekleyen bir not yazdı"
+    return rng.choice(STREAM_QUESTIONS if kind == "question" else STREAM_REGULARS)
 
 
 def describe(scratch):
