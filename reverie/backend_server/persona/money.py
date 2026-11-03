@@ -14,9 +14,12 @@ from persona.needs import (
     FOOD_WORDS,
     MEAL_WORDS,
     SNACK_WORDS,
+    WATER_WORDS,
     _on_site,
     hunger_kind,
     is_travel,
+    object_kind,
+    untimed,
 )
 from persona.needs import matches as _matches
 
@@ -24,8 +27,9 @@ MEAL_PRICE = 60  # TL for a meal eaten out
 DRINK_PRICE = 25  # TL for a coffee or another drink on its own
 SNACK_PRICE = 20  # TL for a cookie or a slice of cake (a cookie was billed as a 60 TL meal)
 PURCHASE_PRICE = 150  # TL for a shopping trip (party things, groceries)
+# A glass of water is free (run 20: "Buyur suyun" was a 25 TL coffee twice)
 PRICES = {"meal": MEAL_PRICE, "snack": SNACK_PRICE, "drink": DRINK_PRICE,
-          "purchase": PURCHASE_PRICE}
+          "purchase": PURCHASE_PRICE, "water": 0}
 COFFEE_WORDS = ("coffee", "kahve(?!rengi)")  # not "kahverengi" (brown)
 # "kasada ödemesini yapıyor" (run 19, three balloon trips for 0 TL)
 BUY_WORDS = ("buy", "purchas", "satın al", "alışveriş", "ödüyor", r"ödeme\w* yap",
@@ -77,8 +81,22 @@ WITH_IT_RE = re.compile(r"\bd[ae] yanın(a|da)\b", re.I)  # "Kurabiyeyi de yanı
 # Not the verb "atıştır" (a caption waits for a thing, not "atıştırını").
 FOOD_THING_RE = re.compile(
     r"\b(?:" + "|".join(w for w in MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WORDS
-                        if w != "atıştır")
+                        + WATER_WORDS if w != "atıştır")
     + r"|tabak|fincan|bardak)", re.I)
+# A negated part hands nothing over: run 20, "Dolapta biraz peynir ve ekmek var, onu al, ama
+# kurabiye kalıplarına dokunma" billed Maria 20 TL for the cookie. "yok", "değil", "sakın"
+# and an order not to ("dokunma", "yeme", "dokunmayın") as the part's last word. Only that
+# part: "Kahven hazır, soğuk değil" still serves the coffee.
+NEGATED_RE = re.compile(r"\b(?:yok(?:tu|muş)?|değil\w*|sakın)\b"
+                        r"|\w{3,}m[ae](?:y[ıi]n(?:ız|iz)?)?$", re.I)
+_NEG_PART_RE = re.compile(r"\s*[,;]\s*|\s+(?:ama|ancak|fakat|ve)\s+", re.I)
+# Leave to take it oneself is not handing it over: "Dolapta biraz peynir ve ekmek var, onu
+# al" (run 20), "Git ekmeğini al" (kosu logs). What the guest's next action names is taken
+# at the counter (_counter_take).
+PERMIT_RE = re.compile(r"\b(?:dolap|buzdolab|tezg[âa]h|vitrin|raf|mutfa[kğ]|ora|şura)\w*?"
+                       r"[dt][ae]n?\b[^.!?]*\b(?:al|alabilirsin\w*|alıver)\b"
+                       r"|\bgit\b[^.!?]*\bal\b", re.I)
+PERMIT_TAKE_RE = re.compile(r"\bal(ıyor|ıp|arak|dığı)\b", re.I)
 # A plate, a lid or a cup is the thing too: "Buyur Maria, kapağı sıkı" (her coffee to go
 # was free, run 16). Never a food on its own (_things): "Bardağı getirdin" billed a meal.
 VESSEL_WORDS = r"|tabağ|kapağ|bardağ"
@@ -267,14 +285,20 @@ def _drink(low):
 
 def _things(text):
     """What a line or an action names, as served: ["a meal"] (a meal comes with its
-    drink), else "a snack" and/or "coffee"/"a drink"; [] if nothing (words only)."""
-    low = (text or "").lower()
-    if _matches(MEAL_WORDS + FOOD_WORDS, low):
+    drink), else "a snack" and/or "coffee"/"a drink", else ["water"]; [] if nothing.
+
+    A meal word of time is none ("akşam yemeğine kadar ... atıştırmalık alıyor", run 20),
+    and the thing taken or eaten wins over a meal word elsewhere (needs.object_kind)."""
+    low = untimed((text or "").lower())
+    obj = object_kind(low)
+    if obj == "meal" or (obj is None and _matches(MEAL_WORDS + FOOD_WORDS, low)):
         return ["a meal"]
     things = [w for w in ("a snack" if _matches(SNACK_WORDS, low) else None, _drink(low)) if w]
     if things in ([], ["a drink"]) and COFFEE_WAY_RE.search(low) \
             and not _matches(DRINK_WORDS, COFFEE_WAY_RE.sub("", low)):
         return ["coffee"]  # "az sütlü" is a coffee here, "sütlü çay" a tea
+    if not things and _matches(WATER_WORDS, low):
+        return ["water"]
     return things
 
 
@@ -285,11 +309,19 @@ def _named(text):
 
 
 def _kind_of(what):
-    """'meal', 'snack' or 'drink' for what was served or eaten."""
-    return "drink" if what in DRINKS else "snack" if what == "a snack" else "meal"
+    """'meal', 'snack', 'drink' or 'water' for what was served or eaten."""
+    return "drink" if what in DRINKS else "snack" if what == "a snack" \
+        else "water" if what == "water" else "meal"
 
 
-_RANK = {"drink": 0, "snack": 1, "meal": 2}
+_RANK = {"water": -1, "drink": 0, "snack": 1, "meal": 2}
+
+
+def _affirmed(clause):
+    """The clause without its negated parts (NEGATED_RE); unchanged when none is."""
+    parts = _NEG_PART_RE.split(clause or "")
+    kept = [p for p in parts if not NEGATED_RE.search(p.strip(" .!…"))]
+    return clause if len(kept) == len(parts) else ", ".join(p for p in kept if p.strip())
 # Out and back to the same building this soon is the same visit: run 18, Klaus walked out
 # at 11:52:00, was back at 11:52:40 and was a new guest with nothing served
 VISIT_GRACE_MIN = 5
@@ -409,9 +441,9 @@ def _serving(text, handing=False):
             if not (BUYUR_RE.search(clause) or HANDOVER_RE.search(clause)) \
                     or QUESTION_WORD_RE.search(clause):
                 clause = ""
-        clause = _unpromised(clause, handed=bool(out))
-        if not clause.strip():
-            continue
+        clause = _unpromised(_affirmed(clause), handed=bool(out))
+        if not clause.strip() or PERMIT_RE.search(clause):
+            continue  # nothing, or leave to take it (_note_ready)
         if NOT_FOOD_RE.search(clause) and not FOOD_THING_RE.search(clause):
             continue  # the salt, a napkin, a spoon
         ready = (handing is not False and READY_RE.search(clause)) \
@@ -537,20 +569,29 @@ def _clauses_for(guest, clauses, guests):
 def _note_ready(scratch, text, to, owners):
     """The owner says a guest's thing is ready ("Klaus, pastan hazır"): entry["ready"],
     the things, so the guest taking it himself is served (_counter_take). Not handed
-    over, so nothing is billed yet. Not in a question, not a promise."""
+    over, so nothing is billed yet. Not in a question, not a promise.
+
+    Leave to take it ("Dolapta peynir ve ekmek var, onu al", PERMIT_RE) is entry["permit"]
+    too: whatever the guest's next action names is taken (run 20: held 2.5 h as waiting)."""
     address = getattr(scratch, "act_address", None) or ""
     for place, owner in owners.items():
         if owner != scratch.name or place not in address:
             continue
         guests = _guests.get(place) or {}
         for sentence in _SENTENCE_RE.split(text or ""):
-            clause = "" if "?" in sentence else _unpromised(sentence)
-            whats = READY_HERE_RE.search(clause) and _foods_named(clause) and _things(clause)
+            clause = "" if "?" in sentence else _unpromised(_affirmed(sentence))
+            permit = bool(PERMIT_RE.search(clause))
+            whats = (READY_HERE_RE.search(clause) or permit) and _foods_named(clause) \
+                and _things(clause)
+            if permit:
+                whats = whats or ["a meal", "a snack", "coffee"]
             if not whats:
                 continue
             named = [g for g in guests if _named_in(g, [clause])]
             for guest in named or [g for g in guests if g in str(to or "")]:
                 guests[guest]["ready"] = whats
+                if permit:
+                    guests[guest]["permit"] = True
 
 
 def _serve(owner, guest, entry, whats, gift, text, place):
@@ -592,9 +633,10 @@ def only_drinks(scratch, owners=None):
         if owner == scratch.name and place in address:
             for guest, entry in (_guests.get(place) or {}).items():
                 served = entry["served"]
-                if served and served["what"] in DRINKS and entry.get("came_for"):
+                if served and served["what"] in DRINKS + ("water",) and entry.get("came_for"):
                     out.append((guest, entry["came_for"],
-                                "kahve" if served["what"] == "coffee" else "bir içecek"))
+                                {"coffee": "kahve", "water": "su"}.get(served["what"],
+                                                                     "bir içecek")))
     return out
 
 
@@ -696,6 +738,8 @@ def _charge(scratch, kind, what, place, owner):
     The price the owner named for it this visit, if any (_note_price)."""
     entry = (_guests.get(place) or {}).get(scratch.name) or {}
     price = (entry.get("prices") or {}).get(kind, PRICES[kind])
+    if price <= 0:
+        return  # water: free, nothing to pay or to tell
     scratch.money -= price
     # "you now have 440 TL" right after paying read as good news ("relief")
     scratch.money_spent = f"you just paid {price} TL for {what} at {place or 'the place'}"
@@ -733,12 +777,17 @@ def _counter_take(action, kind, entry=None):
     if COUNTER_TAKE_RE.search(action) or (kind and AT_COUNTER_RE.search(action)):
         return True
     ready = (entry or {}).get("ready")
-    if not ready or not SHOP_TAKE_RE.search(action):
+    permit = bool((entry or {}).get("permit"))
+    if not ready or not (permit or SHOP_TAKE_RE.search(action)):
         return False
     # Taken now, had later: "kahvesini alıp masasına oturuyor" eats nothing yet; what it
     # names is the kind (inceleme-b24 #2)
     what = _named(action)
     kind = kind or (_kind_of(what) if what else None)
+    if permit:
+        # Told to take it herself: what she then eats, drinks or takes is taken ("aldığı
+        # peynir ve ekmeği yiyor", run 20), whatever the permission named
+        return bool(hunger_kind(action) or (what and PERMIT_TAKE_RE.search(action)))
     return bool(kind and kind in {_kind_of(w) for w in ready})
 
 

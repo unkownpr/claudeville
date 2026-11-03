@@ -47,15 +47,24 @@ FOOD_WORDS = ("tost", "yoğurt", "sandviç", "çorba", "simit", "börek", "omlet
               "makarna", "meyve")
 # "kekten bir lokma" is cake; "kekik" (thyme) and "kekeliyor" (stutters) are not.
 # "pasta" is a cake too (run 19: served, never billed nor eaten); "pastane" is the shop.
+# Plain food on its own is a bite: run 20, "aldığı peynir ve ekmeği yiyor" was a meal the
+# till did not know ("buzdolabından peynir ve ekmek alıp hızlıca atıştırıyor").
 # These lists are the one food vocabulary: money.FOOD_THING_RE is built from them.
 SNACK_WORDS = ("snack", "atıştır", "kurabiye", "kek(?!ik|el|em)", "pasta(?!ne)", "bisküvi",
-               "çikolata", "cips", "kraker", "tatlı")
-DRINK_WORDS = ("coffee", "kahve(?!rengi)", "çay", "süt", "tea", "milk", r"su\b", "suyu",
-               "americano", "latte", "espresso", "kakao", "ayran", "juice", "limonata")
+               "çikolata", "cips", "kraker", "tatlı", "peynir", "ekmek", "ekmeğ", "zeytin",
+               "poğaça")
+DRINK_WORDS = ("coffee", "kahve(?!rengi)", "çay", "süt", "tea", "milk",
+               r"(portakal|elma|vişne|nar|meyve) suyu", "americano", "latte", "espresso",
+               "kakao", "ayran", "juice", "limonata")
+# Water is its own thing: free, and no food (run 20: "Buyur suyun" was a 25 TL coffee
+# twice and fed Klaus 8). Not a juice ("portakal suyu").
+WATER_WORDS = (r"(?<!portakal )(?<!elma )(?<!vişne )(?<!nar )(?<!meyve )su\b",
+               r"(?<!portakal )(?<!elma )(?<!vişne )(?<!nar )(?<!meyve )suyu", "water")
 # Finishing a dish is eating it ("akşam yemeğini bitiriyor"); "çalışmayı bitirip" and
 # "çorbasını bitirdikten sonra ... yola çıkıyor" (done eating; run 13 billed 60 TL for
 # it in the library) are not.
-_FINISHING = (r"\b(" + "|".join(MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WORDS)
+_FINISHING = (r"\b(" + "|".join(MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WORDS
+                                + WATER_WORDS)
               + r")\w*\s+bitir(iyor|meye|erken|mek)")
 # Chewing and sipping verbs. Run 13 missed "kaşıkla yemeye başlıyor", "kekten bir lokma
 # alıyor" and "tostunu ısırıyor": Klaus paid five meals and was fed two and a half.
@@ -181,7 +190,7 @@ def is_travel(description):
 # name it is one's own ("tostunu yerken telefonuna bakıyor" still eats).
 _OTHERS_MEAL_RE = re.compile(
     r"\b(?P<name>[A-ZÇĞİÖŞÜ]\w*)(?=\s+(?!ile\b|ve\b|için\b)(?:\w+\s+){0,2}?yerken\b)")
-_NOT_A_NAME = MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WORDS + (
+_NOT_A_NAME = MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WORDS + WATER_WORDS + (
     "akşam", "öğle", "sabah", "gece")
 # The town's first names, filled by Persona.__init__. inceleme-b20 #1: "Mutfakta
 # yemeğini yerken", "Simidini yerken" read the first word as a name (not fed, not
@@ -202,20 +211,93 @@ def _own_meal(action):
     return action
 
 
+# A meal word as a time or a stand-in names no meal: run 20, "akşam yemeğine kadar ...
+# küçük bir atıştırmalık alıyor" was billed and fed as dinner. "yemekten sonra", "öğle
+# yemeğinden önce", "akşam yemeği yerine", "kahvaltı saatine kadar".
+_ALL_FOOD = MEAL_WORDS + FOOD_WORDS + SNACK_WORDS + DRINK_WORDS + WATER_WORDS
+UNTIMED_RE = re.compile(
+    r"\b(?:yeme[kğ]|kahvalt|breakfast|lunch|dinner|meal)\w*"
+    r"(?:\s+(?:saat|vakt|zaman)\w*)?\s+(?:kadar|dek|değin|önce\w*|sonra\w*|until"
+    r"|before|after)\b"
+    # ... and what is had instead of something is not that ("kahve yerine su içiyor")
+    r"|\b(?:" + "|".join(_ALL_FOOD) + r")\w*\s+(?:yerine|instead)\b", re.I)
+_KINDS = (("meal", MEAL_WORDS + FOOD_WORDS), ("snack", SNACK_WORDS), ("drink", DRINK_WORDS),
+          ("water", WATER_WORDS))
+# A food word ending in with-case or before "ile"/"yanında"/a vessel goes along, it is not
+# what is had: "tostunu kahvesiyle yiyor", "kurabiye tabağının yanında kahvesini yudumluyor"
+_ALONG = r"(?!\w*(?:y?l[ae]\b|\s+(?:ile|yanında|eşliğinde)\b|\s+(?:tabağ|tabak|fincan|bardağ|bardak|kalıb|kalıp)))"
+_KIND_RES = [(kind, re.compile(r"\b(?:" + "|".join(words) + ")" + _ALONG, re.I))
+             for kind, words in _KINDS]
+_KIND_RANK = {"water": 0, "drink": 1, "snack": 2, "meal": 3}
+# Taking it is having it here ("tezgâhtan bir atıştırmalık alıyor"), for its object
+_TAKE_RE = r"\bal(ıyor|ıp|arak)\b"
+_VERB_RE = re.compile(rf"{_CHEW}|{_SIP}|{_FINISHING}|{_TAKE_RE}", re.I)
+
+
+def untimed(text):
+    """The text without meal words of time or stand-in ("akşam yemeğine kadar")."""
+    return UNTIMED_RE.sub(" ", text or "")
+
+
+def object_kind(text):
+    """The kind ("meal", "snack", "drink", "water") of what is eaten, drunk or taken: the
+    food words before each such verb, in its clause and after the verb before it (Turkish
+    puts the object first), the highest of them; "atıştır" is a snack whatever it eats.
+    Eating right after taking eats what was taken ("bir kurabiye alıp yiyor"), and a take
+    followed by eating is that eating. None when a chewing verb names nothing ("kahvesini
+    içip yemeye başlıyor") or no verb names anything (the caller's old reading)."""
+    text = text or ""
+    foods = [(m.start(), kind) for kind, rx in _KIND_RES for m in rx.finditer(text)]
+    kinds, prev_end, taken = [], 0, None
+    for verb in _VERB_RE.finditer(text):
+        clause_start = max(text.rfind(",", 0, verb.start()), text.rfind(";", 0, verb.start()))
+        near = [k for at, k in foods if max(prev_end, clause_start) <= at <= verb.start()]
+        prev_end = verb.end()
+        take = bool(re.match(_TAKE_RE, verb.group(), re.I))
+        # One eats food and drinks a drink: "kahvesi ve pastasıyla oturup yiyor" eats the cake
+        if _SIPPING_RE.match(verb.group()):
+            near = [k for k in near if k in ("drink", "water")]
+        elif not take and "bitir" not in verb.group().lower():
+            near = [k for k in near if k in ("meal", "snack")]
+        kind = max(near, key=_KIND_RANK.get) if near else taken
+        if taken and not take:
+            kinds.pop()  # what was taken is what this verb has
+            kind = max(kind, taken, key=_KIND_RANK.get)
+        if verb.group().lower().startswith("atıştır"):
+            kind = "snack"
+        taken = kind if take else None
+        if kind:
+            kinds.append(kind)
+        elif not take and not _SIPPING_RE.match(verb.group()):
+            return None  # eats something it does not name: the old reading
+    return max(kinds, key=_KIND_RANK.get) if kinds else None
+
+
+def only_water(text):
+    """Water is the only drink the text names."""
+    return matches(WATER_WORDS, text) and not matches(DRINK_WORDS, text)
+
+
 def hunger_kind(action):
-    """"meal", "snack" or "drink" being eaten or drunk now, else None."""
-    text = _own_meal(action or "").lower()
+    """"meal", "snack" or "drink" being eaten or drunk now, else None (water: None)."""
+    text = untimed(_own_meal(action or "").lower())
     if not EATING_NOW_RE.search(text):
         return None
     if NOT_EATING_RE.search(text) and not _CHEWING_RE.search(text):
         # "kahvesini yudumlayarak sandviçini bekliyor": the coffee, not the sandwich
-        return "drink" if _SIPPING_RE.search(text) else None
+        return "drink" if _SIPPING_RE.search(text) and not only_water(text) else None
+    # What is eaten or taken wins over a meal word elsewhere in the sentence
+    obj = object_kind(text)
+    if obj:
+        return None if obj == "water" else obj
     if matches(MEAL_WORDS, text) or matches(FOOD_WORDS, text):
         return "meal"
     if matches(SNACK_WORDS, text):
         return "snack"
     if _CHEWING_RE.search(text):
         return "meal"  # "bir şeyler yiyor"
+    if only_water(text):
+        return None  # water feeds nobody
     if _SIPPING_RE.search(text) or matches(DRINK_WORDS, text):
         return "drink"
     return None  # "makalesini bitiriyor", "having a meeting"

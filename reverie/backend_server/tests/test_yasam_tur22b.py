@@ -284,7 +284,8 @@ class QuietBeatCompactionTest(Town):
     between two lines. The quiet beat is the talk ended, the partners still in the room
     (tests.test_yasam_tur23a covers the mid-talk steps)."""
 
-    def scene(self, last_line=MIN):
+    # hakem-kosu20 #6: the quiet beat is COMPACTION_QUIET (5 min) after the line, not 1 min
+    def scene(self, last_line=5 * MIN):
         now = at(16, 41)
         klaus = resident(KLAUS, CAFE, now)
         resident(MARIA, CAFE, now)
@@ -333,7 +334,9 @@ class QuietBeatCompactionTest(Town):
     def test_no_live_scene_is_the_old_rule(self):
         _, client = self.scene(last_line=None)
         self.assertFalse(client._compaction_due(110_000, QUIET))
-        _, client = self.scene(last_line=6 * MIN)
+        # hakem-kosu20 #6: 6 quiet minutes after a talk is the beat now; no talk within
+        # the hour is no scene
+        _, client = self.scene(last_line=61 * MIN)
         self.assertFalse(client._compaction_due(110_000, QUIET))
 
     def test_unserved_guest_waits(self):
@@ -346,8 +349,8 @@ class QuietBeatCompactionTest(Town):
             line = [KLAUS, "Yumuşak filtre lütfen.", ISA]
             talking(isa, KLAUS, [line])
             isa.scratch.chatting_with, isa.scratch.chat = None, []  # the talk ended
-            isa.a_mem = N(seq_chat=[N(created=T0 - MIN, object=KLAUS, filling=[line])])
-            isa._last_line_at = T0 - MIN
+            isa.a_mem = N(seq_chat=[N(created=T0 - 5 * MIN, object=KLAUS, filling=[line])])
+            isa._last_line_at = T0 - 5 * MIN
             client, patcher = client_for(isa)
             self.addCleanup(patcher.stop)
             self.assertTrue(client._guest_unserved())

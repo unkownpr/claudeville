@@ -9,7 +9,7 @@ import json
 from types import SimpleNamespace as N
 
 from persona import money, needs
-from persona.persona import CANCEL_RE, LINE_GAP, MEET_RE, _appointment
+from persona.persona import CANCEL_RE, MEET_RE, _appointment
 from persona.prompt_template import claude_structure as cs
 from tests.test_yasam_tur9a import CAFE, ISA, KLAUS, MIN, OWNERS, SEC
 from tests.test_yasam_tur9b import VILLE, at
@@ -70,8 +70,10 @@ class QuietBeatIsAfterTheTalkTest(Town):
         self.assertFalse(self.klaus(30 * SEC, in_talk=False)._compaction_due(131_500, QUIET))
 
     def test_talk_over_partner_near_quiet_compacts(self):
-        self.assertTrue(self.klaus(2 * MIN, in_talk=False)._compaction_due(131_500, QUIET))
-        self.assertEqual(cs.QUIET_BEAT_AFTER_LINE, 3 * LINE_GAP)
+        # hakem-kosu20 #6: 60 s (3 * LINE_GAP) compacted 10-90 s before the next line with
+        # the partner two tiles away; the quiet beat is COMPACTION_QUIET with her in the room
+        self.assertFalse(self.klaus(2 * MIN, in_talk=False)._compaction_due(131_500, QUIET))
+        self.assertEqual(cs.QUIET_BEAT_AFTER_LINE, cs.COMPACTION_QUIET)
         self.assertTrue(self.klaus(cs.QUIET_BEAT_AFTER_LINE, in_talk=False)
                         ._compaction_due(131_500, QUIET))
         self.assertFalse(self.klaus(cs.QUIET_BEAT_AFTER_LINE - SEC, in_talk=False)

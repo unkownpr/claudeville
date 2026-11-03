@@ -141,9 +141,11 @@ SOLO_COMPACTION_TOKENS = 130_000
 # 4 of 10 compactions fell mid-scene at 170-177K (58 lines added 70-100K each)
 SCENE_QUIET_COMPACTION_TOKENS = 100_000
 # ... and only once the talk is over (no partner, no group), this long after its last
-# line, partners still near: inceleme-b22 #1, Klaus was compacted at 11:52:20 between
-# Isabella's line (11:52:10) and his reply. 3 * persona.LINE_GAP (20 s)
-QUIET_BEAT_AFTER_LINE = datetime.timedelta(seconds=60)
+# line with a partner still in the room (or at once with none left in it): inceleme-b22
+# #1, Klaus was compacted at 11:52:20 between Isabella's line (11:52:10) and his reply;
+# run 20, 60 s compacted Klaus at 16:59:40 and Isabella at 17:01:00 two tiles apart,
+# 10-90 s before the next line, and the party was pitched again
+QUIET_BEAT_AFTER_LINE = COMPACTION_QUIET
 # ... but not this close before a meeting (run 17: 19:40, twenty minutes before the
 # 20:00 door; _plot_ahead); the 160K rule is unchanged
 SOLO_PLOT_AHEAD = datetime.timedelta(minutes=60)
@@ -435,11 +437,13 @@ def _guest_states(scratch) -> list[str]:
             when = served.get("at")
             # Paid or not, no price: "Bu 60 TL'lik tost", "Ödemeni de aldım" (run 16)
             paid = _paid_after(scratch, guest, when or since)
-            state = "ikram" if served.get("gift") else ("ödedi" if paid else "henüz ödemedi")
+            state = "ikram" if served.get("gift") else (
+                "ücretsiz" if served.get("what") == "water" else
+                "ödedi" if paid else "henüz ödemedi")
             # Run 13, 16:31: after a compaction Isabella served Klaus's soup again
             thing = _served_thing(scratch, guest, served)
             now = _eating_now(entry.get("who"))
-            drink_only = served.get("what") in money.DRINKS and entry.get("came_for")
+            drink_only = served.get("what") in money.DRINKS + ("water",) and entry.get("came_for")
             done = "" if drink_only else "getirecek bir şey yok, "
             out.append(f"{_first(guest)}: {f'{when:%H:%M} ' if when else ''}"
                        f"{thing + ' ' if thing else ''}servis edildi, {now}{done}{state}")
@@ -447,7 +451,64 @@ def _guest_states(scratch) -> list[str]:
 
 
 _SERVED_WORDS = {"yemeğ": "yemek", "kahvalt": "kahvaltı", "fincan": "", "bardak": "",
-                 "tabak": ""}
+                 "tabak": "", "suyu": "su", "ekmeğ": "ekmek"}
+
+
+def _served_words(text) -> str:
+    """ "tost ve kahve": the food and drink a serving line hands over (its serving
+    clauses, else the line without its negated parts), else ''. Not "sütlü"."""
+    words = []
+    for clause in money._serving(text, handing=True) or [money._affirmed(text or "")]:
+        for m in money.FOOD_THING_RE.finditer(clause):
+            word = m.group(0).lower()
+            if word == "süt" and clause[m.end():m.end() + 2].lower() == "lü":
+                continue  # how the coffee is had
+            word = _SERVED_WORDS.get(word, word)
+            if word and word not in words:
+                words.append(word)
+    return " ve ".join(words[:3])
+
+
+def _served_to_me(scratch) -> str:
+    """ "Isabella bugün masana getirdi: 12:10'da kahve.": what the owner of the place this
+    guest is in served them today (served_by), else ''. Run 20: "Kahven masanda" at 12:10
+    was billed, Maria asked "kahvem de gelir mi?" at 12:32 and got a second, free one."""
+    place, owner = money._host(scratch)
+    now = getattr(scratch, "curr_time", None)
+    if not place or not now:
+        return ""
+    got = [f"{_at_clock(t)} {_served_words(text) or 'bir şey'}"
+           for t, who, text in getattr(scratch, "served_by", None) or []
+           if who == owner and t and t.date() == now.date()]
+    return f"{_first(owner)} bugün masana getirdi: {', '.join(got[-3:])}." if got else ""
+
+
+def _given_to(scratch, guest) -> str:
+    """ "Maria'ya bugün verdiklerin: 12:10'da kahve." from this owner's servings today, "—"
+    for none; a take at the counter is said as the guest's. Run 20, 15:00:30: "Peynir
+    ekmeğin masanda, az önce verdim" with nothing handed over."""
+    from persona.persona import _dative  # persona.persona imports this module
+
+    now = scratch.curr_time
+    given = [f"{_at_clock(t)} {_served_words(text) or 'bir şey'}"
+             for t, who, text, _gift in getattr(scratch, "servings", None) or []
+             if who == guest and t and t.date() == now.date()]
+    line = f"{_dative(_first(guest))} bugün verdiklerin: {', '.join(given[-3:]) or '—'}"
+    served = (money.guests_here(scratch).get(guest) or {}).get("served") or {}
+    if served.get("counter") and served.get("at"):
+        line += f"; {_at_clock(served['at'])} tezgâhtan kendisi aldı"
+    return line + "."
+
+
+def _rough_wait(since, now) -> str:
+    """ " Yaklaşık 20 dakikadır bekliyor.": the wait in fives, not a counter ("Dört
+    dakikadır oturuyorsun", run 16); '' under SERVE_WALK_UP."""
+    minutes = (now - since).total_seconds() / 60
+    if minutes < money.SERVE_WALK_UP:
+        return ""
+    if minutes >= 60:
+        return " Bir saati aşkın süredir bekliyor."
+    return f" Yaklaşık {max(5, int(round(minutes / 5)) * 5)} dakikadır bekliyor."
 
 
 def _served_thing(scratch, guest, served) -> str:
@@ -461,7 +522,7 @@ def _served_thing(scratch, guest, served) -> str:
             if word:
                 return word
         break
-    return {"coffee": "kahve", "a drink": "içecek"}.get(served.get("what"), "")
+    return {"coffee": "kahve", "a drink": "içecek", "water": "su"}.get(served.get("what"), "")
 
 
 def _order_thing(entry) -> str:
@@ -676,9 +737,11 @@ moves something in you; one short entry for it is normal. Do not write the same
 thing again once you have written it. Money is not a feeling unless it changes
 something for you. While asleep nothing is felt. Never invent a feeling you do
 not have.
-{{"event": "praise", "summary": "<why, in your own Turkish words>", "valence": 0.6,
+{{"event": "warmth", "summary": "<why, in your own Turkish words>", "valence": 0.5,
   "intensity": 0.5, "relevance": 0.7, "agency": "other", "target": "<their name or null>"}}
-- event: one word (praise, insult, success, failure, loss, worry, joke, rejection...)
+- event: one word (warmth, gratitude, invitation, joke, worry, success, failure, loss,
+  rejection, insult, praise...). A yes to an invitation is invitation or warmth, not
+  praise; praise is being complimented on something you did.
 - summary: why, in Turkish; valence -1 (bad for me) .. 1 (good)
 - intensity: how strongly YOU feel it: 0.2 a passing flicker, 0.5 clearly felt,
   0.8 it fills your mind. Anything worth writing down is usually 0.4 or more.
@@ -927,13 +990,14 @@ yourself - you do not know this person unless they tell you who they are.
                      else "Siparişini henüz sormadın")
             nearby_lines.append(
                 f"- {guest} masada oturuyor; onunla zaten konuşuyorsunuz, selamlaştınız. "
-                f"{order}, ona henüz servis etmedin.")
+                f"{order}, ona henüz servis etmedin.{_rough_wait(since, scratch.curr_time)}")
             continue
         # A rough wait, not a counter: "Dört dakikadır oturuyorsun" (run 16) was the clock
         minutes = (scratch.curr_time - since).total_seconds() / 60
         how_long = "az önce geldi ve" if minutes < money.SERVE_WALK_UP else "bir süredir"
         nearby_lines.append(
-            f"- {guest} {how_long} masada oturuyor, ona henüz servis etmedin.")
+            f"- {guest} {how_long} masada oturuyor, ona henüz servis etmedin."
+            f"{_rough_wait(since, scratch.curr_time)}")
     ask = ("serve what they asked for" if all(
         (guests.get(g) or {}).get("order_at") for g, _ in waiting)
         else "ask what they would like and serve it")
@@ -959,6 +1023,15 @@ yourself - you do not know this person unless they tell you who they are.
                 f"- {_first(guest)} ({at:%H:%M} servis ettin): şimdilik yeni bir şey teklif "
                 "etme; servis dışında bir şey de söyleyebilirsin.")
     persona._service_hints = hinted
+    # The guest who talks to the owner: what she was handed today, so neither says "az
+    # önce verdim" nor "hâlâ gelmedi" against the till (run 20, 15:00 and 12:32)
+    asking = {e[0] for e in conversation_context or [] if e and e[0] != scratch.name}
+    for guest in sorted(guests):
+        if guest in in_room and (guest in asking or in_talk_with(scratch, guest)):
+            nearby_lines.append(f"- {_given_to(scratch, guest)}")
+    mine = _served_to_me(scratch)
+    if mine:
+        nearby_lines.append(f"- {mine}")
     # A guest who started eating what nobody brought (run 14: Klaus's dinner while
     # Isabella still asked "bir şey ister misin?")
     host = money.nothing_brought(scratch)
@@ -1201,6 +1274,9 @@ Time remaining: {int(remaining)} minutes
 Unless something important changed, use "continuing": true to keep doing what you're doing.
 Only set "continuing": false with a new action if you have a compelling reason to change."""
 
+    feel_now = _feel_now(persona, conversation_context)
+    feel_now_section = f"\n\n=== FEELINGS NOW ===\n{feel_now}" if feel_now else ""
+
     # The address is where the action happens; standing in the corridor
     # outside it, Maria said "I must get out of this bathroom first"
     where = f"{current_sector} > {current_arena}"
@@ -1228,7 +1304,7 @@ YOUR MONEY (keep the figures to yourself: never quote a price, a total or what s
 
 === YOUR SCHEDULE FOR TODAY ===
 {schedule_str}
-{convo_section}{nearby_convo_section}{positioning_guidance}{decision_guidance}
+{convo_section}{nearby_convo_section}{positioning_guidance}{decision_guidance}{feel_now_section}
 
 === REALITY CONSTRAINTS ===
 PHYSICAL:
@@ -1258,6 +1334,32 @@ continuing; not the same thing twice. Your body is not a feeling.
 
 Respond with JSON only."""
     return _slim(prompt, current_sector, current_arena) if tight else prompt
+
+
+_FEEL_ASK = "\"feelings\"e kısa bir satır yaz; aynısını daha önce yazdıysan yazma."
+
+
+def _feel_now(persona, conversation_context) -> str:
+    """A Turkish line asking for one feeling: the step after a talk ended (once per talk
+    end) or a line just said to the persona (once per line), else ''. Run 20: Klaus filed
+    one feeling in 16 hours over three scenes (the party invitation, Maria at his bed)."""
+    s = persona.scratch
+    now = getattr(s, "curr_time", None)
+    last = getattr(persona, "_last_line_at", None)
+    if not now or not last or now - last > COMPACTION_QUIET \
+            or getattr(persona, "_feel_asked", None) == last or needs.is_asleep(s):
+        return ""
+    in_talk = getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None)
+    speaker = conversation_context[-1][0] if conversation_context else None
+    if not in_talk:
+        text = f"Az önce bir konuşma bitti. Bu sahne sende ne bıraktı? {_FEEL_ASK}"
+    elif speaker and speaker != s.name:
+        text = (f"{_first(speaker)} az önce sana doğrudan bir şey söyledi. Bu sende ne "
+                f"bıraktı? {_FEEL_ASK}")
+    else:
+        return ""
+    persona._feel_asked = last
+    return text
 
 
 def _slim(prompt: str, sector: str, arena: str) -> str:
@@ -1774,15 +1876,20 @@ class UnifiedPersonaClient:
         return True
 
     def _quiet_scene_step(self, now, answer="") -> bool:
-        """A live scene's quiet beat: the talk is over (partners still near, _scene_live),
-        no line for QUIET_BEAT_AFTER_LINE nor said in this answer, no guest unserved, no
-        arrival, goodbye or walk out (_social_beat), not the toilet."""
+        """A scene's quiet beat: the talk is over, and no line for QUIET_BEAT_AFTER_LINE
+        or none of its partners (_scene_partners) left in the room; no line said in this
+        answer, no guest unserved, no arrival, goodbye or walk out (_social_beat), not the
+        toilet. No talk within COMPANY_TALK_WITHIN is no scene (the old rule)."""
         p = self.persona
         s = getattr(p, "scratch", None)
         if getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None):
             return False  # mid-talk: a step without a line is between two lines
         last = getattr(p, "_last_line_at", None)
-        if not self._scene_live(now) or not last or now - last < QUIET_BEAT_AFTER_LINE:
+        partners = self._scene_partners(now)
+        if not last or not partners:
+            return False
+        room = set(getattr(p, "_in_room", None) or [])
+        if now - last < QUIET_BEAT_AFTER_LINE and partners & room:
             return False
         if self._answer_line(answer) or self._guest_unserved() or self._toilet_in_scene(now):
             return False
