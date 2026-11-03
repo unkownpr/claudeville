@@ -141,7 +141,7 @@ class CompactionWaitsForTheGuestTest(MoneyState):
             isa.scratch.curr_time = at(12, 26)
             money.update(isa.scratch, OWNERS)
             text = cs.build_initial_prompt(isa, "Bugün güzel geçti.", [(MARIA, "oturuyor")])
-        self.assertIn("Maria: 11:37 servis edildi", text)
+        self.assertIn("Maria: 11:37 americano servis edildi", text)  # tur12b: what
         self.assertIn("ödedi", text)
 
 

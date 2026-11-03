@@ -73,6 +73,9 @@ ASKS_RE = re.compile(r"\?|\b(davet|gelir|gelsen|gelebilir|uğra)", re.I)
 # One line takes a person about two steps (10 s each): three lines in one
 # step made talk sound like a chat room.
 LINE_GAP = datetime.timedelta(seconds=20)
+# Others' lines we were asked about this often without answering are not asked
+# about again (run 13: 44 calls in 7 minutes over the same lines)
+UNHEARD_ASKS, UNHEARD_KEPT = 2, 100
 # An action that goes to someone ("Klaus'un masasına yaklaşıp...") walks up to
 # them even without a line; the owner otherwise stood still at the counter.
 # The name must govern the word: at most two words in between and no clause
@@ -125,14 +128,34 @@ BED_RE = re.compile(r"yatağa (gir|uzan|gid)\w*(ce[ğk]|ca[ğk])|yatacağım|uyu
 # and a place: a sector name of the town or a kind of place.
 _HOUR_WORDS = {"on bir": 11, "on iki": 12, "bir": 1, "iki": 2, "üç": 3, "dört": 4, "beş": 5,
                "altı": 6, "yedi": 7, "sekiz": 8, "dokuz": 9, "on": 10}
-_DAY_PART = r"(?:(?P<part>sabah|öğleden sonra|akşam)\s+)?(?:saat\s+)?"
+_DAY_PART = r"(?:(?P<part>sabah|öğleden sonra|akşam)\s+)?(?P<saat>saat\s+)?"
+# Not "ikide bir" (now and then) nor "dörtte biri" (a quarter): run 13 filed both
 APPOINTMENT_RE = re.compile(
     rf"\b{_DAY_PART}(?:(?P<word>{'|'.join(_HOUR_WORDS)})(?P<half>\s+buçuk)?[dt][ae]\b"
-    r"|(?P<h>\d{1,2})(?:[:.](?P<m>\d{2}))?'?[dt][ae]\b)", re.I)
+    r"|(?P<h>\d{1,2})(?:[:.](?P<m>\d{2}))?'?[dt][ae]\b)(?!\s+bir)", re.I)
+# "onda", "birde" are mostly pronouns ("Anahtar onda kaldı" became 22:00): an hour
+# only with "saat", "buçuk" or a day part; iki/üç/dört also with a place nearby
+_PRONOUN_HOURS, _SHORT_HOURS, _HOUR_PLACE_CHARS = {"on", "bir"}, {"iki", "üç", "dört"}, 20
+# A day part and a place without an hour (run 13: "akşam kampüs bahçesinde biraz
+# vakit geçirir misin?" was never an appointment; the evening never happened)
+DAY_PART_RE = re.compile(r"\b(?P<dpart>akşam|öğlen|öğleyin|sabah)(?:a|ki)?\b", re.I)
+DAY_PART_TIME = {"akşam": (19, 0), "öğlen": (12, 30), "öğleyin": (12, 30), "sabah": (9, 0)}
 PLACE_KINDS = {"kafe": "kafe", "cafe": "kafe", "kütüphane": "kütüphane", "library": "kütüphane",
-               "park": "park", "pub": "pub", "bar": "pub", "yurt": "yurt", "dorm": "yurt",
-               "kolej": "kolej", "college": "kolej", "market": "market"}
+               "kampüs bahçe": "kampüs bahçesi", "kampüs": "kampüs", "bahçe": "bahçe",
+               "ortak oda": "ortak oda", "park": "park", "pub": "pub", "bar": "pub",
+               "yurt": "yurt", "dorm": "yurt", "kolej": "kolej", "college": "kolej",
+               "market": "market"}
 PLACE_KIND_RE = re.compile(r"\b(" + "|".join(PLACE_KINDS) + ")", re.I)
+# "In the X" for the kinds of place (the ledger, "Maria şu an yurtta")
+PLACE_LOCATIVE = {"kafe": "kafede", "kütüphane": "kütüphanede", "kampüs bahçesi":
+                  "kampüs bahçesinde", "kampüs": "kampüste", "bahçe": "bahçede",
+                  "ortak oda": "ortak odada", "park": "parkta", "pub": "pubda", "yurt": "yurtta",
+                  "kolej": "kolejde", "market": "markette"}
+# "olur, ama önce Lena'yı arayacağım", "ondan önce bitirirsek olur": a yes on a condition
+CONDITION_RE = re.compile(
+    r"\bama önce\b|\bondan (önce|sonra)\b|\b\w*(dan|den|tan|ten) sonra\b"
+    r"|\b\w+[aeıiuü]rs[ae](k|m|n|nız|niz)?\b", re.I)
+_CONDITION_STOP = {"akşa", "saba", "öğle", "önce", "sonr", "onda", "olur", "tama", "ama"}
 APPOINTMENT_ANSWER = datetime.timedelta(minutes=10)  # an offer is taken up this soon
 APPOINTMENTS_KEPT = 5
 # A promise that names nothing ("Hemen getireceğim") is kept by handing anything
@@ -198,6 +221,10 @@ def _place(text, sectors=(), near=0):
     for sector in sectors:
         words = [w for w in sector.split() if w.lower() != "the"]
         key = words[0] if words and len(words[0]) >= 4 else sector
+        if "'s " in sector and len(words) > 1:
+            # A person's home is keyed by the whole name: "Isabella'ya beşte uğrarım"
+            # was an appointment at Isabella Rodriguez's apartment
+            key = f"{words[0]} {words[1].split(chr(39))[0]}"
         found += [(abs(m.start() - near), sector)
                   for m in re.finditer(rf"\b{re.escape(key)}", text, re.I)]
     if not found:
@@ -210,13 +237,16 @@ def _appointment(text, now, sectors=()):
     """(when, place) for "beşte Hobbs'ta" said at `now`, today and still ahead, or None.
 
     An hour without "sabah" is the next one on the clock after now ("beşte" at
-    15:54 is 17:00); "akşam" / "öğleden sonra" is always after noon.
+    15:54 is 17:00); "akşam" / "öğleden sonra" is always after noon. Without an
+    hour, a day part and a place: "akşam kampüs bahçesinde" is 19:00.
     """
     if not now or not text or LATER_DAY_RE.search(text):
         return None
-    m = APPOINTMENT_RE.search(text)
-    place = _place(text, sectors, m.start()) if m else None
-    if not m or not place:
+    m = next((m for m in APPOINTMENT_RE.finditer(text) if _is_hour(m, text, sectors)), None)
+    if not m:
+        return _day_part_appointment(text, now, sectors)
+    place = _place(text, sectors, m.start())
+    if not place:
         return None
     hour = _HOUR_WORDS[m.group("word").lower()] if m.group("word") else int(m.group("h"))
     minute = 30 if m.group("half") else int(m.group("m") or 0)
@@ -229,6 +259,71 @@ def _appointment(text, now, sectors=()):
         hour += 12
     when = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     return (when, place) if when >= now else None
+
+
+def _is_hour(m, text, sectors):
+    """A word hour that is no pronoun: "onda"/"birde" need saat, buçuk or a day part;
+    "ikide"/"üçte"/"dörtte" also count with a place within _HOUR_PLACE_CHARS."""
+    word = (m.group("word") or "").lower()
+    if word not in _PRONOUN_HOURS | _SHORT_HOURS or m.group("saat") or m.group("half") \
+            or m.group("part"):
+        return True
+    if word in _PRONOUN_HOURS:
+        return False
+    near = text[max(0, m.start() - _HOUR_PLACE_CHARS):m.end() + _HOUR_PLACE_CHARS]
+    return bool(_place(near, sectors))
+
+
+def _day_part_appointment(text, now, sectors=()):
+    """(when, place) for a day part and a place ("akşam kampüs bahçesinde"), or None."""
+    m = DAY_PART_RE.search(text)
+    place = _place(text, sectors, m.start()) if m else None
+    if not place:
+        return None
+    hour, minute = DAY_PART_TIME[m.group("dpart").lower()]
+    when = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return (when, place) if when >= now else None
+
+
+def _day_part(text):
+    """ "akşam" when `text` names a day part, else None (the ledger says it as said)."""
+    m = DAY_PART_RE.search(text or "")
+    return m.group("dpart").lower() if m else None
+
+
+def _condition(text):
+    """The sentence of an accepting line that sets a condition, or None."""
+    for sentence in re.findall(r"[^.!?]+[.!?]*", text or ""):
+        if CONDITION_RE.search(sentence) and not QUESTION_RE.search(sentence):
+            return " ".join(sentence.split())
+    return None
+
+
+def _condition_keys(condition, names=()):
+    """Word starts an action doing the condition names: a proper name in it ("Lena"),
+    else its content words. names: the two people, who are no condition."""
+    skip = {n.split()[0].lower()[:4] for n in names if n} | _CONDITION_STOP
+    proper = {m.group(0).lower()[:4] for m in re.finditer(r"\b[A-ZÇĞİÖŞÜ][a-zçğıöşü]{2,}",
+                                                           condition or "")
+              if m.start() > 0 and not condition[:m.start()].rstrip().endswith((".", "!", "?"))}
+    return (proper - skip) or (_things(condition) - skip)
+
+
+def _locative(place):
+    """ "yurtta", "Hobbs Cafe'de": in the place (a kind of place or a sector)."""
+    if place in PLACE_LOCATIVE:
+        return PLACE_LOCATIVE[place]
+    hard = place[-1:].lower() in "fstkçşhp"
+    vowel = "a" if _last_vowel(place) in "aıou" else "e"
+    return f"{place}'{'t' if hard else 'd'}{vowel}"
+
+
+def _place_of(address):
+    """The kind of place (else the sector) of an address: "yurt" for the dorm."""
+    parts = (address or "").split(":")
+    sector = parts[1] if len(parts) > 1 else ""
+    kind = PLACE_KIND_RE.search(sector)
+    return PLACE_KINDS[kind.group(1).lower()] if kind else sector
 
 
 _VOWELS = "aıoueiöü"
@@ -396,6 +491,10 @@ class Persona:
         self._in_room = self._people_in_room(maze, personas, personas_tile)
         self._note_seen(nearby_personas)
         self._hear_new_lines()
+        self._check_conditions()
+        self._unheard_keys = set()  # lines of others this step's call is about
+        farewell = self._farewell_now = getattr(self, "_farewell_due", False)
+        self._farewell_due = False
 
         # =====================================================================
         # SKIP LOGIC - Avoid unnecessary LLM calls
@@ -439,7 +538,7 @@ class Persona:
             await self._handle_new_day(new_day)
             sleep = self._sleep_till_wake_up(maze, personas)
             if sleep:
-                return (*sleep, True)
+                return (*sleep, False)  # no step call: sleeping on was not asked
 
         # Build conversation context if we're in a conversation
         conversation_context = None
@@ -489,11 +588,15 @@ class Persona:
         self._acknowledged_nearby = _seen_activity(nearby_personas)
         self._note_seen(nearby_personas, acknowledged=True)
         self._prompted_for = asked_about
+        self._note_unheard_asked()
 
         # Process the step response (with nearby_personas for validation)
         result = self._process_step_response(
             step_response, maze, personas, nearby_personas
         )
+        if farewell and step_response.continuing and self.scratch.chatting_with:
+            # The goodbye step: with or without a line, the walk goes on after it
+            self._leaving_talk = True
         if arrived and (step_response.continuing or not step_response.action):
             result = self._arrived_doing(result)
 
@@ -601,6 +704,9 @@ class Persona:
         if self._approach_is_over(personas, nearby_personas, maze):
             return None
 
+        if getattr(self, "_farewell_now", False):
+            return None  # leaving a talk: one step to say goodbye (_process_step_response)
+
         if getattr(self, "_nudge_talk", False):
             # Sitting with someone in silence: say something or get up (once)
             self._nudge_talk = False
@@ -625,8 +731,10 @@ class Persona:
                 self._was_walking = True
                 # Clear the old path so LLM's new decision can set a new destination
                 # (a walk up to the one we are talking to goes on while we answer)
+                # (a line to us from a talk we left does not stop the walk either)
                 up = getattr(self, "_walking_up", None)
-                if not up or up != self.scratch.chatting_with:
+                if (not up or up != self.scratch.chatting_with) \
+                        and not getattr(self, "_unheard_left", False):
                     self.scratch.planned_path = []
                     self.scratch.act_path_set = False
                 return None
@@ -838,7 +946,9 @@ class Persona:
         if s.act_description and not needs.is_asleep(s):
             return None
         needs.update(s)
-        if any(level >= needs.CRITICAL for level in (s.needs or {}).values()):
+        # A full bladder alone is no reason to ask at 05:00 (rises slowly asleep)
+        if any(level >= needs.CRITICAL for need, level in (s.needs or {}).items()
+               if need != "bladder"):
             return None
         address = s.act_address if s.act_description and s.act_address else (
             f"{s.living_area}:bed" if s.living_area else s.act_address or "")
@@ -1009,6 +1119,14 @@ class Persona:
                              for name, *rest in nearby_personas or [])
         if not near and self.scratch.planned_path:
             return False
+        if not hears and maze is not None and personas and target in personas \
+                and getattr(self, "_repathed_to", None) != target:
+            # They moved on while we walked: follow once (walk-ups ended out of earshot)
+            self._repathed_to = target
+            self._path_next_to(target, maze, personas)
+            if self.scratch.planned_path:
+                return False
+        self._repathed_to = None
         self._approaching = None
         self.scratch.planned_path = []
         self.scratch.act_path_set = False
@@ -1167,6 +1285,7 @@ class Persona:
         """
         # Someone else in our talk has the floor this step (ReverieServer._give_the_floor):
         # three people answering the same line at once sounded like a chat room
+        self._unheard_left = False
         if getattr(self, "_hushed", False):
             return False
         # Not yet: our own last line still takes its time
@@ -1191,11 +1310,17 @@ class Persona:
                     # Someone else spoke last - it's our turn to respond
                     return True
 
-        # Also check for completely new dialogue we haven't heard
-        my_chat_set = set()
+        # Also check for completely new dialogue we haven't heard. What was said in
+        # a talk we left was heard (Klaus left the cafe talk at 17:06: his chat was
+        # cleared, theirs still named him, and he was asked 44 times in 7 minutes).
+        left_id, left_lines = getattr(self, "_left_talk", None) or (None, set())
+        if left_id and left_id == self.scratch.conversation_group_id:
+            left_id, left_lines = None, set()  # back in that talk
+        my_chat_set = set(left_lines)
         for entry in my_chat:
             if isinstance(entry, (list, tuple)) and len(entry) >= 2:
                 my_chat_set.add((entry[0], entry[1]))
+        asks = getattr(self, "_unheard_asks", None) or {}
 
         # Check each nearby persona for new dialogue
         for name, *_ in nearby_personas:
@@ -1212,15 +1337,40 @@ class Persona:
                 and self.name not in other_scratch.get_conversation_participants()
             ):
                 continue
+            # In the talk we left only a line said to us is owed a reply
+            left = bool(left_id) and other_scratch.conversation_group_id == left_id
 
-            for entry in other_chat:
-                if isinstance(entry, (list, tuple)) and len(entry) >= 2:
-                    speaker, line = entry[0], entry[1]
-                    # If someone else said something we haven't heard, trigger LLM
-                    if speaker != self.name and (speaker, line) not in my_chat_set:
-                        return True
+            # Asked twice about the same lines and silent both times: that is the answer
+            new = {(e[0], e[1]) for e in other_chat
+                   if isinstance(e, (list, tuple)) and len(e) >= 2 and e[0] != self.name
+                   and (e[0], e[1]) not in my_chat_set
+                   and asks.get((e[0], e[1]), 0) < UNHEARD_ASKS
+                   and (not left or self.name in str(e[2] if len(e) > 2 else ""))}
+            if new:
+                self._unheard_keys = new
+                self._unheard_left = left
+                return True
 
         return False
+
+    def _note_unheard_asked(self):
+        """The lines of others this call was about were asked about once more."""
+        keys = getattr(self, "_unheard_keys", None)
+        if not keys:
+            return
+        asks = getattr(self, "_unheard_asks", None) or {}
+        for key in keys:
+            asks[key] = asks.get(key, 0) + 1
+        self._unheard_asks = dict(list(asks.items())[-UNHEARD_KEPT:])
+        self._unheard_keys = set()
+
+    def left_talk(self, group_id, lines):
+        """We left talk `group_id` having heard `lines` (ReverieServer)."""
+        heard = {(e[0], e[1]) for e in lines or [] if isinstance(e, (list, tuple)) and len(e) >= 2}
+        self._left_talk = (group_id, heard)
+        last = next((e for e in reversed(lines or []) if len(e) >= 2), None)
+        if last and last[0] != self.name:
+            self._prompted_for = tuple(last[:2])
 
     def _continue_current_action(self, emoji, description, address):
         """Return execution tuple for continuing current action without LLM call."""
@@ -1685,6 +1835,15 @@ class Persona:
             chat.append(self._line(social.conversation_line, targets or self.scratch.chatting_with))
             cli.print_conversation_line(self.name, social.conversation_line)
 
+        farewell = self._farewell_slot(was_with, chatting_with, social, toilet, action,
+                                       act_address, maze, nearby_names)
+        if farewell:
+            # Walking out of a talk without a word: first one step to say goodbye
+            # (17:06 Klaus walked out of a three-person scene mid-line)
+            chatting_with = was_with
+            chat = list(self.scratch.chat or [])
+            chatting_with_buffer = dict(self.scratch.chatting_with_buffer or {was_with: 1})
+            chatting_end_time = self.scratch.curr_time + LINE_KEEPS_TALK
         if chatting_with is None:
             if self.scratch.chatting_with:
                 # Walking off: add_new_action wipes the chat before the server
@@ -1726,7 +1885,7 @@ class Persona:
             and not self._at_destination(act_address, maze)
         if stepping_away:
             self._leaving_talk = self._stepping_away = True
-        if chatting_with and not toilet and is_travel(action.description) \
+        if chatting_with and not farewell and not toilet and is_travel(action.description) \
                 and self._leaves_room(act_address, maze) \
                 and not any(_goes_to(t, action.description) for t in nearby_targets):
             # "Teşekkürler Isabella!" with "kafeden çıkıp yurda dönüyor" is a
@@ -1735,7 +1894,11 @@ class Persona:
             back = not self._leaving_talk and emotions.coming_back(social.conversation_line)
             self._leaving_talk = True
             self._stepping_away = self._stepping_away or back
-        if chatting_with and self._leaving_talk:
+        if farewell:
+            self.scratch.planned_path = []
+            self.scratch.act_path_set = False
+            next_tile = self.scratch.curr_tile
+        elif chatting_with and self._leaving_talk:
             # A goodbye: the line is delivered this step, then the speaker
             # walks off (Klaus said goodbye and sat pinned for 15 minutes)
             self._walking_up = None
@@ -1911,30 +2074,75 @@ class Persona:
         sectors = [sector for world in tree.values() if isinstance(world, dict)
                    for sector in world if sector]
         found = _appointment(text, now, sectors)
-        offers = getattr(s, "appointment_offers", None) or {}
+        # Unanswered offers go stale for everyone: an unrelated "tamam" took one up
+        offers = {k: o for k, o in (getattr(s, "appointment_offers", None) or {}).items()
+                  if now - o["made"] <= APPOINTMENT_ANSWER}
         offer = offers.get(other)
-        if offer and now - offer["made"] > APPOINTMENT_ANSWER:
-            del offers[other]
-            offer = None
         if DECLINE_RE.search(text) or MAYBE_RE.search(text):
             offers.pop(other, None)
         elif offer and offer["by"] != speaker and (found or ACCEPT_RE.search(text)):
             when, place = found or (offer["at"], offer["place"])
             offers.pop(other, None)
-            self._add_appointment(when, place, other)
+            # "Akşam Lena'yı arayacağım, ondan önce bitirirsek olur": yes, on a condition
+            condition = _condition(text)
+            self._add_appointment(when, place, other, asked_by=offer["by"],
+                                  part=offer.get("part") or _day_part(text),
+                                  condition=condition, cond_by=speaker if condition else None)
         elif found and ACCEPT_RE.search(text) and "?" not in text:
-            self._add_appointment(*found, other)
+            self._add_appointment(*found, other, asked_by=speaker, part=_day_part(text))
         elif found:
-            offers[other] = {"at": found[0], "place": found[1], "by": speaker, "made": now}
+            offers[other] = {"at": found[0], "place": found[1], "by": speaker, "made": now,
+                             "part": _day_part(text) if not APPOINTMENT_RE.search(text)
+                             else None}
         s.appointment_offers = offers
 
-    def _add_appointment(self, when, place, other):
+    def _add_appointment(self, when, place, other, asked_by=None, part=None, condition=None,
+                         cond_by=None):
+        """scratch.appointments: [{at, place, with, made, met, passed, asked_by, part,
+        condition, cond_by, cond_keys, cond_seen, cond_met}] (condition: a yes on it)."""
         s = self.scratch
         kept = [a for a in getattr(s, "appointments", None) or []
                 if a["at"].date() == when.date() and a["with"] != other]
         kept.append({"at": when, "place": place, "with": other, "made": s.curr_time,
-                     "met": False, "passed": False})
+                     "met": False, "passed": False, "asked_by": asked_by, "part": part,
+                     "condition": condition, "cond_by": cond_by,
+                     "cond_keys": _condition_keys(condition, (self.name, other))
+                     if condition else set(), "cond_seen": None, "cond_met": None})
         s.appointments = kept[-APPOINTMENTS_KEPT:]
+
+    def _check_conditions(self):
+        """Our own condition on an appointment ("Lena'yı arayacağım") is met once an
+        action doing it has ended: run 13, Klaus called Lena at 18:12 and nobody moved."""
+        s = self.scratch
+        now, act = s.curr_time, getattr(s, "act_description", None) or ""
+        for a in getattr(s, "appointments", None) or []:
+            if a.get("cond_by") != self.name or a.get("cond_met") or a.get("met") \
+                    or not a.get("cond_keys") or not now or a["at"].date() != now.date():
+                continue
+            if _things(act) & a["cond_keys"]:
+                a["cond_seen"] = s.act_start_time or now
+            elif a.get("cond_seen"):
+                a["cond_met"] = now
+
+    def _farewell_slot(self, was_with, chatting_with, social, toilet, action, act_address,
+                       maze, in_earshot) -> bool:
+        """Leaving a talk for elsewhere without a line while they still hear us: one
+        step's goodbye first (once per talk). Sets the note and _farewell_due."""
+        s = self.scratch
+        talk = (was_with, s.conversation_group_id)
+        if not was_with or chatting_with or social.conversation_line or toilet \
+                or was_with not in in_earshot or not is_travel(action.description) \
+                or not self._leaves_room(act_address, maze) \
+                or getattr(self, "_farewell_for", None) == talk:
+            return False
+        self._farewell_for = talk
+        self._farewell_due = True
+        others = sorted({e[0] for e in s.chat or [] if e and e[0] != self.name} | {was_with})
+        names = " ve ".join(n.split()[0] for n in others if n in in_earshot or n == was_with)
+        self._notes = (getattr(self, "_notes", None) or []) + [
+            f"Yola çıkmadan önce: {names} ile hâlâ konuşuyordun. Tek satırla vedalaş "
+            "(social.conversation_line, continuing: true), sonra yürü."]
+        return True
 
     def _stepped_out(self, name, maze=None, personas=None) -> bool:
         """`name` has gone to the toilet next door (same building): a line can wait."""
@@ -2270,6 +2478,9 @@ class Persona:
         if path and len(path) > 1:
             self.scratch.planned_path = path[1:]
             self.scratch.act_path_set = True
+            # A new walk (also a resumed one) ends in its own arrival: Klaus sat
+            # 10 minutes under a walk label after an interrupted walk (_walk_is_over)
+            self._walk_over_for = None
             return path[1]
 
         return self.scratch.curr_tile

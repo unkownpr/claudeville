@@ -1137,9 +1137,13 @@ class ReverieServer:
         # Step 2: Collect all active conversationalists and their chat lines
         # The one with the floor first: of two lines in one step the later one is
         # talked over (Step 3), and that must not be the line that was asked for
+        # A line held back last step goes first: it was said before this step's
+        self._say_queued()
         active_chatters = {}  # {name: (partner, chat_lines)}
         for name, persona in sorted(self.personas.items(),
-                                    key=lambda np: bool(getattr(np[1], "_hushed", False))):
+                                    key=lambda np: (not getattr(np[1], "_said_queued", False),
+                                                    bool(getattr(np[1], "_hushed", False)))):
+            persona._said_queued = False
             if persona.scratch.chatting_with and persona.scratch.chat:
                 active_chatters[name] = (
                     persona.scratch.chatting_with,
@@ -1543,7 +1547,8 @@ class ReverieServer:
         return True
 
     def _talked_over(self, group, name, lines):
-        """Drop `name`'s new lines when the group already got another's line this step."""
+        """Hold back `name`'s new lines when the group already got another's line this
+        step; they are said next step (_say_queued). Run 13 lost nine lines this way."""
         if not self.curr_time or not group.chat or not group.line_times \
                 or group.line_times[-1] != self.curr_time or group.chat[-1][0] == name:
             return lines
@@ -1551,10 +1556,26 @@ class ReverieServer:
         mine = [e for e in lines if len(e) >= 2 and e[0] == name and tuple(e[:2]) not in said]
         if not mine:
             return lines
-        cli.print_info(f"  {name} spoke over someone in [{group.id}]; their line is lost")
+        cli.print_info(f"  {name} spoke over someone in [{group.id}]; their line waits a step")
         persona = self.personas[name]
         persona.scratch.chat = [e for e in persona.scratch.chat or [] if e not in mine]
+        persona._queued_lines = (group.id, [list(e) for e in mine][-1:])
         return [e for e in lines if e not in mine]
+
+    def _say_queued(self):
+        """A line held back last step (_talked_over) is said now, if its talk goes on."""
+        for persona in self.personas.values():
+            queued = getattr(persona, "_queued_lines", None)
+            if not queued:
+                continue
+            persona._queued_lines = None
+            group_id, lines = queued
+            s = persona.scratch
+            if group_id != s.conversation_group_id or group_id not in self.active_conversations \
+                    or not s.chatting_with:
+                continue
+            s.chat = (s.chat or []) + [e for e in lines if e not in (s.chat or [])]
+            persona._said_queued = True
 
     def _give_the_floor(self):
         """Before the moves: in each talk only one person may answer the last line.
@@ -1660,6 +1681,8 @@ class ReverieServer:
         talk is kept aside and stored once, whole, when it is really over (a
         half talk was stored and "Isabella ile konuştun" came mid-talk).
         """
+        group_id = persona.scratch.conversation_group_id
+        group = self.active_conversations.get(group_id) if group_id else None
         partner, chat_lines = persona.scratch.end_conversation()
         left = getattr(persona, "_left_conversation", None)
         if left:
@@ -1667,6 +1690,11 @@ class ReverieServer:
             if not partner:
                 partner, chat_lines = left
                 reason = None
+        # What was said in the talk was heard: the others' chat still names us
+        # (Klaus was asked 44 times about it walking out at 17:06)
+        left_talk = getattr(persona, "left_talk", None)
+        if group_id and callable(left_talk):
+            left_talk(group_id, list(group.chat if group else []) + list(chat_lines or []))
         if not partner or not chat_lines:
             return
         if not store:
