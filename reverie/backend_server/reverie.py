@@ -752,6 +752,7 @@ class ReverieServer:
             import traceback
 
             traceback.print_exc()
+        self._feel_after_talk()
 
         # Update movements with synchronized chat data and conversation partner
         # This ensures frontend receives the complete merged conversation
@@ -1034,6 +1035,16 @@ class ReverieServer:
 
         return results
 
+    def _feel_after_talk(self):
+        """The feelings of this step that waited for the talk (Persona.feel_after_talk)."""
+        for persona in self.personas.values():
+            feel = getattr(persona, "feel_after_talk", None)
+            if callable(feel):
+                try:
+                    feel(self.personas)
+                except Exception as e:  # a feeling never stops the step
+                    cli.print_error(f"Error in feelings after the talk: {e}")
+
     def _synchronize_conversations(self):
         """
         Synchronize chat histories between personas who are in conversation.
@@ -1060,6 +1071,17 @@ class ReverieServer:
                 return False
             return (same_room(tile1, tile2) or Persona._open_edge(self.maze, tile1, tile2)) \
                 and self.maze.has_line_of_sight(tile1, tile2)
+
+        def reaches(name, other) -> bool:
+            """A line of this step reaches `other` where both stand now, or where both
+            stood when it was said (scratch.curr_tile, set at the start of move): run 26,
+            18:38:50 Maria spoke to Klaus across the dorm kitchen, her walk-up's first step
+            was a tile without sight of him and the line was dropped (hakem-kosu26 #3)."""
+            if can_converse(self.personas_tile.get(name), self.personas_tile.get(other)):
+                return True
+            a, b = self.personas.get(name), self.personas.get(other)
+            return a is not None and b is not None \
+                and can_converse(a.scratch.curr_tile, b.scratch.curr_tile)
 
         # Step 0: Collect who is actively chatting FIRST, before any range checks
         # We need this to know who's still engaged before deciding to kick anyone
@@ -1181,7 +1203,6 @@ class ReverieServer:
         for name, (partner, chat_lines) in active_chatters.items():
             group = None
             group_id = None
-            my_tile = self.personas_tile.get(name)
 
             # Check if this persona is already in a group
             if name in persona_to_group:
@@ -1228,8 +1249,7 @@ class ReverieServer:
 
             for target in all_targets - group.said_goodbye:
                 if target in self.personas and target not in group.participants:
-                    target_tile = self.personas_tile.get(target)
-                    if can_converse(my_tile, target_tile):
+                    if reaches(name, target):
                         group.add_participant(target)
                         persona_to_group[target] = group_id
                         # Update target's group reference
@@ -1338,7 +1358,7 @@ class ReverieServer:
             # Validate partner is actually within conversation delivery range
             tile_a = self.personas_tile.get(name)
             tile_b = self.personas_tile.get(partner)
-            if not can_converse(tile_a, tile_b):
+            if not reaches(name, partner):
                 cli.print_warning(
                     f"  {name} tried to talk to {partner} but they're not nearby or "
                     f"in another room (distance: {_tile_distance(tile_a, tile_b):.0f} tiles) - ignoring"

@@ -306,11 +306,13 @@ class WalkKeepsItsSentenceTest(Town):
                                     "library", "library table"))
         self.assertNotEqual(maria.scratch.act_description, MARIA_WALK)
 
-    def test_a_line_is_taken(self):
+    def test_a_line_keeps_the_walk_out_of_the_building(self):
+        # Was "a line is taken"; a line on a walk out of the building is said on the way
+        # (run 26, 13:24-14:02, hakem-kosu26 #1; tests.test_yasam_tur33b)
         maria = self.maria()
         self.decide(maria, decision(MARIA_BACK, "Oak Hill College", "library", "library table",
                                     line="Klaus, sen de gelsene.", target=KLAUS))
-        self.assertEqual(maria.scratch.act_description, MARIA_BACK)
+        self.assertEqual(maria.scratch.act_description, MARIA_WALK)
 
     def test_a_walk_that_could_not_get_there_is_not_kept(self):
         maria = self.maria()

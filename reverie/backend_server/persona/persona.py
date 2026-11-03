@@ -41,6 +41,10 @@ PATH_STUCK_STEPS = 3
 # The decision after a goodbye keeps the walk out this long (run 17: 2 minutes after
 # "İyi akşamlar" the next slot sat Klaus back down, _kept_departure)
 DEPARTURE_KEPT = datetime.timedelta(minutes=10)
+# A decision asked on a walk out that says it stays (_kept_walk): "masaya oturup",
+# "biraz daha kalıyor", "kütüphaneden vazgeçip". Not "oturduğuna" (run 23, 10:41:50)
+# "yanına oturuyor" is where the walk ends, not a stay (inceleme-b30 #3)
+STAY_RE = re.compile(r"\b(oturup|kal(ıp|ıyor|maya)|vazgeç(ip|iyor))\b", re.I)
 
 # Objects that personas should stand ON (sit/lie down)
 # For all other objects, personas should stand NEXT TO them
@@ -878,8 +882,13 @@ class Persona:
         said_to = said_to if said_at == self.scratch.curr_time else set()
         unsaid = next((t for t in to if t in personas and t not in said_to), None) \
             if social and social.conversation_line else None
-        emotions.feel(self, step_response.feelings, present=present, visitors=visitors,
-                      unsaid=unsaid)
+        # Read after the talk is synced (feel_after_talk): a feeling about one we spoke to
+        # (the line may be held) or about one not answering (the answer may come now)
+        feelings = step_response.feelings or []
+        later = [f for f in feelings if emotions.waits_for_talk(f, said_to)]
+        self._feel_later = (later, present, visitors) if later else None
+        emotions.feel(self, [f for f in feelings if not any(f is g for g in later)],
+                      present=present, visitors=visitors, unsaid=unsaid)
         if step_response.social.wants_to_talk and step_response.social.target:
             emotions.acted_on(self, step_response.social.target)
 
@@ -894,6 +903,31 @@ class Persona:
 
         # Return with had_llm_call=True
         return (*self._walking_label(result, curr_tile, maze), True)
+
+    def feel_after_talk(self, personas):
+        """This step's feelings that waited for the talk (move: _feel_later), read once
+        the server has synced it: a line held back (_talked_over) is not said yet, and
+        whoever spoke to us this step or within ANSWER_WITHIN has answered.
+
+        Run 26, 11:28:20 Maria's courage about "Hey Klaus!" filed in the step the line
+        was held and then dropped; 18:25:40 Klaus's "Isabella hâlâ cevap vermedi" in the
+        step her answer came (hakem-kosu26 #4, #5)."""
+        later, self._feel_later = getattr(self, "_feel_later", None), None
+        if not later:
+            return
+        items, present, visitors = later
+        queued = getattr(self, "_queued_lines", None)
+        held = [to.strip() for e in (queued[1] if queued else [])
+                if len(e) > 2 and e[0] == self.name for to in str(e[2] or "").split(",")]
+        now = self.scratch.curr_time
+        answered = set()
+        for name, other in (personas or {}).items():
+            at, to = getattr(other, "_said_to", None) or (None, set())
+            if other is not self and at and now and now - at <= emotions.ANSWER_WITHIN \
+                    and (self.name in to or not to and self.scratch.chatting_with == name):
+                answered.add(name)
+        emotions.feel(self, items, present=present, visitors=visitors,
+                      unsaid=next((t for t in held if t), None), answered=answered)
 
     def _greet_named_on_the_way(self, step_response, nearby_personas, personas, maze):
         """On a walk, someone our caption or our plan slot (under way or due within
@@ -1053,10 +1087,14 @@ class Persona:
         """A decision asked on the way (its time ran out, a line, someone in sight) that
         stays in the room the walk is leaving keeps the walk: its destination, sentence and
         emoji (`action` is changed in place). Taken as decided: one going elsewhere, to
-        the toilet, a relief, sleep, a line, a walk that could not get there (a departure
-        too, inceleme-b30 #8), one whose destination is in this room already, or one going
-        to someone in sight: the walk was stopped for them (inceleme-b30 #3, "Klaus'un
-        masasına gidip yanına oturuyor" with Klaus 6 tiles away).
+        the toilet, a relief, sleep, a walk that could not get there (a departure too,
+        inceleme-b30 #8), one whose destination is in this room already, one going to
+        someone in sight: the walk was stopped for them (inceleme-b30 #3, "Klaus'un
+        masasına gidip yanına oturuyor" with Klaus 6 tiles away), one saying it stays
+        without a line (STAY_RE), and a line on a walk that stays in the building.
+        A line on a walk out of the building is said and the walk goes on, like a toilet
+        walk (run 26, 13:24-14:02: each goodbye re-asked Maria's walk to the library and
+        she left the cafe three times in 38 minutes, hakem-kosu26 #1).
 
         Run 23: 10:41:50 Maria's 15-min walk out of the library ran out at (118,23), still
         inside; "kütüphane masasında kitaplarını toplayıp hâlâ oturduğuna kendine kızıyor"
@@ -1064,13 +1102,16 @@ class Persona:
         him home 16 min under "kafede masasına dönüp kitabını eline alıyor" (hakem #2)."""
         s = self.scratch
         walk, address = s.act_description or "", s.act_address or ""
-        if toilet or social.conversation_line or not hasattr(maze, "access_tile") \
+        line = bool(social.conversation_line)
+        if toilet or not hasattr(maze, "access_tile") \
                 or not s.curr_tile or not address or not is_travel(walk) \
-                or own_address == address:
+                or own_address == address \
+                or line and not self._leaves_building(walk, address, maze):
             return act_address
         if getattr(self, "_walk_failed", None) == s.act_start_time \
                 or any(_goes_to(n, action.description) or _looks_for(n, action.description)
-                       for n, *_ in nearby_personas or []):
+                       for n, *_ in nearby_personas or []) \
+                or not line and STAY_RE.search(action.description or ""):
             return own_address  # not the departure's address either
         departure = act_address == address  # _kept_departure kept the address
         if not departure and (
@@ -1087,6 +1128,13 @@ class Persona:
         action.event = tuple(s.act_event) if s.act_event and s.act_event[1] else action.event
         action.duration_minutes = max(action.duration_minutes or 0, left)
         return address
+
+    def _leaves_building(self, walk, address, maze) -> bool:
+        """A walk (not to the toilet) to another building than the one we stand in."""
+        dest = (address or "").split(":")[1:2]
+        return bool(dest) and bool(self.scratch.curr_tile) \
+            and not needs.toilet_trip(walk, address) \
+            and self._room(maze, self.scratch.curr_tile)[1] != dest[0]
 
     def _unstick_path(self, maze, personas):
         """A planned path that has not moved for PATH_STUCK_STEPS steps: plan it again
@@ -3804,7 +3852,15 @@ class Persona:
 
                 cli.print_conversation_line(self.name, social.conversation_line)
                 partner = self.scratch.chatting_with
-                if starting and maze is not None and self._far_from(partner, personas):
+                # A goodbye on the walk out of the building is said on the way: run 26,
+                # 13:24:30 Maria's "ben laboratuvara kaçıyorum" walked her up to the
+                # counter and the library walk "could not get there" (hakem-kosu26 #1)
+                s = self.scratch
+                leaving = maze is not None and hasattr(maze, "access_tile") \
+                    and is_travel(s.act_description or "") \
+                    and self._leaves_building(s.act_description, s.act_address, maze)
+                if starting and maze is not None and not leaving \
+                        and self._far_from(partner, personas):
                     return self._walk_up(partner, maze, personas)
 
         elif social.conversation_line and not social.wants_to_talk:
