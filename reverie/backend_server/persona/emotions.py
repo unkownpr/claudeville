@@ -178,14 +178,12 @@ LABEL_HINTS = {"doubt": _SELF, "şüphe": _SELF, "kuşku": _SELF,
                "self_doubt": _SELF, "self doubt": _SELF, "kendinden şüphe": _SELF}
 _warned_events: set = set()
 
-# Target-less low moods are one family: "the cafe is empty" came back seven
-# times a day as worry, endişe, loss and disappointment. Within LOW_WINDOW a new
-# one is dropped if it shares LOW_OVERLAP of its words with a recent one (any
-# target-less negative: SAME_OVERLAP). A different worry (money) still counts.
-LOW_FAMILY = {"worry", "fear", "loss", "disappointment", "loneliness", "sadness", "boredom",
-              "anxiety", "nervousness"}
+# Target-less lows: "the cafe is empty" came back seven times a day as worry, endişe,
+# loss and disappointment. A new one is dropped if it shares LOW_OVERLAP of its words
+# with one felt within LOW_WINDOW, or with two felt today, whatever its label (run 21:
+# the label let four through). A different worry (money) still counts.
 LOW_WINDOW = datetime.timedelta(hours=3)
-LOW_OVERLAP, SAME_OVERLAP = 0.2, 0.6
+LOW_OVERLAP = 0.2
 _STOP = {"ve", "bu", "da", "de", "ama", "için", "diye", "beni", "bana", "çok", "biraz", "bir",
          "gibi", "daha", "ile", "hâlâ", "the", "and", "is", "my", "me", "of"}
 # limbic weighs a feeling by valence and intensity both, so a mild worry (-0.3,
@@ -193,7 +191,7 @@ _STOP = {"ve", "bu", "da", "de", "ama", "için", "diye", "beni", "bana", "çok",
 # 1.5 still left Isabella "sakin" (p -0.084 against glum's -0.10) after an empty
 # afternoon and a missing 60 TL in run 9; tests/test_yasam_tur9b replays that day.
 NEGATIVE_GAIN = 2.0
-# The good mirror of LOW_FAMILY: "Maria came, a customer at last" was felt four
+# The good mirror of the lows above: "Maria came, a customer at last" was felt four
 # times a day as relief, pleasure and praise. Same words about the same person
 # within POSITIVE_WINDOW count once (see _positive_repeat).
 POSITIVE_FAMILY = {"relief", "joy", "praise", "warmth", "contentment", "pleasure"}
@@ -232,29 +230,46 @@ def _words(summary):
     return {w[:4] for w in re.findall(r"\w+", summary) if w not in _STOP and len(w) > 1}
 
 
+def _shared(words, other):
+    """Words in both, each word matched once; a three-letter word matches the longer one
+    it starts ("boş"/"boşa")."""
+    left = set(other)
+    for x in sorted(words, key=len, reverse=True):
+        y = x if x in left else next((y for y in sorted(left) if min(len(x), len(y)) == 3
+                                      and (x.startswith(y) or y.startswith(x))), None)
+        if y is not None:
+            left.discard(y)
+    return len(other) - len(left)
+
+
+def _like(words, other):
+    shared = _shared(words, other)
+    return shared >= 2 and shared / max(1, min(len(words), len(other))) >= LOW_OVERLAP
+
+
 def _low_repeat(persona, item, when):
-    """A target-less negative like one felt in the last LOW_WINDOW (see LOW_FAMILY)."""
+    """Why a target-less negative is the same low as recent ones, or "": like one felt
+    within LOW_WINDOW, or like two already felt today. The summary decides, not the label.
+
+    Run 21: Isabella's empty cafe came back as worry, boredom, loneliness and loneliness
+    (08:04-19:13); different labels let it through (hakem-kosu21 #8)."""
     try:
         negative = float(item.get("valence") or 0) < 0
     except (TypeError, ValueError):
         negative = False
     if item.get("target") or not negative:
-        return False
-    event = str(item.get("event") or "")
+        return ""
     words = _words(" ".join(str(item.get("summary") or "").lower().split()))
-    recent = [(t, e, w) for t, e, w in getattr(persona, "_low_recent", [])
-              if when - t < LOW_WINDOW]
-    hit = False
-    for _, e, w in recent:
-        shared = len(words & w)
-        ratio = shared / max(1, min(len(words), len(w)))
-        family = event in LOW_FAMILY and e in LOW_FAMILY
-        if shared >= 2 and ratio >= (LOW_OVERLAP if family else SAME_OVERLAP):
-            hit = True
-            break
-    # A dropped one still counts as felt: the worry is still there
-    persona._low_recent = recent + [(when, event, words)]
-    return hit
+    today = [(t, w, felt) for t, w, felt in getattr(persona, "_low_recent", [])
+             if t.date() == when.date() and t <= when]
+    why = ""
+    if any(when - t < LOW_WINDOW and _like(words, w) for t, w, _ in today):
+        why = "like a recent low feeling"
+    elif sum(1 for _, w, felt in today if felt and _like(words, w)) >= 2:
+        why = "felt twice today already"
+    # A dropped one still counts as felt within the window: the worry is still there
+    persona._low_recent = today + [(when, words, not why)]
+    return why
 
 
 def _felt_lately(persona, item):
@@ -288,8 +303,9 @@ def _felt_lately(persona, item):
     if hit:
         return {"said": "same words within the hour", "event": "same event and target "
                 "within the hour", "day": "once a day about them"}[hit[0]]
-    if _low_repeat(persona, item, when):
-        return "like a recent low feeling"
+    low = _low_repeat(persona, item, when)
+    if low:
+        return low
     if _positive_repeat(persona, item, when, target):
         return "like a recent good feeling about them"
     for k in keys:
@@ -299,7 +315,7 @@ def _felt_lately(persona, item):
 
 def _positive_repeat(persona, item, when, target):
     """A good feeling of POSITIVE_FAMILY about someone, like one felt about them within
-    POSITIVE_WINDOW (LOW_FAMILY's word overlap): "Maria came" again, not a new joy.
+    POSITIVE_WINDOW (LOW_OVERLAP of the words): "Maria came" again, not a new joy.
 
     Family and target alone flattened Maria's crush on Klaus (joke, warmth, praise).
     """
