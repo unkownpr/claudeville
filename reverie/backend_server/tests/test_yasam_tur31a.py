@@ -293,7 +293,8 @@ class TheBodyWantsBedTest(OwnerRegistry):
     def test_late_and_worn_out_coffee_is_refused_by_the_body(self):
         s = self.klaus(at(22, 4), 94.0, "kendine bir kahve yapıyor")
         self.assertIn("kahve değil yatak", needs.night_coffee_line(s))
-        self.assertIn("kahve değil yatak", needs.bed_line(s))
+        # once, in YOUR BODY; not again in the bed nudge (inceleme-b31 #8)
+        self.assertNotIn("kahve değil yatak", needs.bed_line(s))
 
     def test_not_in_the_afternoon_nor_rested(self):
         self.assertEqual(needs.night_coffee_line(self.klaus(at(15, 0), 94.0)), "")
@@ -504,11 +505,10 @@ class TheShoppingIsBoughtTest(OwnerRegistry):
         self.assertIn("zaten aldın", cs._already_bought(isa, "parti için balon almak"))
 
     def test_a_visit_naming_the_goods_is_remembered(self):
+        # Only a visit that took them is kept unbilled; one that looked ("kurdeleye
+        # bakıyor") bought nothing (inceleme-b31 #7, tests.test_yasam_tur32a)
         isa = self.isa("Harvey Oak Supply Store'da balon ve kırmızı kurdeleye bakıyor", at(8, 32))
-        money.update(isa, OWNERS)
-        isa.planned_path = [(1, 1)]
-        step(isa, "kafeye geri yürüyor", minutes=10, address=COUNTER)
-        self.assertEqual(isa.money, 500)
+        isa.purchases = [(at(8, 32), "Harvey Oak Supply Store", isa.act_description, "unbilled")]
         self.assertIn("zaten aldın", cs._already_bought(isa, "parti için balon almak"))
         # back in the shop later: told, but no price that was never paid
         isa.curr_time, isa.act_address = at(14, 30), SHOP_ADDR

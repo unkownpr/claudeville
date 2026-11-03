@@ -885,9 +885,8 @@ def bed_line(scratch):
     # Run 19: told only to sleep, Isabella went to bed at hunger 72 without dinner
     hungry = (getattr(scratch, "needs", None) or {}).get("hunger", 0.0) >= LEVELS[1]
     eat = " Karnın da aç: yatmadan önce bir şeyler ye." if hungry else ""
-    coffee = night_coffee_line(scratch)
-    return f"Çok yorgunsun, gözlerin kapanıyor; uyuman gerek.{eat}{where}" \
-        + (f" {coffee}" if coffee else "")
+    # Not the night coffee: the step prompt's YOUR BODY says it (inceleme-b31 #8, twice)
+    return f"Çok yorgunsun, gözlerin kapanıyor; uyuman gerek.{eat}{where}"
 
 
 # Run 24 (hakem #1): at fatigue 94 at 22:04 Klaus brewed himself a coffee to stay up

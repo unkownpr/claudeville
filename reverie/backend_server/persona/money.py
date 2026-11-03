@@ -215,10 +215,19 @@ DECLINE_RE = re.compile(
 NOT_NOW_RE = re.compile(r"bir dahakine|\btokum\b|\btok olmasam|şimdilik kalsın|\bsonraya\b"
                         r"|\bsonra (?:alırım|isterim|bakarım|yerim|içerim)\b", re.I)
 # A guest's ask: what makes a line naming food an order. A line only echoing the offer
-# ("Sıcak çikolata mı?") asks for nothing.
-ASK_RE = re.compile(r"alabilir|\balır m|\balay[ıi]m|\bister|istiyorum|\bvar m|\bolur m|yapar m"
-                    r"|getir|\bver(?:ir|ebilir|sene)|lütfen|sipariş|rica|\bolsun\b|lazım|\bsöyle"
-                    r"|kabul ediyorum|\bevet\b|\bcan i\b|i'd like|please", re.I)
+# ("Sıcak çikolata mı?") asks for nothing. Beside a no it wins: "Tokum ama kahve alırım.",
+# "Tokum, sadece kahve.", "Kahveyi sonraya bırakayım, şimdi tost." (inceleme-b31 #2); a
+# deferral's own verb ("sonra alırım") is no ask (_refuses), nor paying for one ("Bir sonraki
+# kahveyi ben alırım", run logs 1-26).
+ASK_RE = re.compile(r"alabilir|\balır m|(?<!ben )\balır[ıi]m\b|\balay[ıi]m|\bister|istiyorum|\bvar m"
+                    r"|\bolur m|yapar m|getir|\bver(?:ir|ebilir|sene)|lütfen|sipariş|rica|\bolsun\b"
+                    r"|lazım|\bsöyle|kabul ediyorum|\bevet\b|\bcan i\b|i'd like|please"
+                    rf"|\b(?:sadece|şimdi)\s+(?:bir\s+)?(?:{FOOD_THING_RE.pattern})", re.I)
+# A yes to the offer after its echo: "Tost mu? Harika olur!", "Kahve mi? Tabii ki!", "Tost
+# mu? Sen benim kurtarıcımsın." (inceleme-b31 #1). Only after an echo (_echoes_offer): in
+# a no it is praise ("Kurabiye harika görünüyor ama tokum").
+ACCEPT_RE = re.compile(r"\bolur\b|\btabii|\bharika|\bmemnuniyetle|\bsüper|\bsevinirim|\biyi gelir"
+                       r"|\bneden olmasın|kurtarıcı|\bseve seve|\bmükemmel|\bnefis", re.I)
 # A bare echo of the offer: "Sıcak çikolata mı?", "Kahve de mi?" (not "Kahve gelmeyecek mi?")
 ECHO_RE = re.compile(r"^(?:\w+[,!]\s+)?((?:\w+\s+){0,2}\w+?)(?:\s+d[ae])?\s+m[ıiuü]\?$", re.I)
 
@@ -421,15 +430,18 @@ def _visit(scratch, action, address):
             visit = (venue, now)
         if visit:
             scratch.money_visit_left = None
-    if visit and SHOP_RE.search(visit[0] or "") and GOODS_RE.search(action or ""):
+    # Taking or paying, not looking: "balon fiyatlarına bakıp pahalı bulup almıyor" was
+    # kept as bought, "zaten aldın" and no balloons (inceleme-b31 #7)
+    if visit and SHOP_RE.search(visit[0] or "") and GOODS_RE.search(action or "") \
+            and _buying(action or ""):
         scratch.money_shop_goods = (visit, action)
     scratch.money_visit = visit
     return visit
 
 
 def _remember_goods(scratch):
-    """A shop visit just left that named the goods and billed nothing is remembered in
-    scratch.purchases, so the plan says "zaten aldın" (run 25: three trips for balloons)."""
+    """A shop visit just left that took the goods (_visit) and billed nothing is remembered
+    in scratch.purchases, so the plan says "zaten aldın" (run 25: three trips for balloons)."""
     left = getattr(scratch, "money_goods_left", None)
     if not left:
         return
@@ -839,18 +851,21 @@ def ordered(scratch, text, to=None, owners=None):
 
 
 def _refuses(text):
-    """No or not now (DECLINE_RE, NOT_NOW_RE) with nothing asked for in the line."""
-    return bool((DECLINE_RE.search(text or "") or NOT_NOW_RE.search(text or ""))
-                and not ASK_RE.search(text or ""))
+    """No or not now (DECLINE_RE, NOT_NOW_RE) with nothing asked for in the line; the
+    deferral itself ("sonra alırım") asks for nothing."""
+    text = text or ""
+    return bool((DECLINE_RE.search(text) or NOT_NOW_RE.search(text))
+                and not ASK_RE.search(NOT_NOW_RE.sub(" ", text)))
 
 
 def _echoes_offer(text):
-    """Every sentence naming food only echoes an offer (ECHO_RE), nothing is asked for:
-    "Sıcak çikolata mı? Tok olmasam ..." (run 25). "Kahve gelmeyecek mi?" is no echo."""
+    """Every sentence naming food only echoes an offer (ECHO_RE), nothing is asked for and
+    no yes said (ACCEPT_RE): "Sıcak çikolata mı? Tok olmasam ..." (run 25). "Kahve
+    gelmeyecek mi?" is no echo; "Tost mu? Harika olur!" is an order."""
     food = [s.strip() for s in _SENTENCE_RE.split(text or "") if _named(s)]
     echo = [ECHO_RE.search(s) for s in food]
     return bool(food) and all(m and FOOD_THING_RE.search(m.group(1).split()[-1]) for m in echo) \
-        and not ASK_RE.search(text)
+        and not (ASK_RE.search(text) or ACCEPT_RE.search(text))
 
 
 def only_drinks(scratch, owners=None):

@@ -918,8 +918,8 @@ def build_step_prompt(
             emotions.note_moment(persona, "bir saattir çok açsın; açlığın kendisi duygu değil "
                                           "ama seni sinirli, sabırsız ya da dalgın yapabilir")
     no_coffee = needs.night_coffee_line(scratch)
-    if no_coffee:
-        body_str += f". {no_coffee}"  # late and worn out: the body, not the plan (hakem-24 #1)
+    if no_coffee:  # late and worn out: the body, not the plan (hakem-24 #1)
+        body_str = f"{body_str}. {no_coffee}" if body_str else no_coffee
     money.update(scratch)
     stream = money.stream_event(scratch)
     if stream:
@@ -937,6 +937,9 @@ def build_step_prompt(
                + tuple(_told_lines(persona, {n for n, *_ in nearby_personas or []}
                                    | set(getattr(persona, "_in_room", None) or [])
                                    | {e[0] for e in conversation_context or [] if e}))
+               + tuple(_company_lines(persona, {n for n, *_ in nearby_personas or []}
+                                      | set(getattr(persona, "_in_room", None) or [])
+                                      | set(getattr(persona, "_in_sight", None) or [])))
                if x]
     mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
                     if on_mind else "")
@@ -1119,8 +1122,19 @@ yourself - you do not know this person unless they tell you who they are.
     goals = getattr(scratch, "daily_req", None) or []
     if goals:
         # The day's own goals were only ever written to memory, never seen again
-        schedule_str += "\nYour goals for today:\n" + "\n".join(
-            f"- {g}{_already_bought(scratch, g)}{_already_done(scratch, g)}" for g in goals[:6])
+        marked = [(g, f"{_already_bought(scratch, g)}{_already_done(scratch, g)}")
+                  for g in goals[:6]]
+        if _evening_free(scratch) and not all(mark for _g, mark in marked):
+            # hakem-kosu25 #8: after closing Isabella lay down at 20:27 with Sofia's call
+            # and the list undone; in the evening what is not done yet comes first
+            marked.sort(key=lambda gm: bool(gm[1]))
+            schedule_str = ("Your goals for today: not done yet first, the evening is still "
+                            "yours for them\n"
+                            + "\n".join(f"- {g}{mark}" for g, mark in marked)
+                            + "\n\n" + schedule_str)
+        else:
+            schedule_str += "\nYour goals for today:\n" + "\n".join(
+                f"- {g}{mark}" for g, mark in marked)
 
     # Conversation context if active
     convo_section = ""
@@ -3690,26 +3704,92 @@ def _called_off(scratch, name, now) -> bool:
                for a in getattr(scratch, "appointments", None) or [])
 
 
-def _whereabouts_text(persona: Persona) -> str:
-    """ '\n- Klaus şu an kütüphanede, Maria yurtta, odasında: birine uğrayabilirsin.' for
-    the others awake today elsewhere, or '' (run 14: the empty cafe offered only an
-    errand or a walk, and the cafe stayed empty 12:27-15:22)."""
+def _whereabouts(persona: Persona, here_too: bool = False) -> list[tuple[str, str]]:
+    """[(name, "kütüphanede")] for the others awake today, not in this building unless
+    `here_too`."""
     s = persona.scratch
     now = getattr(s, "curr_time", None)
     mine = (getattr(s, "act_address", None) or "").split(":")[1:2]
-    parts = []
+    out = []
     for name in sorted(_town):
         other = getattr(_town[name], "scratch", None)
         if name == persona.name or other is None or not now \
                 or getattr(other, "curr_time", None) is None \
                 or other.curr_time.date() != now.date() or needs.is_asleep(other):
             continue
-        if (getattr(other, "act_address", None) or "").split(":")[1:2] == mine:
+        if not here_too and (getattr(other, "act_address", None) or "").split(":")[1:2] == mine:
             continue
         where = _where_is(name)
         if where:
-            parts.append(f"{_first(name)} şu an {where}")
+            out.append((name, where))
+    return out
+
+
+def _whereabouts_text(persona: Persona) -> str:
+    """ '\n- Klaus şu an kütüphanede, Maria yurtta, odasında: birine uğrayabilirsin.' for
+    the others awake today elsewhere, or '' (run 14: the empty cafe offered only an
+    errand or a walk, and the cafe stayed empty 12:27-15:22)."""
+    parts = [f"{_first(name)} şu an {where}" for name, where in _whereabouts(persona)]
     return f"\n- {'; '.join(parts)}: birine uğrayabilirsin." if parts else ""
+
+
+# hakem-kosu25 #8: the evening was empty by design. From EVENING_GOALS_HOUR, or once an
+# owner's closing slot is over, the undone goals come first; alone for COMPANY_ALONE and
+# before COMPANY_UNTIL, who is awake is said, once in COMPANY_ALONE.
+EVENING_GOALS_HOUR = 18
+COMPANY_UNTIL = (21, 30)
+COMPANY_ALONE = datetime.timedelta(hours=1)
+CLOSING_RE = re.compile(r"kapat|kapanış|\bclos(e|es|ing)\b", re.I)
+CLOSING_PLACE_RE = re.compile(r"kafe|cafe|dükk[âa]n|mağaza|shop|store|\bpub\b|bar\b", re.I)
+
+
+def _closed_today(scratch) -> bool:
+    """An owner whose plan slot closing her place ("kafeyi kapatıp toparlıyor") is over."""
+    now = getattr(scratch, "curr_time", None)
+    owns = (getattr(scratch, "job", None) or {}).get("owns") or []
+    if not now or not owns:
+        return False
+    now_min, end = now.hour * 60 + now.minute, 0
+    for item in getattr(scratch, "f_daily_schedule", None) or []:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        task = str(item[0])
+        end += _to_int(item[1], 0)
+        if end > now_min:
+            return False
+        if CLOSING_RE.search(task) and (CLOSING_PLACE_RE.search(task) or any(
+                str(o).split()[0].lower() in task.lower() for o in owns if str(o).split())):
+            return True
+    return False
+
+
+def _evening_free(scratch) -> bool:
+    """The evening: from EVENING_GOALS_HOUR, or after an owner has closed (_closed_today)."""
+    now = getattr(scratch, "curr_time", None)
+    return bool(now) and (now.hour >= EVENING_GOALS_HOUR or _closed_today(scratch))
+
+
+def _company_lines(persona: Persona, present) -> list[str]:
+    """ 'Klaus şu an kütüphanede, uyanık; uğrayabilir ya da çağırabilirsin.' in the evening
+    before COMPANY_UNTIL, for one with nobody `present` and no line for COMPANY_ALONE, naming
+    the others awake and known (limbic relationships), here or in town (_whereabouts).
+    Once in COMPANY_ALONE. Run 25: Maria alone 18:41-23:00, Isabella two doors away."""
+    s = persona.scratch
+    now = getattr(s, "curr_time", None)
+    if not now or not _evening_free(s) or (now.hour, now.minute) >= COMPANY_UNTIL \
+            or present or getattr(s, "chatting_with", None) or needs.is_asleep(s):
+        return []
+    for last in (getattr(persona, "_last_line_at", None),
+                 getattr(persona, "_company_told", None)):
+        if last and last <= now and now - last < COMPANY_ALONE:
+            return []
+    known = emotions.mind(persona).state.relationships
+    parts = [f"{_first(name)} şu an {where}, uyanık"
+             for name, where in _whereabouts(persona, here_too=True) if name in known]
+    if not parts:
+        return []
+    persona._company_told = now
+    return ["; ".join(parts) + "; uğrayabilir ya da çağırabilirsin."]
 
 
 def _evening_lines(persona: Persona) -> list[str]:
