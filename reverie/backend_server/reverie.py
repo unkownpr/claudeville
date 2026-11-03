@@ -1054,10 +1054,12 @@ class ReverieServer:
         def can_converse(tile1, tile2) -> bool:
             """In the same room and in sight, however far (Klaus at his desk talked
             to Maria in the bathroom through a wall; at 7 tiles from the counter
-            six cafe lines were dropped)."""
+            six cafe lines were dropped). A step past a corridor's open edge is one space
+            (Persona._open_edge; run 19, 20:39 Maria's walk-up line was dropped at 2 tiles)."""
             if not tile1 or not tile2:
                 return False
-            return same_room(tile1, tile2) and self.maze.has_line_of_sight(tile1, tile2)
+            return (same_room(tile1, tile2) or Persona._open_edge(self.maze, tile1, tile2)) \
+                and self.maze.has_line_of_sight(tile1, tile2)
 
         # Step 0: Collect who is actively chatting FIRST, before any range checks
         # We need this to know who's still engaged before deciding to kick anyone
