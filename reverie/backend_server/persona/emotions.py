@@ -192,11 +192,29 @@ _STOP = {"ve", "bu", "da", "de", "ama", "için", "diye", "beni", "bana", "çok",
 # The body's lows (hunger, tiredness, the toilet) come back as the body does: a third
 # hunger at dinner is no repeat of the morning's (inceleme-b28 #4)
 BODY_LOW_RE = re.compile(r"\baç\b|açlı|acık|yorgun|uykusuz|uykum|bitkin|tuvalet|sidik|mide")
-# A no-show filed about someone who was in our room within CAME_WITHIN is no no-show
+# A no-show filed about someone our wait ended for within CAME_WITHIN is no no-show
 # (run 22, 20:41: "Isabella gelmedi" ten minutes after she handed over the cookies)
 CAME_WITHIN = datetime.timedelta(hours=1)
 # "Isabella (hâlâ) gelmedi", not "Klaus partiye kesin gelmedi" (he did not commit)
 _NO_SHOW = r"(?:(?:hâlâ|yine|henüz|bugün|bir türlü|de|da|\d\S*)\s+)?(?:gelmedi|uğramadı|gelmeyince)"
+# A polite no to the owner's offer is service, not a wound: run 23, four of Isabella's 19
+# feelings were Klaus's "Kahve yok", "Kurabiye yok ... teşekkürler", "düşüneceğim" filed
+# as rebuff, disappointment and rejection (hakem-kosu23 #6). Dropped (with a log line)
+# when his lines to her within DECLINE_WITHIN say no politely and none of them is rude.
+DECLINE_EVENTS = {"rejection", "rebuff", "disappointment"}
+DECLINE_WITHIN = datetime.timedelta(minutes=5)
+POLITE_NO_RE = re.compile(
+    r"\bhayır\b[^.!?]{0,25}(teşekkür|sağ ?ol)|\byok\b[,\s]+(teşekkür|sağ ?ol)"
+    r"|(?:^|[.!?]\s*)\w+\s+yok\b|düşüneceğim|düşünürüm|düşüneyim|bakarım|bakarız|bakacağım"
+    r"|şimdilik (yok|kalsın|almayayım)|almayayım|\bgerek yok|\bkalsın\b|\bno,? thanks"
+    r"|\bnot now\b", re.I)
+# Rude, not "X yeter" (enough X), "karışmam" or "chat beni bırakmadı" (run logs 1-23)
+RUDE_RE = re.compile(
+    r"(beni|bizi) rahat bırak|rahat bırak\w* (beni|bizi)|\bbeni bırak\b|başımdan|\bkarışma\b"
+    r"|\bsus\b|\bkes (artık|şunu|sesini)|defol|\b(bana|sana) ne\s*([!?.,]|$)|yeter artık"
+    r"|artık yeter|bıktım|sıktın|ısrar etme|aptal|salak|saçmalama\b|saçmalıyorsun|çek git"
+    r"|leave me alone|shut up", re.I)
+HEARD_KEPT = 5  # lines per speaker kept for the check above
 # limbic weighs a feeling by valence and intensity both, so a mild worry (-0.3,
 # 0.4) left sadness at 0.03-0.06 and nobody below "sakin" after 11 bad things.
 # 1.5 still left Isabella "sakin" (p -0.084 against glum's -0.10) after an empty
@@ -288,9 +306,11 @@ def _low_repeat(persona, item, when):
 
 
 def _came_after_all(persona, item, when):
-    """Why a negative "X gelmedi" is false, or "": X was in our room within CAME_WITHIN
-    (Persona._seen_here). Run 22: Maria's wait caption outlived Isabella's visit and the
-    model filed the no-show at 20:41 (hakem-kosu22 #1)."""
+    """Why a negative "X gelmedi" is false, or "": our wait for X ended with X here within
+    CAME_WITHIN (Persona._wait_ended). Run 22: Maria's wait caption outlived Isabella's
+    visit and the model filed the no-show at 20:41 (hakem-kosu22 #1). Not any time X was
+    in the room: Klaus and Maria in the common room at 14:40, his 15:00 wait for her in
+    the library was a real no-show (inceleme-b29 #2)."""
     try:
         negative = float(item.get("valence") or 0) < 0
     except (TypeError, ValueError):
@@ -298,12 +318,30 @@ def _came_after_all(persona, item, when):
     summary = " ".join(str(item.get("summary") or "").lower().split())
     if not negative or not summary:
         return ""
-    for name, seen in (getattr(persona, "_seen_here", None) or {}).items():
+    for name, seen in (getattr(persona, "_wait_ended", None) or {}).items():
         first = re.escape(str(name).split()[0].lower())
         if when - seen <= CAME_WITHIN and re.search(
                 rf"\b{first}\S*\s+{_NO_SHOW}", summary):
-            return f"{name.split()[0]} came, in the room at {seen:%H:%M}"
+            return f"{name.split()[0]} came, the wait for them ended at {seen:%H:%M}"
     return ""
+
+
+def _polite_no(persona, item, when):
+    """Why a rejection, rebuff or disappointment about someone is no wound, or "": we own
+    the place and their last lines to us (within DECLINE_WITHIN) turned an offer down
+    politely, none rudely (POLITE_NO_RE, RUDE_RE). Others are not affected: Maria's
+    "pub teklifime net bir cevap vermemesi" is hers (run 23, 12:39)."""
+    event = str(item.get("event") or "").lower().strip()
+    target = str(item.get("target") or "")
+    owns = (getattr(persona.scratch, "job", None) or {}).get("owns")
+    if event not in DECLINE_EVENTS or not target or not owns:
+        return ""
+    lines = [text for t, text in (getattr(persona, "_heard_from", None) or {}).get(target, [])
+             if datetime.timedelta(0) <= when - t <= DECLINE_WITHIN]
+    if not lines or any(RUDE_RE.search(x) for x in lines) \
+            or not any(POLITE_NO_RE.search(x) for x in lines):
+        return ""
+    return f"a polite no from {target.split()[0]} to an offer"
 
 
 def _felt_lately(persona, item):
@@ -333,7 +371,7 @@ def _felt_lately(persona, item):
     recent = {k: t for k, t in getattr(persona, "_felt_recent", {}).items()
               if (k[3] == when.date() if k[0] == "day" else when - t < REPEAT_WINDOW)}
     persona._felt_recent = recent
-    came = _came_after_all(persona, item, when)
+    came = _came_after_all(persona, item, when) or _polite_no(persona, item, when)
     if came:
         return came
     hit = next((k for k in keys if k in recent), None)
@@ -416,9 +454,15 @@ def hear(persona, lines):
     """
     m = mind(persona)
     now = _now(persona)
+    when = persona.scratch.curr_time
     for speaker, text in lines:
         if not speaker or speaker == persona.scratch.name or not text:
             continue
+        if when:  # what they said to us lately (_polite_no)
+            heard = getattr(persona, "_heard_from", None) or {}
+            kept = [(t, x) for t, x in heard.get(speaker, []) if when - t <= DECLINE_WITHIN]
+            heard[speaker] = (kept + [(when, str(text))])[-HEARD_KEPT:]
+            persona._heard_from = heard
         felt = m.observe(str(text), speaker=speaker, now=now, channel="in person")
         _nudge_mood(m, felt)
         if not m.state.relationships[speaker].get("reachable"):

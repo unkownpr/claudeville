@@ -250,7 +250,9 @@ class SlotKeepsTheDepartureTest(Town):
         tile, _, desc = self.slot_decision(klaus, personas, decide(
             LENA_CALL, "Hobbs Cafe", "cafe", "cafe customer seating"))
         self.assertEqual(klaus.scratch.act_address, DORM)
-        self.assertEqual(klaus.scratch.act_description, LENA_CALL)
+        # The walk keeps its sentence with its address: "kafedeki oturma yerinde ..." on
+        # the way to the dorm was hakem-kosu23 #2 (tests.test_yasam_tur30b)
+        self.assertEqual(klaus.scratch.act_description, WALK_HOME)
         path = [tuple(tile)] + [tuple(t) for t in klaus.scratch.planned_path]
         self.assertGreaterEqual(path[-1][0], 14, "on to the dorm, not back to a seat")
 
