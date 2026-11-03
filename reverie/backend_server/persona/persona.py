@@ -27,6 +27,9 @@ CONVERSATION_INIT_RANGE = 4
 # (an unreachable target cost one LLM call per step), and how long that lasts.
 APPROACH_TRIES = 2
 APPROACH_RETRY_AFTER = datetime.timedelta(minutes=30)
+# A walk-up ending out of earshot is planned again once, and up to this many times in
+# all while the target keeps moving (their tile changed since the last path)
+APPROACH_REPATHS = 3
 # An owner at their own place with a guest nobody talks to is asked again
 # this often (one LLM call), not only when someone new comes in.
 OWNER_LOOKS_UP = datetime.timedelta(minutes=10)
@@ -147,10 +150,16 @@ BED_RE = re.compile(r"yatağa (gir|uzan|gid)\w*(ce[ğk]|ca[ğk])|yatacağım|uyu
 _HOUR_WORDS = {"on bir": 11, "on iki": 12, "bir": 1, "iki": 2, "üç": 3, "dört": 4, "beş": 5,
                "altı": 6, "yedi": 7, "sekiz": 8, "dokuz": 9, "on": 10}
 _DAY_PART = r"(?:(?P<part>sabah|öğleden sonra|akşam)\s+)?(?P<saat>saat\s+)?"
-# Not "ikide bir" (now and then) nor "dörtte biri" (a quarter): run 13 filed both
+# Not "ikide bir" (now and then) nor "dörtte biri" (a quarter): run 13 filed both.
+# Run 18: "bu akşam altı gibi burada" was no hour: "N gibi|civarı|sularında" is one too
+# (not "beş gibi bir sayı": the same "bir" rule)
+_ABOUT = r"\s+(?:gibi|civarı|civarında|sularında)\b"
 APPOINTMENT_RE = re.compile(
-    rf"\b{_DAY_PART}(?:(?P<word>{'|'.join(_HOUR_WORDS)})(?P<half>\s+buçuk)?[dt][ae]\b"
-    r"|(?P<h>\d{1,2})(?:[:.](?P<m>\d{2}))?'?[dt][ae]\b)(?!\s+bir)", re.I)
+    rf"\b{_DAY_PART}(?:(?P<word>{'|'.join(_HOUR_WORDS)})(?P<half>\s+buçuk)?"
+    rf"(?:[dt][ae]\b|{_ABOUT})"
+    rf"|(?P<h>\d{{1,2}})(?:[:.](?P<m>\d{{2}}))?(?:'?[dt][ae]\b|{_ABOUT}))(?!\s+bir)", re.I)
+# "burada/buraya/burda": the place the speaker is in (_place `here`)
+HERE_RE = re.compile(r"\bbura(da|ya)\b|\bburda\b", re.I)
 # "onda", "birde" are mostly pronouns ("Anahtar onda kaldı" became 22:00): an hour
 # only with "saat", "buçuk" or a day part; iki/üç/dört also with a place nearby
 _PRONOUN_HOURS, _SHORT_HOURS, _HOUR_PLACE_CHARS = {"on", "bir"}, {"iki", "üç", "dört"}, 20
@@ -260,8 +269,9 @@ def _promises(text):
                for s in re.findall(r"[^.!?]+[.!?]*", text or ""))
 
 
-def _place(text, sectors=(), near=0):
-    """The town sector (else the kind of place) named in `text` nearest to `near`, or None.
+def _place(text, sectors=(), near=0, here=None):
+    """The town sector (else the kind of place or "burada" = `here`, the speaker's sector)
+    named in `text` nearest to `near`, or None.
 
     "Rose and Crown'a bu akşam gitmem. Yemeğimi beşte Hobbs'ta yiyeceğim": Hobbs.
     """
@@ -278,23 +288,28 @@ def _place(text, sectors=(), near=0):
     if not found:
         found = [(abs(m.start() - near), PLACE_KINDS[_low(m.group(1))])
                  for m in PLACE_KIND_RE.finditer(text) if _low(m.group(1)) in PLACE_KINDS]
+        if here:
+            found += [(abs(m.start() - near), here) for m in HERE_RE.finditer(text)]
     return min(found)[1] if found else None
 
 
-def _appointment(text, now, sectors=()):
+def _appointment(text, now, sectors=(), here=None, place=None):
     """(when, place) for "beşte Hobbs'ta" said at `now`, today and still ahead, or None.
 
     An hour without "sabah" is the next one on the clock after now ("beşte" at
     15:54 is 17:00); "akşam" / "öğleden sonra" is always after noon. Without an
     hour, a day part and a place: "akşam kampüs bahçesinde" is 19:00.
+    here: the speaker's sector ("burada"); place: the place of an hour said without
+    one (a reply to an invitation: "Altıda mı? Tamam.").
     """
     if not now or not text or LATER_DAY_RE.search(text):
         return None
     text = " ".join(s for s in re.findall(r"[^.!?]+[.!?]*", text) if not PAST_DAY_RE.search(s))
-    m = next((m for m in APPOINTMENT_RE.finditer(text) if _is_hour(m, text, sectors)), None)
+    m = next((m for m in APPOINTMENT_RE.finditer(text)
+              if _is_hour(m, text, sectors, here, place)), None)
     if not m:
-        return _day_part_appointment(text, now, sectors)
-    place = _place(text, sectors, m.start())
+        return _day_part_appointment(text, now, sectors, here)
+    place = _place(text, sectors, m.start(), here) or place
     if not place:
         return None
     # .get: re.I also folds "I"/"ı", so "ALTIDA" matches "altı" but lowers to "altida"
@@ -302,7 +317,10 @@ def _appointment(text, now, sectors=()):
     minute = 30 if m.group("half") else int(m.group("m") or 0)
     if hour is None or hour > 23 or minute > 59:
         return None
-    part = _low(m.group("part"))
+    # "Bu akşam burada altı gibi": the evening said in the hour's sentence, not before it
+    sentence = next((s.group() for s in re.finditer(r"[^.!?]+[.!?]*", text)
+                     if s.start() <= m.start() < s.end()), "")
+    part = _low(m.group("part")) or ("akşam" if _day_part(sentence) == "akşam" else "")
     if hour < 12 and part in ("akşam", "öğleden sonra"):
         hour += 12
     elif hour < 12 and part != "sabah" and (hour * 60 + minute < now.hour * 60 + now.minute):
@@ -311,9 +329,10 @@ def _appointment(text, now, sectors=()):
     return (when, place) if when >= now else None
 
 
-def _is_hour(m, text, sectors):
+def _is_hour(m, text, sectors, here=None, place=None):
     """A word hour that is no pronoun: "onda"/"birde" need saat, buçuk or a day part;
-    "ikide"/"üçte"/"dörtte" also count with a place within _HOUR_PLACE_CHARS."""
+    "ikide"/"üçte"/"dörtte" also count with a place within _HOUR_PLACE_CHARS (or the
+    invitation's `place` they answer)."""
     word = _low(m.group("word"))
     if word not in _PRONOUN_HOURS | _SHORT_HOURS or m.group("saat") or m.group("half") \
             or m.group("part"):
@@ -321,14 +340,14 @@ def _is_hour(m, text, sectors):
     if word in _PRONOUN_HOURS:
         return False
     near = text[max(0, m.start() - _HOUR_PLACE_CHARS):m.end() + _HOUR_PLACE_CHARS]
-    return bool(_place(near, sectors))
+    return bool(place or _place(near, sectors, here=here))
 
 
-def _day_part_appointment(text, now, sectors=()):
+def _day_part_appointment(text, now, sectors=(), here=None):
     """(when, place) for a day part, a place and a meeting ("akşam kampüs bahçesinde
     biraz vakit geçirir misin?"), or None."""
     m = DAY_PART_RE.search(text)
-    place = _place(text, sectors, m.start()) if m and MEET_RE.search(text) else None
+    place = _place(text, sectors, m.start(), here) if m and MEET_RE.search(text) else None
     time = DAY_PART_TIME.get(_low(m.group("dpart"))) if m else None
     if not place or not time:
         return None
@@ -414,12 +433,14 @@ from persona.needs import is_travel  # an action that is itself a walk
 from persona.memory_structures.scratch import Scratch
 from persona.memory_structures.spatial_memory import MemoryTree
 from persona.prompt_template.claude_structure import (
+    APPOINTMENT_AHEAD,
     APPOINTMENT_LATE,
     WAIT_CHECK_MIN,
     WAITING_RE,
     StepResponse,
     UnifiedPersonaClient,
     _town,
+    appointment_state,
     appointments_due,
     in_talk_with,
     note_told,
@@ -888,6 +909,9 @@ class Persona:
         if self._approach_is_over(personas, nearby_personas, maze):
             return None
 
+        if self._appointment_wake():
+            return None
+
         if getattr(self, "_farewell_now", False):
             return None  # leaving a talk: one step to say goodbye (_process_step_response)
 
@@ -1236,6 +1260,40 @@ class Persona:
         self._wait_checked = s.act_start_time
         return True
 
+    def _appointment_wake(self) -> bool:
+        """Every step: whether we came to a due appointment's place and whether we met
+        (appointment_state). True once APPOINTMENT_AHEAD before it (an action under way
+        never saw the reminder) and once APPOINTMENT_LATE after it unmet, with the moment
+        of the no-show: run 18, Maria waited 17:37-17:52 for the six o'clock dinner and
+        neither of them felt a thing. Not asleep, not mid-walk (asked on arrival)."""
+        s = self.scratch
+        now = s.curr_time
+        if not now:
+            return False
+        for a in appointments_due(s):
+            state = appointment_state(self, a)
+            if state == "met":
+                a["met"] = True
+            elif state == "there":
+                a["came"] = True
+        if needs.is_asleep(s) or getattr(s, "planned_path", None):
+            return False
+        for a in getattr(s, "appointments", None) or []:
+            if a.get("met") or a.get("cancelled") or a["at"].date() != now.date():
+                continue
+            if not a.get("reminded") and a["at"] - APPOINTMENT_AHEAD <= now \
+                    <= a["at"] + APPOINTMENT_LATE:
+                a["reminded"] = True
+                return True
+            if not a.get("missed") and now > a["at"] + APPOINTMENT_LATE:
+                a["missed"] = now
+                who, when = _first_name(a["with"]), f"{a['at']:%H:%M}"
+                emotions.note_moment(self, f"{who} saat {when} randevusuna gelmedi"
+                                     if a.get("came") else
+                                     f"{who} ile saat {when} randevusuna gitmedin")
+                return True
+        return False
+
     def _appointment_passing_by(self, nearby_personas):
         """The partner of an appointment due soon comes into sight on a walk: once each."""
         names = {name for name, *_ in nearby_personas or []}
@@ -1318,10 +1376,16 @@ class Persona:
                              for name, *rest in nearby_personas or [])
         if not near and self.scratch.planned_path:
             return False
-        if not hears and maze is not None and personas and target in personas \
-                and getattr(self, "_repathed_to", None) != target:
-            # They moved on while we walked: follow once (walk-ups ended out of earshot)
-            self._repathed_to = target
+        repathed = getattr(self, "_repathed_to", None)
+        tile = tuple(personas[target].scratch.curr_tile or ()) if personas \
+            and target in personas else None
+        if not hears and maze is not None and tile and (
+                not repathed or repathed[0] != target
+                or repathed[2] != tile and repathed[1] < APPROACH_REPATHS):
+            # They moved on while we walked: follow once, and again while they keep
+            # moving (run 18, 21:02: Maria gave up a tile short of Klaus in the corridor)
+            count = repathed[1] + 1 if repathed and repathed[0] == target else 1
+            self._repathed_to = (target, count, tile)
             self._path_next_to(target, maze, personas)
             if self.scratch.planned_path:
                 return False
@@ -2351,11 +2415,16 @@ class Persona:
         tree = getattr(getattr(self, "s_mem", None), "tree", None) or {}
         sectors = [sector for world in tree.values() if isinstance(world, dict)
                    for sector in world if sector]
-        found = _appointment(text, now, sectors) or self._plan_offer(text, speaker, other, sectors)
+        here = self._sector_of(speaker)
+        found = _appointment(text, now, sectors, here) \
+            or self._plan_offer(text, speaker, other, sectors)
         # Unanswered offers go stale for everyone: an unrelated "tamam" took one up
         offers = {k: o for k, o in (getattr(s, "appointment_offers", None) or {}).items()
                   if now - o["made"] <= APPOINTMENT_ANSWER}
         offer = offers.get(other)
+        if not found and offer and offer["by"] != speaker:
+            # Run 18: "Altıda mı? Tamam." names an hour, the invitation named the place
+            found = _appointment(text, now, sectors, here, place=offer["place"])
         if DECLINE_RE.search(text) or MAYBE_RE.search(text):
             offers.pop(other, None)
         elif offer and offer["by"] != speaker and (found or ACCEPT_RE.search(text)):
@@ -2373,6 +2442,13 @@ class Persona:
                              "part": _day_part(text) if not APPOINTMENT_RE.search(text)
                              else None}
         s.appointment_offers = offers
+
+    def _sector_of(self, name):
+        """The sector `name` (we, or someone in town) is in by their action's address:
+        "burada" in their line ("bu akşam altı gibi burada", run 18), or None."""
+        who = self if name == self.name else _town.get(name)
+        parts = (getattr(getattr(who, "scratch", None), "act_address", None) or "").split(":")
+        return parts[1] if len(parts) > 1 and parts[1] else None
 
     def _plan_offer(self, text, speaker, other, sectors=()):
         """(when, place) of the inviter's plan slot with the invitee that `text` asks
