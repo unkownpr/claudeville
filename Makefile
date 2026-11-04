@@ -27,8 +27,8 @@ olc:
 	@set -eo pipefail; \
 	$(RUN) sh -c 'python -m compileall -q reverie environment/frontend_server >/dev/null && echo "syntax: ok" && \
 	  { [ -z "$(PY_CHANGED)" ] || ruff check --quiet $(PY_CHANGED); } && echo "ruff (değişen): ok"'; \
-	n=$$(wc -l < AGENTS.md); [ $$n -le 200 ] || { echo "AGENTS.md $$n satır > 200"; exit 1; }; \
-	echo "OLC: GEÇTİ (AGENTS.md $$n satır)"
+	if [ -f AGENTS.md ]; then n=$$(wc -l < AGENTS.md); [ $$n -le 200 ] || { echo "AGENTS.md $$n satır > 200"; exit 1; }; fi; \
+	echo "OLC: GEÇTİ"
 
 test:
 	@$(RUN) sh -c 'cd reverie/backend_server && python -m unittest discover -s tests -t . 2>&1'

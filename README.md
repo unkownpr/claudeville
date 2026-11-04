@@ -72,8 +72,6 @@ make olc    # quick check: syntax + ruff on changed files
 make qa     # full gate: syntax, ruff, tests
 ```
 
-`AGENTS.md` holds the project's working rules.
-
 ## Security
 
 The web UI binds to `127.0.0.1` only (`docker-compose.yml`). It has no authentication and spends
