@@ -43,6 +43,7 @@ class StepPersona:
 
 def make_step_server(personas):
     server = reverie.ReverieServer.__new__(reverie.ReverieServer)
+    server.fork_sim_code = "base_the_ville_isabella_maria_klaus"
     server.personas = {p.name: p for p in personas}
     server.personas_tile = {p.name: (10 + i, 10) for i, p in enumerate(personas)}
     server.step = 3

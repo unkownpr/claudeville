@@ -42,7 +42,8 @@ def create_app(run_dir, start, loop=False, sim_delay=0.0):
 
     app = Flask(__name__)
     lock = threading.Lock()
-    state = {"next": start, "pending": [], "tiles": _tiles(before)}
+    # Replay spends nothing; the budget only mirrors the real panel's numbers
+    state = {"next": start, "pending": [], "tiles": _tiles(before), "started": False, "budget": 3.0}
 
     @app.route("/movements", methods=["GET"])
     def movements():
@@ -65,6 +66,11 @@ def create_app(run_dir, start, loop=False, sim_delay=0.0):
                 "curr_time": curr["meta"]["curr_time"],
                 "personas": list(first["persona"]),
                 "personas_tile": tiles,
+                "started": state["started"],
+                "spent_usd": 0.0,
+                "budget_usd": state["budget"],
+                "budget_max_usd": 20.0,
+                "base": None,
             }
         )
 
@@ -98,14 +104,28 @@ def create_app(run_dir, start, loop=False, sim_delay=0.0):
             reply["message"] = "Replay finished"
         return jsonify(reply)
 
-    # Replay spends nothing, so the web start gate always opens here.
+    def _set_budget(data):
+        budget = data.get("budget_usd")
+        if type(budget) in (int, float) and 0.1 <= budget <= 20:
+            state["budget"] = float(budget)
+
+    # Replay spends nothing, so the web start gate always opens here (the
+    # recorded run is kept: a resident-set choice is ignored).
     @app.route("/start", methods=["POST"])
     def web_start():
-        return jsonify({"status": "ok", "started": True, "start_id": "replay"})
+        _set_budget(request.get_json(silent=True) or {})
+        state["started"] = True
+        return jsonify({"status": "ok", "started": True, "start_id": "replay", "reload": False})
 
     @app.route("/stop", methods=["POST"])
     def web_stop():
+        state["started"] = False
         return jsonify({"status": "ok", "started": False})
+
+    @app.route("/budget", methods=["POST"])
+    def web_budget():
+        _set_budget(request.get_json(silent=True) or {})
+        return jsonify({"status": "ok", "budget_usd": state["budget"], "spent_usd": 0.0})
 
     @app.route("/save", methods=["POST"])
     def save():

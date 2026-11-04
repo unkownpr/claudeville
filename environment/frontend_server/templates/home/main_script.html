@@ -241,7 +241,7 @@
 	// ==========================================================================
 	let isSimulating = false;
 	// Master switch for auto-simulation. Off until this visitor starts the sim
-	// with the password (or already did: the server says so on reload).
+	// with Başlat (or already did: the server says so on reload).
 	let simulationActive = {{ started|yesno:"true,false" }};
 	let queuedMovements = 0;      // Steps queued but not yet animated
 	let displayedStep = step;     // Step currently being displayed
@@ -262,7 +262,7 @@
 			});
 			const result = await response.json();
 			if (result.status === 'locked') {
-				// Not started (or the server restarted): ask for the password again
+				// Not started (or the server restarted): show Başlat again
 				setStarted(false);
 				isSimulating = false;
 				updateSimStatus('Simülasyon başlatılmadı', false);
@@ -275,9 +275,11 @@
 				queuedMovements = result.queued_movements;
 			} else if (result.status === 'budget') {
 				// Spend limit hit: stop asking the backend for more steps
+				// until the limit is raised in the start panel
 				simulationActive = false;
 				isSimulating = false;
-				updateSimStatus('Bütçe doldu, simülasyon durdu', false);
+				updateSimStatus('Bütçe doldu; limiti artırınca devam eder', false);
+				refreshBudget();
 				return;
 			} else if (result.error) {
 				console.error('[SIM] Backend error:', result.error);
@@ -287,54 +289,126 @@
 		}
 
 		isSimulating = false;
-		updateSimStatus('Hazır', false);
+		// Durdur pressed while this batch ran: keep saying so
+		updateSimStatus(webStarted ? 'Hazır' : 'Durduruldu', false);
 	}
 
 	// ==========================================================================
 	// Start gate (Başlat / Durdur)
 	// ==========================================================================
+	// webStarted: this visitor started the sim (Durdur shown). simulationActive
+	// also drops when the spend limit is hit, while the start stays.
+	let webStarted = false;
+
 	function setStarted(on) {
+		webStarted = on;
 		simulationActive = on;
-		document.getElementById("start-password").hidden = on;
+		document.getElementById("start-choices").hidden = on;
+		document.getElementById("budget-panel").hidden = !on;
 		document.getElementById("start-button").textContent = on ? "Durdur" : "Başlat";
+		if (on) refreshBudget();
 	}
 
 	function showStartMessage(text) {
 		document.getElementById("start-message").textContent = text;
 	}
 
-	const START_ERRORS = {
-		403: "Parola yanlış.",
-		429: "Çok fazla yanlış deneme. 10 dakika sonra tekrar dene.",
-	};
-
 	document.getElementById("start-form").addEventListener("submit", async function(e) {
 		e.preventDefault();
-		const stopping = simulationActive;
-		const passwordEl = document.getElementById("start-password");
+		const stopping = webStarted;
 		const button = document.getElementById("start-button");
 		button.disabled = true;
 		showStartMessage("");
+		const body = {};
+		if (!stopping) {
+			// "" is the running run outside the list: keep it
+			const base = document.getElementById("start-base").value;
+			if (base) body.base = base;
+			body.budget_usd = Number(document.getElementById("start-budget").value);
+		}
 		try {
 			const r = await fetch(stopping ? "{% url 'api_stop' %}" : "{% url 'api_start' %}", {
 				method: "POST",
 				headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
-				body: JSON.stringify(stopping ? {} : { password: passwordEl.value })
+				body: JSON.stringify(body)
 			});
 			let data = {};
 			try { data = await r.json(); } catch (err) {}
+			if (r.ok && !stopping && data.reload) {
+				// Another resident set: the page has to spawn its sprites
+				location.reload();
+				return;
+			}
 			if (r.ok) {
-				passwordEl.value = "";
 				setStarted(!stopping);
 				if (stopping) {
 					updateSimStatus("Durduruldu", false);
 				} else {
+					updateSimStatus("Hazır", false);
 					maybeRequestSimulation();
 				}
 			} else if (stopping && r.status === 403) {
 				setStarted(false);
 			} else {
-				showStartMessage(data.message || START_ERRORS[r.status] || "Bir hata oluştu.");
+				showStartMessage(data.message || data.error || "Bir hata oluştu.");
+			}
+		} catch (err) {
+			showStartMessage("Sunucuya ulaşılamadı.");
+		}
+		button.disabled = false;
+	});
+
+	// ==========================================================================
+	// Spend limit (start panel): spent / limit while started, raise the limit
+	// ==========================================================================
+	const BUDGET_POLL_MS = 5000;
+
+	function formatUsd(x) {
+		return "$" + Number(x || 0).toFixed(2);
+	}
+
+	async function refreshBudget() {
+		try {
+			const r = await fetch("{% url 'api_status' %}");
+			const st = await r.json();
+			if (typeof st.budget_usd !== "number") return;
+			document.getElementById("budget-spent").textContent =
+				"Harcanan: " + formatUsd(st.spent_usd) + " / " + formatUsd(st.budget_usd);
+		} catch (err) {}
+	}
+
+	setInterval(function() {
+		if (webStarted && !document.hidden) refreshBudget();
+	}, BUDGET_POLL_MS);
+
+	document.getElementById("budget-form").addEventListener("submit", async function(e) {
+		e.preventDefault();
+		const input = document.getElementById("budget-input");
+		const button = document.getElementById("budget-button");
+		button.disabled = true;
+		showStartMessage("");
+		try {
+			const r = await fetch("{% url 'api_budget' %}", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
+				body: JSON.stringify({ budget_usd: Number(input.value) })
+			});
+			let data = {};
+			try { data = await r.json(); } catch (err) {}
+			if (r.ok) {
+				input.value = "";
+				refreshBudget();
+				// Stopped by the old limit: run again under the new one
+				if (webStarted && !simulationActive) {
+					simulationActive = true;
+					updateSimStatus("Hazır", false);
+					maybeRequestSimulation();
+				}
+			} else if (r.status === 403) {
+				setStarted(false);
+				showStartMessage("Simülasyon başlatılmadı.");
+			} else {
+				showStartMessage(data.message || data.error || "Limit güncellenemedi.");
 			}
 		} catch (err) {
 			showStartMessage("Sunucuya ulaşılamadı.");

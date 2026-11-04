@@ -50,7 +50,7 @@ def backend_reply(payload, status=200):
 
 
 def start_session(client):
-    """The start password was accepted: api/simulate is locked without this."""
+    """The visitor pressed Başlat: api/simulate is locked without this."""
     session = client.session
     session["started"] = True
     session.save()
@@ -141,8 +141,8 @@ class CsrfTest(InRunDir):
     def test_frontend_sends_token_on_every_post(self):
         templates = FRONTEND / "templates"
         home = (templates / "home" / "main_script.html").read_text()
-        self.assertEqual(home.count("method: 'POST'") + home.count('method: "POST"'), 4)
-        self.assertEqual(home.count('"X-CSRFToken": CSRF_TOKEN'), 4)
+        self.assertEqual(home.count("method: 'POST'") + home.count('method: "POST"'), 5)
+        self.assertEqual(home.count('"X-CSRFToken": CSRF_TOKEN'), 5)
         tester = (templates / "path_tester" / "main_script.html").read_text()
         self.assertIn('setRequestHeader("X-CSRFToken"', tester)
 

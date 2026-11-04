@@ -5,6 +5,20 @@ services:
     environment:
       CLAUDEVILLE_MODEL: ${CLAUDEVILLE_MODEL:-sonnet}
       CLAUDEVILLE_BUDGET_USD: ${CLAUDEVILLE_BUDGET_USD:-1}
+      # Ceiling for the spend limit typed into the start panel
+      CLAUDEVILLE_BUDGET_MAX_USD: ${CLAUDEVILLE_BUDGET_MAX_USD:-20}
+      PYTHONUNBUFFERED: "1"
+    # Web mode by default: no CLI menu, no Claude call before Başlat on the
+    # page. CLAUDEVILLE_SERVE=0 brings back the terminal CLI (needs a tty).
+    command:
+      - sh
+      - -c
+      - >-
+        cd environment/frontend_server &&
+        python manage.py migrate --run-syncdb >/dev/null 2>&1;
+        python manage.py runserver 0.0.0.0:8000 >/tmp/django.log 2>&1 &
+        cd /app/reverie/backend_server &&
+        CLAUDEVILLE_SERVE=${CLAUDEVILLE_SERVE:-1} exec python reverie.py
     volumes:
       - .:/app
     ports:

@@ -82,11 +82,29 @@
 
 <!-- Visitor panel: the player walks up to a resident and talks -->
 <div id="player-panel" class="ui-overlay" style="position:fixed;left:16px;top:96px;width:280px;max-width:calc(100vw - 32px);background:rgba(20,20,35,.92);color:#eee;border-radius:8px;padding:10px;font-size:13px;z-index:20">
-  <!-- Start gate: nothing is simulated (no Claude call) before the password -->
-  <form id="start-form" style="display:flex;gap:4px;margin-bottom:4px">
-    <input id="start-password" type="password" autocomplete="current-password" placeholder="Başlatma parolası" style="flex:1;min-width:0">
-    <button id="start-button" type="submit">Başlat</button>
+  <!-- Start gate: nothing is simulated (no Claude call) before Başlat -->
+  <form id="start-form" style="margin-bottom:4px">
+    <div id="start-choices">
+      <label style="display:block;margin-bottom:4px">Sakinler
+        <select id="start-base" style="width:100%">
+          {% if not base %}<option value="" selected>Bu koşu</option>{% endif %}
+          <option value="3"{% if base == "3" %} selected{% endif %}>3 kişi: Isabella, Maria, Klaus</option>
+          <option value="10"{% if base == "10" %} selected{% endif %}>10 kişi</option>
+        </select>
+      </label>
+      <label style="display:block;margin-bottom:4px">Harcama limiti ($)
+        <input id="start-budget" type="number" min="0.1" max="{{ budget_max_usd }}" step="0.1" value="3" style="width:100%;box-sizing:border-box">
+      </label>
+    </div>
+    <button id="start-button" type="submit" style="width:100%">Başlat</button>
   </form>
+  <div id="budget-panel" hidden style="margin-bottom:4px">
+    <div id="budget-spent">Harcanan: -</div>
+    <form id="budget-form" style="display:flex;gap:4px">
+      <input id="budget-input" type="number" min="0.1" max="{{ budget_max_usd }}" step="0.1" placeholder="Yeni limit ($)" style="flex:1;min-width:0">
+      <button id="budget-button" type="submit">Limiti güncelle</button>
+    </form>
+  </div>
   <div id="start-message" style="min-height:1em;margin-bottom:6px;color:#f0b37e"></div>
   <div style="font-weight:600;margin-bottom:6px">Kasabaya gir</div>
   <input id="player-name" placeholder="Adın (ör. Semih)" style="width:100%;box-sizing:border-box;margin-bottom:4px">

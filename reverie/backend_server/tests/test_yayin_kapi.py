@@ -1,13 +1,17 @@
-"""Publish gate: no Claude call before a visitor starts the sim with the password.
+"""Start gate: no Claude call before the user presses Başlat.
 
-Backend (Flask) keeps a process-wide lock; Django checks the password and
-keeps a per-visitor session. No real Claude calls, no real backend.
+Backend (Flask) keeps a process-wide lock, the spend limit and the resident set
+(an allow-listed base); Django keeps a per-visitor session. No real Claude
+calls, no real backend.
 """
 
 import json
+import math
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -30,13 +34,15 @@ from django.test.utils import (  # noqa: E402
 )
 
 import reverie  # noqa: E402
+from persona import emotions, money  # noqa: E402
 from persona.prompt_template import claude_structure  # noqa: E402
 from tests.test_reverie_api import StepPersona, make_step_server  # noqa: E402
 from translator import views  # noqa: E402
 
 TOKEN = "b" * 32
-PASSWORD = "dogru-parola"
 SID = "sid-0123456789abcdef"
+BASE3 = "base_the_ville_isabella_maria_klaus"
+BASE10 = "base_the_ville_n10"
 
 
 def setUpModule():
@@ -56,25 +62,35 @@ class BackendLockTest(unittest.TestCase):
     def setUp(self):
         self.server = make_step_server([StepPersona("A")])
         self.server.sim_code = "sim"
+        self.server.fork_sim_code = BASE3
         self.server.personas["A"].scratch.player_inbox = []
         self.server.flask_app = Flask("test")
         self.server._setup_flask_routes()
         self.steps = mock.MagicMock()
         self.server._process_step_unlocked = self.steps
+        self.load = mock.MagicMock()
+        self.server._load_run = self.load
         self.client = self.server.flask_app.test_client()
         patches = [
             mock.patch.object(claude_structure, "ClaudeSDKClient"),
             mock.patch.object(reverie, "over_budget", lambda: False),
             mock.patch.object(reverie.cli, "print_step_start"),
+            # The setter changes the module value: put it back after each test
+            mock.patch.object(claude_structure, "BUDGET_USD", 1.0),
+            mock.patch.object(claude_structure, "_spent_usd", 0.25),
+            mock.patch.dict(os.environ, {}, clear=False),
         ]
+        os.environ.pop("CLAUDEVILLE_BUDGET_MAX_USD", None)
         self.sdk = patches[0].start()
         for p in patches[1:]:
             p.start()
         for p in patches:
             self.addCleanup(p.stop)
 
-    def start(self):
-        body = self.client.post("/start").get_json()
+    def start(self, **body):
+        resp = self.client.post("/start", json=body or None)
+        self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True))
+        body = resp.get_json()
         self.assertTrue(body["started"])
         return body["start_id"]
 
@@ -85,9 +101,12 @@ class BackendLockTest(unittest.TestCase):
     def sim(self, sid=None, steps=2):
         return self.post("/simulate", sid, json={"steps": steps})
 
+    def status(self):
+        return self.client.get("/status").get_json()
+
     def test_new_server_is_locked(self):
         self.assertFalse(reverie.ReverieServer.started)
-        self.assertFalse(self.client.get("/status").get_json()["started"])
+        self.assertFalse(self.status()["started"])
 
     def test_locked_simulate_runs_no_step_and_no_claude(self):
         resp = self.post("/simulate", json={"steps": 5})
@@ -99,7 +118,7 @@ class BackendLockTest(unittest.TestCase):
 
     def test_start_unlocks_and_stop_locks_again(self):
         sid = self.start()
-        self.assertTrue(self.client.get("/status").get_json()["started"])
+        self.assertTrue(self.status()["started"])
         body = self.sim(sid).get_json()
         self.assertEqual(body["status"], "ok")
         self.assertEqual(self.steps.call_count, 2)
@@ -111,7 +130,7 @@ class BackendLockTest(unittest.TestCase):
     def test_start_id_is_random_and_kept_while_started(self):
         sid = self.start()
         self.assertGreaterEqual(len(sid), 16)
-        self.assertEqual(self.start(), sid)  # a second visitor joins the same run
+        self.assertEqual(self.start(), sid)  # a second tab joins the same run
         self.post("/stop", sid)
         self.assertNotEqual(self.start(), sid)
 
@@ -123,18 +142,30 @@ class BackendLockTest(unittest.TestCase):
         sid = self.start()
         for bad in (None, "", sid + "x", "nope"):
             with self.subTest(bad=bad):
-                for path in ("/simulate", "/stop", "/save", "/player_say"):
-                    resp = self.post(path, bad, json={"steps": 1, "target": "A", "text": "x"})
+                for path in ("/simulate", "/stop", "/save", "/player_say", "/budget"):
+                    resp = self.post(
+                        path, bad, json={"steps": 1, "target": "A", "text": "x", "budget_usd": 5}
+                    )
                     self.assertEqual(resp.status_code, 403, path)
                     self.assertEqual(resp.get_json()["status"], "locked")
         self.steps.assert_not_called()
         self.assertTrue(self.server.started)
         self.assertEqual(self.server.personas["A"].scratch.player_inbox, [])
+        self.assertEqual(claude_structure.BUDGET_USD, 1.0)
 
-    def test_start_only_from_loopback(self):
+    def test_start_and_budget_only_from_loopback(self):
         resp = self.client.post("/start", environ_base={"REMOTE_ADDR": "10.0.0.7"})
         self.assertEqual(resp.status_code, 403)
         self.assertFalse(self.server.started)
+        sid = self.start()
+        resp = self.client.post(
+            "/budget",
+            json={"budget_usd": 5},
+            headers={reverie.START_ID_HEADER: sid},
+            environ_base={"REMOTE_ADDR": "10.0.0.7"},
+        )
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(claude_structure.BUDGET_USD, 1.0)
 
     def test_player_say_needs_start_and_keeps_last_five(self):
         sid = self.start()
@@ -184,11 +215,142 @@ class BackendLockTest(unittest.TestCase):
             self.sim(sid)
         save.assert_not_called()
 
+    # --- resident set (base) ---------------------------------------------
+
+    def test_start_bases_are_a_fixed_allow_list(self):
+        self.assertEqual(reverie.START_BASES, {"3": BASE3, "10": BASE10})
+
+    def test_start_rejects_base_outside_the_allow_list(self):
+        for bad in ("5", "25", BASE10, "the_ville_n10", "../runs/x", "", 10, ["10"], {"b": 1}):
+            with self.subTest(bad=bad):
+                resp = self.client.post("/start", json={"base": bad, "budget_usd": 3})
+                self.assertEqual(resp.status_code, 400)
+        self.assertFalse(self.server.started)
+        self.load.assert_not_called()
+
+    def test_start_switches_base_before_the_first_step(self):
+        self.server.step = 0
+        resp = self.client.post("/start", json={"base": "10", "budget_usd": 3})
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.get_json()["reload"])
+        fork, target = self.load.call_args.args
+        self.assertEqual(fork, BASE10)
+        self.assertTrue(target.startswith(BASE10 + "_"))
+        self.assertTrue(self.server.started)
+
+    def test_start_with_the_running_base_keeps_the_run(self):
+        self.server.step = 0
+        for fork in (BASE3, BASE3.removeprefix("base_")):  # local_config may drop "base_"
+            with self.subTest(fork=fork):
+                self.server.fork_sim_code = fork
+                resp = self.client.post("/start", json={"base": "3", "budget_usd": 3})
+                self.assertEqual(resp.status_code, 200)
+                self.assertFalse(resp.get_json()["reload"])
+        self.load.assert_not_called()
+
+    def test_base_change_is_refused_once_the_run_took_a_step(self):
+        resp = self.client.post("/start", json={"base": "10", "budget_usd": 3})  # step 3
+        self.assertEqual(resp.status_code, 409)
+        self.assertIn("yeniden başlat", resp.get_json()["message"])
+        self.assertFalse(self.server.started)
+        self.load.assert_not_called()
+
+    def test_base_change_is_refused_while_started(self):
+        self.server.step = 0
+        self.start(base="3", budget_usd=3)
+        resp = self.client.post("/start", json={"base": "10", "budget_usd": 3})
+        self.assertEqual(resp.status_code, 409)
+        self.load.assert_not_called()
+
+    def test_base_change_is_refused_while_a_step_runs(self):
+        self.server.step = 0
+        with self.server._step_lock:
+            resp = self.client.post("/start", json={"base": "10", "budget_usd": 3})
+        self.assertEqual(resp.status_code, 409)
+        self.assertFalse(self.server.started)
+        self.load.assert_not_called()
+
+    def test_switch_resets_owners_and_moods_of_the_old_set(self):
+        self.server.step = 0
+        self.server._pending_movements.append({"old": 1})
+        with (
+            mock.patch.dict(money.OWNERS, {"Hobbs Cafe": "Isabella Rodriguez"}, clear=True),
+            mock.patch.object(emotions, "_minds", {"Isabella Rodriguez": object()}),
+            mock.patch.object(emotions, "_store", object()),
+        ):
+            resp = self.client.post("/start", json={"base": "10", "budget_usd": 3})
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(money.OWNERS, {})
+            self.assertEqual(emotions._minds, {})
+            self.assertIsNone(emotions._store)
+        self.assertEqual(self.server._pending_movements, [])
+
+    # --- spend limit ------------------------------------------------------
+
+    def test_start_sets_the_budget(self):
+        self.start(base="3", budget_usd=4.5)
+        self.assertEqual(claude_structure.BUDGET_USD, 4.5)
+
+    def test_budget_must_be_a_number_in_range(self):
+        # A missing limit (None) keeps the current one; anything else is checked
+        for bad in (0, 0.05, -1, 20.01, 1e9, "3", True, [3], math.inf, math.nan):
+            with self.subTest(bad=bad):
+                resp = self.client.post("/start", json={"base": "3", "budget_usd": bad})
+                self.assertEqual(resp.status_code, 400)
+        self.assertFalse(self.server.started)
+        self.assertEqual(claude_structure.BUDGET_USD, 1.0)
+        for good in (0.1, 3, 20):
+            with self.subTest(good=good):
+                self.assertEqual(
+                    self.client.post("/start", json={"base": "3", "budget_usd": good}).status_code, 200
+                )
+                self.assertEqual(claude_structure.BUDGET_USD, good)
+
+    def test_budget_ceiling_comes_from_env(self):
+        with mock.patch.dict(os.environ, {"CLAUDEVILLE_BUDGET_MAX_USD": "50"}):
+            self.start(base="3", budget_usd=40)
+            self.assertEqual(self.status()["budget_max_usd"], 50)
+        self.assertEqual(claude_structure.BUDGET_USD, 40)
+        with mock.patch.dict(os.environ, {"CLAUDEVILLE_BUDGET_MAX_USD": "çok"}):
+            self.assertEqual(self.status()["budget_max_usd"], 20)
+
+    def test_budget_endpoint_needs_start_id_and_a_valid_number(self):
+        self.assertEqual(self.post("/budget", json={"budget_usd": 5}).status_code, 403)
+        sid = self.start(base="3", budget_usd=3)
+        for bad in (0, 21, "5", None, math.nan):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.post("/budget", sid, json={"budget_usd": bad}).status_code, 400)
+        self.assertEqual(claude_structure.BUDGET_USD, 3)
+        body = self.post("/budget", sid, json={"budget_usd": 7.5}).get_json()
+        self.assertEqual((body["status"], body["budget_usd"]), ("ok", 7.5))
+        self.assertEqual(claude_structure.BUDGET_USD, 7.5)
+
+    def test_status_reports_spend_limit_and_resident_set(self):
+        st = self.status()
+        self.assertEqual(st["spent_usd"], 0.25)
+        self.assertEqual(st["budget_usd"], 1.0)
+        self.assertEqual(st["budget_max_usd"], 20)
+        self.assertEqual(st["base"], "3")
+        self.server.fork_sim_code = "some_old_run"
+        self.assertIsNone(self.status()["base"])
+
+    def test_raising_the_limit_lets_steps_run_again(self):
+        sid = self.start(base="3", budget_usd=1)
+        with (
+            mock.patch.object(reverie, "over_budget", claude_structure.over_budget),
+            mock.patch.object(claude_structure, "_spent_usd", 1.0),
+        ):
+            self.assertEqual(self.sim(sid).get_json()["status"], "budget")
+            self.steps.assert_not_called()
+            self.post("/budget", sid, json={"budget_usd": 2})
+            self.assertEqual(self.sim(sid).get_json()["status"], "ok")
+        self.assertEqual(self.steps.call_count, 2)
+
 
 class ServeModeStartupTest(unittest.TestCase):
     def test_serve_mode_does_not_warm_sessions_at_boot(self):
         # Warm-up sends each persona's initial prompt: a Claude call per persona
-        # on every container start, before anyone entered the password.
+        # on every start, before anyone pressed Başlat.
         server = make_step_server([StepPersona("A")])
         with (
             mock.patch.object(reverie, "SERVE", True),
@@ -232,6 +394,123 @@ class ServeModeStartupTest(unittest.TestCase):
 
 
 # =============================================================================
+# n10 resident set: build it through the real ReverieServer, step with a fake
+# Claude (UnifiedPersonaClient._send_prompt is the one call site).
+# =============================================================================
+
+PLAN = json.dumps(
+    {
+        "wake_up_hour": 5,
+        "daily_goals": ["günü güzel geçirmek"],
+        "schedule": [
+            {"activity": "uyuyor", "duration_minutes": 300},
+            {"activity": "kahvaltı hazırlayıp yiyor", "duration_minutes": 60},
+            {"activity": "işine gidip çalışıyor", "duration_minutes": 480},
+        ],
+    },
+    ensure_ascii=False,
+)
+STEP = json.dumps(
+    {
+        "continuing": False,
+        "action": {"description": "kahvaltı yapıyor", "duration_minutes": 30, "emoji": "🍳"},
+    },
+    ensure_ascii=False,
+)
+
+
+class N10ResidentSetTest(unittest.TestCase):
+    """The 10-person base loads, keeps its owners and money, and steps."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="n10-")
+        runs = os.path.join(cls.tmp, "runs")
+        temp = os.path.join(cls.tmp, "temp")
+        os.makedirs(runs)
+        os.makedirs(temp)
+        cls.prompts = []
+
+        async def fake_send(client, prompt, timeout=120.0, check_compaction=True):
+            cls.prompts.append(client.persona_name)
+            return (PLAN if "wake_up_hour" in prompt else STEP), None
+
+        cls.patches = [
+            mock.patch.object(reverie, "fs_storage_runs", runs),
+            mock.patch.object(reverie, "fs_storage", runs),
+            mock.patch.object(reverie, "fs_temp_storage", temp),
+            mock.patch.object(reverie, "SERVE", True),
+            mock.patch.object(reverie, "over_budget", lambda: False),
+            mock.patch.object(claude_structure, "over_budget", lambda: False),
+            mock.patch.object(claude_structure, "ClaudeSDKClient"),
+            mock.patch.object(claude_structure.UnifiedPersonaClient, "_send_prompt", fake_send),
+            mock.patch.object(emotions, "_store", None),
+            mock.patch.object(emotions, "_minds", {}),
+            mock.patch.dict(money.OWNERS, {}, clear=True),
+        ]
+        for p in cls.patches:
+            p.start()
+        cls.sdk = claude_structure.ClaudeSDKClient
+        cls.server = reverie.ReverieServer(BASE10, "n10_smoke")
+        # Tests run in name order: keep the as-loaded state for the load test
+        cls.loaded_step = cls.server.step
+        cls.loaded_owners = dict(money.OWNERS)
+
+    @classmethod
+    def tearDownClass(cls):
+        for p in reversed(cls.patches):
+            p.stop()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_ten_personas_with_owners_and_money(self):
+        s = self.server
+        self.assertEqual(len(s.personas), 10)
+        self.assertEqual(self.loaded_step, 0)
+        self.assertEqual(
+            self.loaded_owners,
+            {
+                "Hobbs Cafe": "Isabella Rodriguez",
+                "The Rose and Crown Pub": "Arthur Burton",
+                "The Willows Market and Pharmacy": "Tom Moreno",
+            },
+        )
+        self.assertEqual(s.personas["Sam Moore"].scratch.money, 4000)
+        self.assertEqual(len(set(s.personas_tile.values())), 10)
+        self.sdk.assert_not_called()
+
+    def test_steps_move_every_persona_without_claude(self):
+        s = self.server
+        with mock.patch.object(reverie.cli, "print_error") as err:
+            for _ in range(3):
+                env = {n: {"x": t[0], "y": t[1]} for n, t in s.personas_tile.items()}
+                movements = s._process_step_unlocked({"environment": env})
+                self.assertEqual(sorted(movements["persona"]), sorted(s.personas))
+        err.assert_not_called()
+        self.assertEqual(s.step, 3)
+        self.assertEqual(set(self.prompts), set(s.personas))
+        self.sdk.assert_not_called()
+        s._save_unlocked()
+        meta = json.loads(Path(reverie.fs_storage_runs, "n10_smoke", "reverie", "meta.json").read_text())
+        self.assertEqual((meta["step"], len(meta["persona_tiles"])), (3, 10))
+
+    def test_switch_from_three_to_ten_through_start(self):
+        with mock.patch.object(claude_structure, "BUDGET_USD", 1.0):
+            s = reverie.ReverieServer(BASE3, "three_smoke")
+            client = s.flask_app.test_client()
+            self.assertEqual((len(s.personas), client.get("/status").get_json()["base"]), (3, "3"))
+            resp = client.post("/start", json={"base": "10", "budget_usd": 2.5})
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(resp.get_json()["reload"])
+            st = client.get("/status").get_json()
+            self.assertEqual((st["base"], len(st["personas"]), st["budget_usd"]), ("10", 10, 2.5))
+            self.assertTrue(st["sim_code"].startswith(BASE10 + "_"))
+            self.assertEqual(money.OWNERS["The Rose and Crown Pub"], "Arthur Burton")
+            self.assertEqual(len(s.personas_tile), 10)
+            self.assertTrue(Path(reverie.fs_storage_runs, st["sim_code"], "personas", "Sam Moore").is_dir())
+        self.sdk.assert_not_called()
+
+
+# =============================================================================
 # Django gate (translator/views.py)
 # =============================================================================
 
@@ -246,16 +525,14 @@ def backend_reply(payload, status=200):
 
 class DjangoGateTest(unittest.TestCase):
     def setUp(self):
-        views._start_fails.clear()
         self.client = Client(enforce_csrf_checks=True)
         self.client.cookies["csrftoken"] = TOKEN
-        env = mock.patch.dict(os.environ, {"CLAUDEVILLE_START_PASSWORD": PASSWORD})
-        env.start()
-        self.addCleanup(env.stop)
         self.post = mock.patch.object(
             views.requests,
             "post",
-            return_value=backend_reply({"status": "ok", "started": True, "start_id": SID}),
+            return_value=backend_reply(
+                {"status": "ok", "started": True, "start_id": SID, "reload": False}
+            ),
         ).start()
         self.addCleanup(mock.patch.stopall)
 
@@ -268,91 +545,51 @@ class DjangoGateTest(unittest.TestCase):
             **extra,
         )
 
-    def start(self, password, **extra):
-        return self.api("/api/start/", {"password": password}, **extra)
+    def start(self, **body):
+        return self.api("/api/start/", body or {"base": "3", "budget_usd": 3})
 
     def backend_paths(self):
         return [c.args[0].removeprefix(views.BACKEND_URL) for c in self.post.call_args_list]
 
-    def test_wrong_password_is_403_and_backend_untouched(self):
-        resp = self.start("yanlis")
-        self.assertEqual(resp.status_code, 403)
-        self.assertEqual(self.backend_paths(), [])
+    def test_no_password_gate_is_left(self):
+        for name in ("START_PASSWORD_ENV", "_start_fails", "_same_secret", "_client_ip"):
+            self.assertFalse(hasattr(views, name), name)
+        page = (FRONTEND / "templates" / "home" / "home.html").read_text()
+        self.assertNotIn("password", page)
 
-    def test_missing_or_empty_env_always_refuses(self):
-        for env in ({}, {"CLAUDEVILLE_START_PASSWORD": ""}):
-            with self.subTest(env=env), mock.patch.dict(os.environ, env, clear=True):
-                self.assertEqual(self.start("").status_code, 403)
-                self.assertEqual(self.start(PASSWORD).status_code, 403)
-        self.assertEqual(self.backend_paths(), [])
+    def test_start_forwards_only_base_and_budget(self):
+        resp = self.api("/api/start/", {"base": "10", "budget_usd": 4, "password": "x", "path": "/etc"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.backend_paths(), ["/start"])
+        self.assertEqual(self.post.call_args.kwargs["json"], {"base": "10", "budget_usd": 4})
+        self.assertTrue(self.client.session["started"])
+        self.assertEqual(self.client.session["start_id"], SID)
+
+    def test_start_passes_the_reload_flag(self):
+        self.post.return_value = backend_reply({"status": "ok", "started": True, "start_id": SID, "reload": True})
+        self.assertTrue(self.start().json()["reload"])
+
+    def test_backend_refusal_passes_through_and_does_not_start(self):
+        for status, body in (
+            (400, {"error": "budget_usd must be a number 0.1..20"}),
+            (409, {"status": "conflict", "message": "Yeni sakin seti için sunucuyu yeniden başlat."}),
+        ):
+            with self.subTest(status=status):
+                self.post.return_value = backend_reply(body, status=status)
+                resp = self.start()
+                self.assertEqual(resp.status_code, status)
+                self.assertEqual(resp.json(), body)
+                self.assertFalse(self.client.session.get("started"))
 
     def test_start_needs_csrf_token(self):
         resp = Client(enforce_csrf_checks=True).post(
-            "/api/start/", data=json.dumps({"password": PASSWORD}), content_type="application/json"
+            "/api/start/", data=json.dumps({"base": "3", "budget_usd": 3}), content_type="application/json"
         )
         self.assertEqual(resp.status_code, 403)
         self.assertEqual(self.backend_paths(), [])
 
-    def test_five_wrong_then_429_even_with_right_password(self):
-        for _ in range(5):
-            self.assertEqual(self.start("yanlis").status_code, 403)
-        self.assertEqual(self.start(PASSWORD).status_code, 429)
-        self.assertEqual(self.backend_paths(), [])
-
-    def test_limit_is_per_cloudflare_ip(self):
-        for _ in range(5):
-            self.start("yanlis", HTTP_CF_CONNECTING_IP="1.1.1.1")
-        self.assertEqual(self.start("x", HTTP_CF_CONNECTING_IP="1.1.1.1").status_code, 429)
-        self.assertEqual(self.start("x", HTTP_CF_CONNECTING_IP="2.2.2.2").status_code, 403)
-
-    def test_forwarded_for_is_ignored(self):
-        # A client picks its own X-Forwarded-For: rotating it must not reset the count
-        for i in range(5):
-            self.start("yanlis", HTTP_X_FORWARDED_FOR=f"9.9.9.{i}")
-        self.assertEqual(self.start("x", HTTP_X_FORWARDED_FOR="8.8.8.8").status_code, 429)
-
-    def test_global_limit_stops_ip_rotation(self):
-        for i in range(30):
-            self.assertEqual(self.start("yanlis", HTTP_CF_CONNECTING_IP=f"10.0.0.{i}").status_code, 403)
-        self.assertEqual(self.start(PASSWORD, HTTP_CF_CONNECTING_IP="10.9.9.9").status_code, 429)
-        self.assertEqual(self.backend_paths(), [])
-
-    def test_fail_table_drops_expired_keys(self):
-        with mock.patch.object(views.time, "monotonic", return_value=1000.0):
-            for i in range(20):
-                self.start("yanlis", HTTP_CF_CONNECTING_IP=f"10.0.1.{i}")
-        self.assertEqual(len(views._start_fails), 20)
-        with mock.patch.object(views.time, "monotonic", return_value=1000.0 + 601):
-            self.start("yanlis", HTTP_CF_CONNECTING_IP="10.0.2.1")
-        self.assertEqual(list(views._start_fails), ["10.0.2.1"])
-
-    def test_fail_table_has_a_hard_key_cap(self):
-        with mock.patch.object(views, "START_MAX_FAILS_ALL", 10**6):
-            for i in range(views.START_MAX_KEYS + 50):
-                self.start("yanlis", HTTP_CF_CONNECTING_IP=f"k{i}")
-        self.assertLessEqual(len(views._start_fails), views.START_MAX_KEYS)
-
-    def test_password_compared_as_equal_length_digests(self):
-        real = views.hmac.compare_digest
-        with mock.patch.object(views.hmac, "compare_digest", side_effect=real) as cmp:
-            self.start("kisa")
-        a, b = cmp.call_args.args
-        self.assertEqual((len(a), len(b)), (32, 32))
-
-    def test_old_failures_expire_after_ten_minutes(self):
-        with mock.patch.object(views.time, "monotonic", return_value=1000.0):
-            for _ in range(5):
-                self.start("yanlis")
-        with mock.patch.object(views.time, "monotonic", return_value=1000.0 + 601):
-            self.assertEqual(self.start("yanlis").status_code, 403)
-
-    def test_right_password_starts_session_and_backend(self):
-        resp = self.start(PASSWORD)
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(self.backend_paths(), ["/start"])
-        self.assertTrue(self.client.session["started"])
-        self.assertEqual(self.client.session["start_id"], SID)
-
+    def test_start_starts_session_and_backend(self):
+        self.assertEqual(self.start().status_code, 200)
         self.post.return_value = backend_reply({"status": "ok", "current_step": 4, "queued_movements": 1})
         resp = self.api("/api/simulate/", {"steps": 2})
         self.assertEqual(resp.status_code, 200)
@@ -364,25 +601,42 @@ class DjangoGateTest(unittest.TestCase):
         self.assertEqual(self.backend_paths()[-1], "/stop")
         self.assertEqual(self.api("/api/simulate/", {"steps": 2}).status_code, 403)
 
+    def test_budget_needs_a_started_session(self):
+        resp = self.api("/api/budget/", {"budget_usd": 5})
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["status"], "locked")
+        self.assertEqual(self.backend_paths(), [])
+
+    def test_budget_forwards_only_the_number_with_start_id(self):
+        self.start()
+        self.post.return_value = backend_reply({"status": "ok", "budget_usd": 5, "spent_usd": 0.4})
+        resp = self.api("/api/budget/", {"budget_usd": 5, "base": "10"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.backend_paths(), ["/start", "/budget"])
+        self.assertEqual(self.post.call_args.kwargs["json"], {"budget_usd": 5})
+        self.assertEqual(self.post.call_args.kwargs["headers"], {views.START_ID_HEADER: SID})
+        self.post.return_value = backend_reply({"error": "budget_usd must be a number 0.1..20"}, status=400)
+        self.assertEqual(self.api("/api/budget/", {"budget_usd": 99}).status_code, 400)
+
     def test_session_cookie_is_signed_and_http_only(self):
         from django.conf import settings
 
         self.assertEqual(settings.SESSION_ENGINE, "django.contrib.sessions.backends.signed_cookies")
-        self.start(PASSWORD)
+        self.start()
         cookie = self.client.cookies[settings.SESSION_COOKIE_NAME]
         self.assertTrue(cookie["httponly"])
         self.assertEqual(cookie["samesite"], "Lax")
 
-    def test_no_session_simulate_stop_save_say_are_403(self):
-        for url in ("/api/simulate/", "/api/stop/", "/api/save/", "/api/player_say/"):
+    def test_no_session_simulate_stop_save_say_budget_are_403(self):
+        for url in ("/api/simulate/", "/api/stop/", "/api/save/", "/api/player_say/", "/api/budget/"):
             with self.subTest(url=url):
-                resp = self.api(url, {"steps": 2, "target": "A", "text": "x"})
+                resp = self.api(url, {"steps": 2, "target": "A", "text": "x", "budget_usd": 5})
                 self.assertEqual(resp.status_code, 403)
                 self.assertEqual(resp.json()["status"], "locked")
         self.assertEqual(self.backend_paths(), [])
 
     def test_started_session_forwards_save_and_say_with_start_id(self):
-        self.start(PASSWORD)
+        self.start()
         self.post.return_value = backend_reply({"status": "queued"})
         self.assertEqual(self.api("/api/player_say/", {"target": "A", "text": "selam"}).status_code, 200)
         self.assertEqual(self.post.call_args.kwargs["headers"], {views.START_ID_HEADER: SID})
@@ -392,7 +646,7 @@ class DjangoGateTest(unittest.TestCase):
         self.assertEqual(self.post.call_args.kwargs["headers"], {views.START_ID_HEADER: SID})
 
     def test_player_say_text_over_500_is_400(self):
-        self.start(PASSWORD)
+        self.start()
         resp = self.api("/api/player_say/", {"target": "A", "text": "a" * 501})
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(self.backend_paths(), ["/start"])
@@ -400,8 +654,8 @@ class DjangoGateTest(unittest.TestCase):
         self.assertEqual(self.api("/api/player_say/", {"target": "A", "text": "a" * 500}).status_code, 200)
 
     def test_backend_rejecting_start_id_locks_the_session(self):
-        # Old cookie: the backend restarted or was stopped by someone else
-        self.start(PASSWORD)
+        # Old cookie: the backend restarted or was stopped from another tab
+        self.start()
         self.post.return_value = backend_reply({"status": "locked"}, status=403)
         resp = self.api("/api/simulate/", {"steps": 2})
         self.assertEqual(resp.status_code, 403)
@@ -412,13 +666,13 @@ class DjangoGateTest(unittest.TestCase):
         self.assertEqual(len(self.post.call_args_list), calls)
 
     def test_backend_400_passes_through(self):
-        self.start(PASSWORD)
+        self.start()
         self.post.return_value = backend_reply({"error": "steps must be 1..10"}, status=400)
         self.assertEqual(self.api("/api/simulate/", {"steps": "x"}).status_code, 400)
 
     def test_start_without_start_id_from_backend_fails_closed(self):
         self.post.return_value = backend_reply({"status": "ok", "started": True})
-        self.assertEqual(self.start(PASSWORD).status_code, 502)
+        self.assertEqual(self.start().status_code, 502)
         self.assertFalse(self.client.session.get("started"))
 
     def test_session_lasts_twelve_hours(self):
@@ -433,10 +687,25 @@ class DjangoGateTest(unittest.TestCase):
             views, "_run_personas", return_value=([], set())
         ), mock.patch.object(views, "_persona_init_pos", return_value=[]):
             self.assertFalse(self.client.get("/simulator_home").context["started"])
-            self.start(PASSWORD)
+            self.start()
             self.assertTrue(self.client.get("/simulator_home").context["started"])
             get.return_value = backend_reply({"sim_code": "nosuch", "step": 1, "started": False})
             self.assertFalse(self.client.get("/simulator_home").context["started"])
+
+    def test_home_page_carries_resident_set_and_budget_ceiling(self):
+        get = mock.patch.object(views.requests, "get").start()
+        get.return_value = backend_reply(
+            {"sim_code": "nosuch", "step": 0, "base": "10", "budget_max_usd": 50}
+        )
+        with mock.patch.object(views.os.path, "isdir", return_value=True), mock.patch.object(
+            views, "_run_personas", return_value=([], set())
+        ), mock.patch.object(views, "_persona_init_pos", return_value=[]):
+            page = self.client.get("/simulator_home")
+        self.assertEqual(page.context["base"], "10")
+        self.assertEqual(page.context["budget_max_usd"], 50)
+        html = page.content.decode()
+        self.assertRegex(html, r'<option value="10" selected')
+        self.assertRegex(html, r'id="start-budget"[^>]*max="50"')
 
 
 class SettingsFromEnvTest(unittest.TestCase):
@@ -497,39 +766,48 @@ class SettingsFromEnvTest(unittest.TestCase):
         "/replay_persona_state/sim/1/Isabella_Rodriguez/",
         "/demo/sim/1/2/",
     ]
-    PUBLIC = ["/", "/simulator_home", "/api/start/", "/api/simulate/", "/api/status/", "/api/movements/"]
+    PUBLIC = [
+        "/", "/simulator_home", "/api/start/", "/api/budget/", "/api/simulate/",
+        "/api/status/", "/api/movements/",
+    ]
 
-    def test_debug_only_urls_are_gone_in_prod(self):
+    def test_debug_only_urls_are_gone_without_debug(self):
         prod = {"DJANGO_DEBUG": "0", "DJANGO_SECRET_KEY": "x" * 50}
         self.assertEqual(self.resolves(prod, self.DEBUG_ONLY), [False] * len(self.DEBUG_ONLY))
         self.assertEqual(self.resolves(prod, self.PUBLIC), [True] * len(self.PUBLIC))
         self.assertEqual(self.resolves({}, self.DEBUG_ONLY), [True] * len(self.DEBUG_ONLY))
 
-    def test_prod_settings_from_env(self):
+    def test_settings_from_env(self):
         r = self.load(
             {
                 "DJANGO_DEBUG": "0",
                 "DJANGO_SECRET_KEY": "x" * 50,
-                "DJANGO_ALLOWED_HOSTS": "village.example.com, other.example",
-                "DJANGO_CSRF_TRUSTED_ORIGINS": "https://village.example.com",
+                "DJANGO_ALLOWED_HOSTS": "village.example, other.example",
+                "DJANGO_CSRF_TRUSTED_ORIGINS": "https://village.example",
             }
         )
         self.assertEqual(r.returncode, 0, r.stderr)
         debug, hosts, origins, secure_session, secure_csrf, _ = json.loads(r.stdout)
         self.assertFalse(debug)
-        self.assertEqual(hosts, ["village.example.com", "other.example"])
-        self.assertEqual(origins, ["https://village.example.com"])
+        self.assertEqual(hosts, ["village.example", "other.example"])
+        self.assertEqual(origins, ["https://village.example"])
         self.assertTrue(secure_session and secure_csrf)
 
 
-class ProdFilesTest(unittest.TestCase):
-    def test_prod_compose_has_no_published_port_and_no_env_file(self):
-        compose = (REPO / "docker-compose.prod.yml").read_text()
-        self.assertNotRegex(compose, r"(?m)^\s*ports:")
-        self.assertNotIn("env_file", compose)
-        self.assertNotRegex(compose, r"(?m)^\s*(stdin_open|tty):")
-        self.assertIn("CLAUDEVILLE_SERVE", compose)
-        self.assertIn("--insecure", compose)
+class LocalComposeTest(unittest.TestCase):
+    """Local only: one compose file, loopback port, web mode by default."""
+
+    def test_no_published_deploy_file(self):
+        self.assertFalse((REPO / "docker-compose.prod.yml").exists())
+
+    def test_local_compose_is_loopback_and_web_mode(self):
+        compose = (REPO / "docker-compose.yml").read_text()
+        ports = [line.strip() for line in compose.splitlines() if line.strip().startswith('- "')]
+        self.assertTrue(ports)
+        for line in ports:
+            self.assertTrue(line.startswith('- "127.0.0.1:'), line)
+        self.assertIn("CLAUDEVILLE_SERVE=${CLAUDEVILLE_SERVE:-1}", compose)
+        self.assertIn("CLAUDEVILLE_BUDGET_MAX_USD", compose)
 
     def test_dockerignore_keeps_secrets_out_of_image(self):
         ignored = (REPO / ".dockerignore").read_text().split()

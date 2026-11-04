@@ -25,6 +25,7 @@ from flask import Flask, jsonify, request
 
 import cli_interface as cli
 from maze import Maze
+from persona.prompt_template import claude_structure
 from persona.prompt_template.claude_structure import _run_async, over_budget, spent_usd
 from utils import (
     debug,
@@ -210,6 +211,29 @@ SERVE = os.environ.get("CLAUDEVILLE_SERVE") == "1"
 START_ID_HEADER = "X-Start-Id"
 # Visitor lines waiting per persona; older ones drop (each is prompt text)
 PLAYER_INBOX_MAX = 5
+# Resident sets the web start may pick: a fixed list, never a path from the request
+START_BASES = {"3": "base_the_ville_isabella_maria_klaus", "10": "base_the_ville_n10"}
+# Spend limit the web panel may set, in USD
+BUDGET_MIN_USD = 0.1
+BUDGET_MAX_DEFAULT_USD = 20.0
+
+
+def budget_max_usd() -> float:
+    """CLAUDEVILLE_BUDGET_MAX_USD, or 20 if unset or not a positive number."""
+    try:
+        value = float(os.environ.get("CLAUDEVILLE_BUDGET_MAX_USD", BUDGET_MAX_DEFAULT_USD))
+    except ValueError:
+        return BUDGET_MAX_DEFAULT_USD
+    return value if math.isfinite(value) and value >= BUDGET_MIN_USD else BUDGET_MAX_DEFAULT_USD
+
+
+def valid_budget(value) -> bool:
+    """A JSON number (not a bool) within BUDGET_MIN_USD..budget_max_usd()."""
+    return (
+        type(value) in (int, float)
+        and math.isfinite(value)
+        and BUDGET_MIN_USD <= value <= budget_max_usd()
+    )
 
 ##############################################################################
 #                                  REVERIE                                   #
@@ -217,13 +241,43 @@ PLAYER_INBOX_MAX = 5
 
 
 class ReverieServer:
-    # Web lock: /simulate runs no step (no Claude call) until Django, after a
-    # correct start password, calls /start. CLI `run N` ignores it.
+    # Web lock: /simulate runs no step (no Claude call) until Django, after
+    # Başlat on the page, calls /start. CLI `run N` ignores it.
     started = False
     # Random per web start (/start); None when unlocked without the web (tests)
     start_id = None
 
     def __init__(self, fork_sim_code, sim_code):
+        self._load_run(fork_sim_code, sim_code)
+
+        # REVERIE SETTINGS PARAMETERS:
+        # <server_sleep> denotes the amount of time that our while loop rests each
+        # cycle; this is to not kill our machine.
+        self.server_sleep = 0.1
+
+        # HTTP SERVER SETUP
+        # Flask app for handling step requests from frontend
+        self.flask_app = Flask(__name__)
+        self.flask_app.config["JSONIFY_PRETTYPRINT_REGULAR"] = False
+        self._setup_flask_routes()
+
+        # Track game object cleanup between steps
+        self._game_obj_cleanup = dict()
+
+        # Lock to prevent concurrent step processing (CLI vs HTTP)
+        self._step_lock = threading.Lock()
+
+        # Queue of pending movements for frontend to display
+        # Each entry is a movements dict from _process_step
+        self._pending_movements = []
+        self._movements_lock = threading.Lock()
+
+        # Active conversation groups for multi-party conversations
+        # Maps group_id -> ConversationGroup
+        self.active_conversations: dict[str, ConversationGroup] = {}
+
+    def _load_run(self, fork_sim_code, sim_code):
+        """Copy the fork into storage/runs/<sim_code> if new, load its world and personas."""
         # FORKING FROM A PRIOR SIMULATION:
         # <fork_sim_code> indicates the simulation we are forking from.
         # Base templates are in storage/base/, simulation runs go to storage/runs/
@@ -355,11 +409,6 @@ class ReverieServer:
 
         self._warm_sessions()
 
-        # REVERIE SETTINGS PARAMETERS:
-        # <server_sleep> denotes the amount of time that our while loop rests each
-        # cycle; this is to not kill our machine.
-        self.server_sleep = 0.1
-
         # SIGNALING THE FRONTEND SERVER:
         # curr_sim_code.json contains the current simulation code, and
         # curr_step.json contains the current step of the simulation. These are
@@ -376,32 +425,36 @@ class ReverieServer:
         with open(f"{fs_temp_storage}/curr_step.json", "w") as outfile:
             outfile.write(json.dumps(curr_step, indent=2))
 
-        # HTTP SERVER SETUP
-        # Flask app for handling step requests from frontend
-        self.flask_app = Flask(__name__)
-        self.flask_app.config["JSONIFY_PRETTYPRINT_REGULAR"] = False
-        self._setup_flask_routes()
+    def _base_key(self):
+        """START_BASES key of this run's fork, None for a fork outside the list."""
+        fork = self.fork_sim_code.removeprefix("base_")
+        for key, base in START_BASES.items():
+            if base.removeprefix("base_") == fork:
+                return key
+        return None
 
-        # Track game object cleanup between steps
+    def _switch_base(self, fork_sim_code):
+        """
+        Replace an untouched run (no step yet, so no Claude call and no memory)
+        with a new run of another base. Caller holds _step_lock.
+        """
+        # Module state filled from the old resident set
+        money.OWNERS.clear()
+        emotions._minds.clear()
+        emotions._store = None
+        self.__dict__.pop("_event_tiles", None)
+        with self._movements_lock:
+            self._pending_movements = []
         self._game_obj_cleanup = dict()
-
-        # Lock to prevent concurrent step processing (CLI vs HTTP)
-        self._step_lock = threading.Lock()
-
-        # Queue of pending movements for frontend to display
-        # Each entry is a movements dict from _process_step
-        self._pending_movements = []
-        self._movements_lock = threading.Lock()
-
-        # Active conversation groups for multi-party conversations
-        # Maps group_id -> ConversationGroup
-        self.active_conversations: dict[str, ConversationGroup] = {}
+        self.active_conversations = {}
+        self._load_run(fork_sim_code, generate_simulation_name(fork_sim_code))
+        cli.print_info(f"Resident set switched: {self.sim_code}")
 
     def _warm_sessions(self):
         """
         Send every persona's initial prompt now (avoids delays later). Skipped in
         SERVE mode: it is a Claude call per persona at every container start,
-        before anyone entered the start password; the first step initializes
+        before anyone pressed Başlat; the first step initializes
         each session lazily instead.
         """
         if SERVE:
@@ -450,8 +503,24 @@ class ReverieServer:
                     "personas": list(self.personas.keys()),
                     "personas_tile": tiles,
                     "started": self.started,
+                    "spent_usd": round(spent_usd(), 4),
+                    "budget_usd": claude_structure.BUDGET_USD,
+                    "budget_max_usd": budget_max_usd(),
+                    "base": self._base_key(),
                 }
             )
+
+        def _conflict(message):
+            return jsonify({"status": "conflict", "message": message}), 409
+
+        def _bad_budget():
+            high = budget_max_usd()
+            return jsonify(
+                {
+                    "error": f"budget_usd must be a number {BUDGET_MIN_USD}..{high:g}",
+                    "message": f"Harcama limiti {BUDGET_MIN_USD}–{high:g} $ arası bir sayı olmalı.",
+                }
+            ), 400
 
         def _from_loopback():
             return request.remote_addr in ("127.0.0.1", "::1")
@@ -476,14 +545,67 @@ class ReverieServer:
 
         @self.flask_app.route("/start", methods=["POST"])
         def handle_start():
-            """Unlock /simulate. Only Django (same host) may call this."""
+            """
+            Unlock /simulate. Only Django (same host) may call this.
+            Body (both optional): {"base": key of START_BASES, "budget_usd": number}.
+            """
             if not _from_loopback():
                 return jsonify({"error": "forbidden"}), 403
-            # A second visitor with the password joins the running start
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict):
+                data = {}
+            base = data.get("base")
+            if base is not None and (type(base) is not str or base not in START_BASES):
+                return jsonify(
+                    {"error": f"base must be one of {sorted(START_BASES)}", "message": "Geçersiz sakin seti."}
+                ), 400
+            budget = data.get("budget_usd")
+            if budget is not None and not valid_budget(budget):
+                return _bad_budget()
+
+            reload = False
+            if base is not None and base != self._base_key():
+                # Only an untouched run is replaced: a stepped one has memory
+                # and money that a switch would orphan.
+                if self.started:
+                    return _conflict("Simülasyon çalışıyor; sakin setini değiştirmek için önce durdur.")
+                if not self._step_lock.acquire(blocking=False):
+                    return _conflict("Bir adım sürüyor; biraz sonra tekrar dene.")
+                try:
+                    if self.step != 0:
+                        return _conflict(
+                            "Bu koşu ilerledi. Yeni sakin seti için sunucuyu yeniden başlat."
+                        )
+                    self._switch_base(START_BASES[base])
+                finally:
+                    self._step_lock.release()
+                reload = True
+
+            if budget is not None:
+                claude_structure.set_budget_usd(budget)
+            # A second tab joins the running start
             if not (self.started and self.start_id):
                 self.start_id = secrets.token_urlsafe(24)
             self.started = True
-            return jsonify({"status": "ok", "started": True, "start_id": self.start_id})
+            return jsonify(
+                {"status": "ok", "started": True, "start_id": self.start_id, "reload": reload}
+            )
+
+        @self.flask_app.route("/budget", methods=["POST"])
+        def handle_budget():
+            """Change the spend limit of the running start: {"budget_usd": number}."""
+            if not _from_loopback():
+                return jsonify({"error": "forbidden"}), 403
+            if not _start_ok():
+                return _locked()
+            data = request.get_json(silent=True)
+            budget = data.get("budget_usd") if isinstance(data, dict) else None
+            if not valid_budget(budget):
+                return _bad_budget()
+            claude_structure.set_budget_usd(budget)
+            return jsonify(
+                {"status": "ok", "budget_usd": claude_structure.BUDGET_USD, "spent_usd": round(spent_usd(), 4)}
+            )
 
         @self.flask_app.route("/stop", methods=["POST"])
         def handle_stop():

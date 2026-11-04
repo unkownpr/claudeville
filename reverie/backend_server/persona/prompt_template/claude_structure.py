@@ -56,6 +56,12 @@ def over_budget() -> bool:
     return _spent_usd >= BUDGET_USD
 
 
+def set_budget_usd(value: float) -> None:
+    """The web panel sets the limit while running (reverie.py checks the range)."""
+    global BUDGET_USD
+    BUDGET_USD = float(value)
+
+
 def _record_cost(persona_name: str, session_total: float | None) -> None:
     global _spent_usd
     if session_total is None:

@@ -6,12 +6,8 @@ File: views.py
 """
 
 import datetime
-import hashlib
-import hmac
 import json
 import os
-import threading
-import time
 
 import requests
 from django.http import Http404, HttpResponse, JsonResponse
@@ -26,65 +22,13 @@ BACKEND_URL = "http://127.0.0.1:5000"
 # reports 504 while the backend is still stepping.
 SIMULATE_TIMEOUT = (5, 1800)
 
-# Start gate: the sim makes no Claude call until a visitor enters this
-# password (env only, never in the repo). Unset/empty = start always refused.
-START_PASSWORD_ENV = "CLAUDEVILLE_START_PASSWORD"
-START_WINDOW_S = 600
-START_MAX_FAILS = 5  # wrong passwords per client IP in the window
-START_MAX_FAILS_ALL = 30  # all IPs together: a client rotating fake IPs
-START_MAX_KEYS = 1000  # hard cap on tracked IPs (the global limit keeps it ~30)
-# The backend's /start answers with a start_id; it is sent on every call that
+# Start gate: the sim makes no Claude call until the user presses Başlat. The
+# backend's /start answers with a start_id; it is sent on every call that
 # needs a started sim, so a cookie from before a restart or a stop is refused.
 START_ID_HEADER = "X-Start-Id"
+# A resident-set switch copies the base and loads every persona
+START_TIMEOUT = (5, 60)
 PLAYER_TEXT_MAX = 500
-# ip -> monotonic times of wrong passwords within START_WINDOW_S.
-# ponytail: in-memory, per process, forgotten on restart; enough for one
-# runserver process. Shared store (Redis/DB) only if it ever runs >1 worker.
-_start_fails = {}
-_start_fails_lock = threading.Lock()
-
-
-def _client_ip(request):
-    # Cloudflare puts the visitor in CF-Connecting-IP. Without it REMOTE_ADDR is
-    # the proxy in front (Traefik), so visitors share one key. X-Forwarded-For
-    # is never used: its first value is whatever the client sent. A client that
-    # reaches the origin past Cloudflare can forge CF-Connecting-IP; the global
-    # limit (START_MAX_FAILS_ALL) still holds then.
-    cf = request.META.get("HTTP_CF_CONNECTING_IP", "").strip()
-    return cf or request.META.get("REMOTE_ADDR", "")
-
-
-def _prune_fails(now):
-    """Drop failures older than the window and keys left empty. Hold the lock."""
-    for ip in list(_start_fails):
-        fails = [t for t in _start_fails[ip] if now - t < START_WINDOW_S]
-        if fails:
-            _start_fails[ip] = fails
-        else:
-            del _start_fails[ip]
-
-
-def _start_limited(ip, now):
-    """True if ip, or all IPs together, used up their wrong attempts. Hold the lock."""
-    _prune_fails(now)
-    total = sum(len(f) for f in _start_fails.values())
-    return len(_start_fails.get(ip, ())) >= START_MAX_FAILS or total >= START_MAX_FAILS_ALL
-
-
-def _record_fail(ip, now):
-    """Count a wrong password for ip. Hold the lock."""
-    _prune_fails(now)
-    if ip not in _start_fails and len(_start_fails) >= START_MAX_KEYS:
-        oldest = min(_start_fails, key=lambda k: _start_fails[k][-1])
-        del _start_fails[oldest]
-    _start_fails.setdefault(ip, []).append(now)
-
-
-def _same_secret(given, expected):
-    # Equal-length digests: compare_digest returns early on a length mismatch
-    a = hashlib.sha256(given.encode()).digest()
-    b = hashlib.sha256(expected.encode()).digest()
-    return hmac.compare_digest(a, b)
 
 
 def _locked_reply():
@@ -173,42 +117,42 @@ def api_save(request):
 
 
 def api_start(request):
-    """Check the start password; on success unlock the backend for this visitor."""
+    """Unlock the backend for this visitor with the chosen resident set and spend limit.
+
+    The backend checks both (an allow-listed base key, a number in range); only
+    these two fields are passed on.
+    """
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
-
-    ip = _client_ip(request)
-    with _start_fails_lock:
-        if _start_limited(ip, time.monotonic()):
-            return JsonResponse(
-                {"status": "limited", "message": "Çok fazla yanlış deneme. 10 dakika sonra tekrar dene."},
-                status=429,
-            )
-
-    expected = os.environ.get(START_PASSWORD_ENV, "")
-    if not expected:
-        return JsonResponse(
-            {"status": "disabled", "message": "Başlatma bu sunucuda kapalı."}, status=403
-        )
-    given = _json_body(request).get("password", "")
-    if not isinstance(given, str) or not _same_secret(given, expected):
-        with _start_fails_lock:
-            _record_fail(ip, time.monotonic())
-        return JsonResponse({"status": "denied", "message": "Parola yanlış."}, status=403)
-
+    data = _json_body(request)
+    payload = {"base": data.get("base"), "budget_usd": data.get("budget_usd")}
     try:
-        response = requests.post(f"{BACKEND_URL}/start", timeout=5)
-        response.raise_for_status()
-        start_id = response.json().get("start_id")
-    except (requests.RequestException, ValueError, AttributeError):
-        start_id = None
+        response = requests.post(f"{BACKEND_URL}/start", json=payload, timeout=START_TIMEOUT)
+        body = response.json()
+    except (requests.RequestException, ValueError):
+        response, body = None, None
+    if response is None or not isinstance(body, dict):
+        return JsonResponse(
+            {"status": "error", "message": "Simülasyon sunucusuna ulaşılamadı."}, status=502
+        )
+    if response.status_code != 200:
+        # 400 (bad base or limit) and 409 (run already stepped) carry their reason
+        return JsonResponse(body, status=response.status_code)
+    start_id = body.get("start_id")
     if not isinstance(start_id, str) or not start_id:
         return JsonResponse(
             {"status": "error", "message": "Simülasyon sunucusuna ulaşılamadı."}, status=502
         )
     request.session["started"] = True
     request.session["start_id"] = start_id
-    return JsonResponse({"status": "ok", "started": True})
+    return JsonResponse({"status": "ok", "started": True, "reload": bool(body.get("reload"))})
+
+
+def api_budget(request):
+    """Change the running start's spend limit (only the visitor who started it)."""
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+    return _started_post(request, "/budget", {"budget_usd": _json_body(request).get("budget_usd")})
 
 
 def api_stop(request):
@@ -426,6 +370,10 @@ def home(request):
         # A reload resumes only if this visitor started it and the backend
         # (which locks again on restart) is still running.
         "started": bool(request.session.get("started") and status.get("started")),
+        # Start panel: the running resident set (None for a run outside the
+        # list) and the backend's ceiling for the spend limit
+        "base": status.get("base"),
+        "budget_max_usd": status.get("budget_max_usd", 20),
     }
     template = "home/home.html"
     return render(request, template, context)
