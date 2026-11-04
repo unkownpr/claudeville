@@ -371,7 +371,8 @@
 				headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
 				body: JSON.stringify({ target, text, name })
 			});
-			if (!r.ok) addPlayerLog("Sistem", "Mesaj iletilemedi");
+			if (r.status === 403) addPlayerLog("Sistem", "Mesaj için önce simülasyonu başlat");
+			else if (!r.ok) addPlayerLog("Sistem", "Mesaj iletilemedi");
 		} catch (err) {
 			addPlayerLog("Sistem", "Mesaj iletilemedi");
 		}

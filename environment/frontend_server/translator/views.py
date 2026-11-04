@@ -6,6 +6,7 @@ File: views.py
 """
 
 import datetime
+import hashlib
 import hmac
 import json
 import os
@@ -28,8 +29,14 @@ SIMULATE_TIMEOUT = (5, 1800)
 # Start gate: the sim makes no Claude call until a visitor enters this
 # password (env only, never in the repo). Unset/empty = start always refused.
 START_PASSWORD_ENV = "CLAUDEVILLE_START_PASSWORD"
-START_MAX_FAILS = 5
 START_WINDOW_S = 600
+START_MAX_FAILS = 5  # wrong passwords per client IP in the window
+START_MAX_FAILS_ALL = 30  # all IPs together: a client rotating fake IPs
+START_MAX_KEYS = 1000  # hard cap on tracked IPs (the global limit keeps it ~30)
+# The backend's /start answers with a start_id; it is sent on every call that
+# needs a started sim, so a cookie from before a restart or a stop is refused.
+START_ID_HEADER = "X-Start-Id"
+PLAYER_TEXT_MAX = 500
 # ip -> monotonic times of wrong passwords within START_WINDOW_S.
 # ponytail: in-memory, per process, forgotten on restart; enough for one
 # runserver process. Shared store (Redis/DB) only if it ever runs >1 worker.
@@ -38,27 +45,90 @@ _start_fails_lock = threading.Lock()
 
 
 def _client_ip(request):
-    # ponytail: first X-Forwarded-For value. Traefik replaces the header from
-    # untrusted clients, so behind it this is the visitor; without a proxy a
-    # client could rotate it, so the limit is only meaningful behind Traefik.
-    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
-    return forwarded.split(",")[0].strip() or request.META.get("REMOTE_ADDR", "")
+    # Cloudflare puts the visitor in CF-Connecting-IP. Without it REMOTE_ADDR is
+    # the proxy in front (Traefik), so visitors share one key. X-Forwarded-For
+    # is never used: its first value is whatever the client sent. A client that
+    # reaches the origin past Cloudflare can forge CF-Connecting-IP; the global
+    # limit (START_MAX_FAILS_ALL) still holds then.
+    cf = request.META.get("HTTP_CF_CONNECTING_IP", "").strip()
+    return cf or request.META.get("REMOTE_ADDR", "")
 
 
-def _recent_fails(ip, now):
-    """Wrong attempts of ip inside the window (drops expired ones). Hold the lock."""
-    fails = [t for t in _start_fails.get(ip, ()) if now - t < START_WINDOW_S]
-    if fails:
-        _start_fails[ip] = fails
-    else:
-        _start_fails.pop(ip, None)
-    return fails
+def _prune_fails(now):
+    """Drop failures older than the window and keys left empty. Hold the lock."""
+    for ip in list(_start_fails):
+        fails = [t for t in _start_fails[ip] if now - t < START_WINDOW_S]
+        if fails:
+            _start_fails[ip] = fails
+        else:
+            del _start_fails[ip]
+
+
+def _start_limited(ip, now):
+    """True if ip, or all IPs together, used up their wrong attempts. Hold the lock."""
+    _prune_fails(now)
+    total = sum(len(f) for f in _start_fails.values())
+    return len(_start_fails.get(ip, ())) >= START_MAX_FAILS or total >= START_MAX_FAILS_ALL
+
+
+def _record_fail(ip, now):
+    """Count a wrong password for ip. Hold the lock."""
+    _prune_fails(now)
+    if ip not in _start_fails and len(_start_fails) >= START_MAX_KEYS:
+        oldest = min(_start_fails, key=lambda k: _start_fails[k][-1])
+        del _start_fails[oldest]
+    _start_fails.setdefault(ip, []).append(now)
+
+
+def _same_secret(given, expected):
+    # Equal-length digests: compare_digest returns early on a length mismatch
+    a = hashlib.sha256(given.encode()).digest()
+    b = hashlib.sha256(expected.encode()).digest()
+    return hmac.compare_digest(a, b)
 
 
 def _locked_reply():
     return JsonResponse(
         {"status": "locked", "message": "Simülasyon başlatılmadı."}, status=403
     )
+
+
+def _started_post(request, path, payload=None, timeout=5):
+    """POST to the backend for a visitor who started the sim, with its start_id."""
+    if not request.session.get("started"):
+        return _locked_reply()
+    try:
+        response = requests.post(
+            f"{BACKEND_URL}{path}",
+            json=payload,
+            timeout=timeout,
+            headers={START_ID_HEADER: request.session.get("start_id", "")},
+        )
+    except requests.Timeout:
+        return JsonResponse({"error": "Backend timeout"}, status=504)
+    except requests.RequestException:
+        return JsonResponse({"error": "Backend not reachable"}, status=502)
+    if response.status_code == 403:
+        # Old start: the backend restarted or the sim was stopped meanwhile
+        request.session["started"] = False
+        request.session.pop("start_id", None)
+        return _locked_reply()
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return JsonResponse({"error": "Bad backend reply"}, status=502)
+    return JsonResponse(body, status=response.status_code)
+
+
+def _json_body(request):
+    """Request body as a dict ({} if missing or not a JSON object)."""
+    try:
+        data = json.loads(request.body or b"{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 # =============================================================================
@@ -96,16 +166,10 @@ def api_status(request):
 
 
 def api_save(request):
-    """Save simulation state via backend."""
+    """Save simulation state via backend (started visitors only: it writes all memory)."""
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
-
-    try:
-        response = requests.post(f"{BACKEND_URL}/save", timeout=30)
-        response.raise_for_status()
-        return JsonResponse(response.json())
-    except requests.RequestException as e:
-        return JsonResponse({"error": str(e)}, status=502)
+    return _started_post(request, "/save", timeout=30)
 
 
 def api_start(request):
@@ -115,7 +179,7 @@ def api_start(request):
 
     ip = _client_ip(request)
     with _start_fails_lock:
-        if len(_recent_fails(ip, time.monotonic())) >= START_MAX_FAILS:
+        if _start_limited(ip, time.monotonic()):
             return JsonResponse(
                 {"status": "limited", "message": "Çok fazla yanlış deneme. 10 dakika sonra tekrar dene."},
                 status=429,
@@ -126,27 +190,24 @@ def api_start(request):
         return JsonResponse(
             {"status": "disabled", "message": "Başlatma bu sunucuda kapalı."}, status=403
         )
-    try:
-        given = json.loads(request.body or b"{}").get("password", "")
-    except (ValueError, AttributeError):
-        given = ""
-    if not isinstance(given, str) or not hmac.compare_digest(
-        given.encode(), expected.encode()
-    ):
+    given = _json_body(request).get("password", "")
+    if not isinstance(given, str) or not _same_secret(given, expected):
         with _start_fails_lock:
-            _recent_fails(ip, time.monotonic())
-            _start_fails.setdefault(ip, []).append(time.monotonic())
+            _record_fail(ip, time.monotonic())
         return JsonResponse({"status": "denied", "message": "Parola yanlış."}, status=403)
 
     try:
         response = requests.post(f"{BACKEND_URL}/start", timeout=5)
         response.raise_for_status()
-    except requests.RequestException:
+        start_id = response.json().get("start_id")
+    except (requests.RequestException, ValueError, AttributeError):
+        start_id = None
+    if not isinstance(start_id, str) or not start_id:
         return JsonResponse(
             {"status": "error", "message": "Simülasyon sunucusuna ulaşılamadı."}, status=502
         )
-    request.session.cycle_key()
     request.session["started"] = True
+    request.session["start_id"] = start_id
     return JsonResponse({"status": "ok", "started": True})
 
 
@@ -154,52 +215,31 @@ def api_stop(request):
     """Lock the backend again (only a visitor who started it may stop it)."""
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
-    if not request.session.get("started"):
-        return _locked_reply()
-    request.session["started"] = False
-    try:
-        response = requests.post(f"{BACKEND_URL}/stop", timeout=5)
-        response.raise_for_status()
-    except requests.RequestException:
-        return JsonResponse(
-            {"status": "error", "message": "Simülasyon sunucusuna ulaşılamadı."}, status=502
-        )
-    return JsonResponse({"status": "ok", "started": False})
+    reply = _started_post(request, "/stop")
+    if request.session.get("started"):
+        request.session["started"] = False
+        request.session.pop("start_id", None)
+    return reply
 
 
 def api_simulate(request):
     """Request simulation steps from backend."""
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
-    if not request.session.get("started"):
-        return _locked_reply()
-
-    try:
-        data = json.loads(request.body) if request.body else {}
-        response = requests.post(
-            f"{BACKEND_URL}/simulate",
-            json=data,
-            timeout=SIMULATE_TIMEOUT,
-        )
-        response.raise_for_status()
-        return JsonResponse(response.json())
-    except requests.Timeout:
-        return JsonResponse({"error": "Simulation timeout"}, status=504)
-    except requests.RequestException as e:
-        return JsonResponse({"error": str(e)}, status=502)
+    return _started_post(request, "/simulate", _json_body(request), SIMULATE_TIMEOUT)
 
 
 def api_player_say(request):
-    """Pass a visitor's line to the backend."""
+    """Pass a visitor's line to the backend (started visitors only)."""
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
-    try:
-        response = requests.post(
-            f"{BACKEND_URL}/player_say", json=json.loads(request.body or b"{}"), timeout=5
-        )
-        return JsonResponse(response.json(), status=response.status_code)
-    except requests.RequestException as e:
-        return JsonResponse({"error": str(e)}, status=502)
+    if not request.session.get("started"):
+        return _locked_reply()
+    data = _json_body(request)
+    text = data.get("text")
+    if not isinstance(text, str) or len(text) > PLAYER_TEXT_MAX:
+        return JsonResponse({"error": f"text must be a string of at most {PLAYER_TEXT_MAX} characters"}, status=400)
+    return _started_post(request, "/player_say", data)
 
 
 def api_saves(request):

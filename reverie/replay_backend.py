@@ -98,6 +98,15 @@ def create_app(run_dir, start, loop=False, sim_delay=0.0):
             reply["message"] = "Replay finished"
         return jsonify(reply)
 
+    # Replay spends nothing, so the web start gate always opens here.
+    @app.route("/start", methods=["POST"])
+    def start():
+        return jsonify({"status": "ok", "started": True, "start_id": "replay"})
+
+    @app.route("/stop", methods=["POST"])
+    def stop():
+        return jsonify({"status": "ok", "started": False})
+
     @app.route("/save", methods=["POST"])
     def save():
         return jsonify({"status": "saved", "step": state["next"]})

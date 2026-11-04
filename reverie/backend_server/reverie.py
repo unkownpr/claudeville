@@ -8,10 +8,12 @@ Description: Main program for running generative agent simulations.
 
 import asyncio
 import datetime
+import hmac
 import json
 import math
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -203,6 +205,11 @@ BACKEND_PORT = 5000
 # Server mode (published deploy): no startup menu, no CLI; the process keeps
 # Flask up and saves after every web batch so a restart keeps the run.
 SERVE = os.environ.get("CLAUDEVILLE_SERVE") == "1"
+# Django sends the start_id it got from /start; a cookie from before a
+# restart or a stop carries an old one and is refused.
+START_ID_HEADER = "X-Start-Id"
+# Visitor lines waiting per persona; older ones drop (each is prompt text)
+PLAYER_INBOX_MAX = 5
 
 ##############################################################################
 #                                  REVERIE                                   #
@@ -213,6 +220,8 @@ class ReverieServer:
     # Web lock: /simulate runs no step (no Claude call) until Django, after a
     # correct start password, calls /start. CLI `run N` ignores it.
     started = False
+    # Random per web start (/start); None when unlocked without the web (tests)
+    start_id = None
 
     def __init__(self, fork_sim_code, sim_code):
         # FORKING FROM A PRIOR SIMULATION:
@@ -447,37 +456,69 @@ class ReverieServer:
         def _from_loopback():
             return request.remote_addr in ("127.0.0.1", "::1")
 
+        def _start_ok():
+            """Started, and the caller carries the current web start's id."""
+            if not self.started:
+                return False
+            if self.start_id is None:
+                return True
+            sent = request.headers.get(START_ID_HEADER, "")
+            return hmac.compare_digest(sent.encode(), self.start_id.encode())
+
+        def _locked():
+            return jsonify(
+                {
+                    "status": "locked",
+                    "current_step": self.step,
+                    "queued_movements": len(self._pending_movements),
+                }
+            ), 403
+
         @self.flask_app.route("/start", methods=["POST"])
         def handle_start():
             """Unlock /simulate. Only Django (same host) may call this."""
             if not _from_loopback():
                 return jsonify({"error": "forbidden"}), 403
+            # A second visitor with the password joins the running start
+            if not (self.started and self.start_id):
+                self.start_id = secrets.token_urlsafe(24)
             self.started = True
-            return jsonify({"status": "ok", "started": True})
+            return jsonify({"status": "ok", "started": True, "start_id": self.start_id})
 
         @self.flask_app.route("/stop", methods=["POST"])
         def handle_stop():
             """Lock /simulate again; a running batch finishes."""
             if not _from_loopback():
                 return jsonify({"error": "forbidden"}), 403
+            if not _start_ok():
+                return _locked()
             self.started = False
+            self.start_id = None
             return jsonify({"status": "ok", "started": False})
 
         @self.flask_app.route("/player_say", methods=["POST"])
         def handle_player_say():
             """A visitor (the player) says something to a persona: {target, text, name}."""
-            data = request.get_json() or {}
+            if not _start_ok():
+                return _locked()
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict):
+                data = {}
             persona = self.personas.get(data.get("target", ""))
             text = str(data.get("text", "")).strip()[:500]
             if persona is None or not text:
                 return jsonify({"error": "unknown target or empty text"}), 400
             name = str(data.get("name") or "Ziyaretçi").strip()[:40]
-            persona.scratch.player_inbox.append((name, text))
+            inbox = persona.scratch.player_inbox
+            inbox.append((name, text))
+            del inbox[:-PLAYER_INBOX_MAX]
             return jsonify({"status": "queued"})
 
         @self.flask_app.route("/save", methods=["POST"])
         def handle_save():
             """Save simulation state."""
+            if not _start_ok():
+                return _locked()
             self.save()
             return jsonify({"status": "saved", "step": self.step})
 
@@ -488,14 +529,14 @@ class ReverieServer:
             Request body: {"steps": N} where N is number of steps to simulate.
             Returns immediately after queueing the steps.
             """
-            if not self.started:
-                return jsonify(
-                    {
-                        "status": "locked",
-                        "current_step": self.step,
-                        "queued_movements": len(self._pending_movements),
-                    }
-                )
+            if not _start_ok():
+                return _locked()
+
+            data = request.get_json(silent=True)
+            num_steps = data.get("steps", 1) if isinstance(data, dict) else None
+            # bool is an int subclass: True must not mean one step
+            if type(num_steps) is not int or not 1 <= num_steps <= 10:
+                return jsonify({"error": "steps must be an integer 1..10"}), 400
 
             if over_budget():
                 return jsonify(
@@ -521,9 +562,6 @@ class ReverieServer:
 
             steps_run = 0
             try:
-                data = request.get_json() or {}
-                num_steps = min(data.get("steps", 1), 10)  # Cap at 10 steps per request
-
                 # Build environment data from current state
                 environment = {}
                 for persona_name in self.personas:

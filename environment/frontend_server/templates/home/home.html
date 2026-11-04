@@ -94,7 +94,7 @@
     {% for p_name, p_name_os in persona_names %}<option value="{{ p_name }}">{{ p_name }}</option>{% endfor %}
   </select>
   <form id="player-form" style="display:flex;gap:4px">
-    <input id="player-text" placeholder="Ne söylemek istersin?" style="flex:1;min-width:0">
+    <input id="player-text" maxlength="500" placeholder="Ne söylemek istersin?" style="flex:1;min-width:0">
     <button type="submit">Söyle</button>
   </form>
   <div id="player-log" style="max-height:180px;overflow:auto;margin-top:6px;line-height:1.4"></div>

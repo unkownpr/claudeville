@@ -14,6 +14,7 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from django.conf import settings
 from django.contrib import admin
 from django.urls import path, re_path
 from translator import views as translator_views
@@ -31,26 +32,32 @@ urlpatterns = [
     # Page views
     re_path(r"^$", translator_views.landing, name="landing"),
     re_path(r"^simulator_home$", translator_views.home, name="home"),
-    re_path(
-        r"^demo/(?P<sim_code>[\w-]+)/(?P<step>[\w-]+)/(?P<play_speed>[\w-]+)/$",
-        translator_views.demo,
-        name="demo",
-    ),
-    re_path(
-        r"^replay/(?P<sim_code>[\w-]+)/(?P<step>[\w-]+)/$",
-        translator_views.replay,
-        name="replay",
-    ),
-    re_path(
-        r"^replay_persona_state/(?P<sim_code>[\w-]+)/(?P<step>[\w-]+)/(?P<persona_name>[\w-]+)/$",
-        translator_views.replay_persona_state,
-        name="replay_persona_state",
-    ),
-    re_path(r"^path_tester/$", translator_views.path_tester, name="path_tester"),
-    re_path(
-        r"^path_tester_update/$",
-        translator_views.path_tester_update,
-        name="path_tester_update",
-    ),
-    path("admin/", admin.site.urls),
 ]
+
+# Development tools: unauthenticated, they dump persona memory (replay, demo,
+# persona state) or write files (path tester). Gone (404) when DEBUG=0.
+if settings.DEBUG:
+    urlpatterns += [
+        re_path(
+            r"^demo/(?P<sim_code>[\w-]+)/(?P<step>[\w-]+)/(?P<play_speed>[\w-]+)/$",
+            translator_views.demo,
+            name="demo",
+        ),
+        re_path(
+            r"^replay/(?P<sim_code>[\w-]+)/(?P<step>[\w-]+)/$",
+            translator_views.replay,
+            name="replay",
+        ),
+        re_path(
+            r"^replay_persona_state/(?P<sim_code>[\w-]+)/(?P<step>[\w-]+)/(?P<persona_name>[\w-]+)/$",
+            translator_views.replay_persona_state,
+            name="replay_persona_state",
+        ),
+        re_path(r"^path_tester/$", translator_views.path_tester, name="path_tester"),
+        re_path(
+            r"^path_tester_update/$",
+            translator_views.path_tester_update,
+            name="path_tester_update",
+        ),
+        path("admin/", admin.site.urls),
+    ]
