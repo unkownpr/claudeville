@@ -234,6 +234,10 @@ def valid_budget(value) -> bool:
         and math.isfinite(value)
         and BUDGET_MIN_USD <= value <= budget_max_usd()
     )
+# Sim time as in meta.json and the movement files
+TIME_FMT = "%B %d, %Y, %H:%M:%S"
+# A shorter stretch of everyone asleep is stepped through (ReverieServer._night_skip_to)
+NIGHT_SKIP_MIN = datetime.timedelta(minutes=10)
 
 ##############################################################################
 #                                  REVERIE                                   #
@@ -683,6 +687,7 @@ class ReverieServer:
                 )
 
             steps_run = 0
+            skipped = None
             try:
                 # Build environment data from current state
                 environment = {}
@@ -706,21 +711,27 @@ class ReverieServer:
                         )
                     # Print step header like CLI does
                     cli.print_step_start(self.step, self.curr_time)
-                    self._process_step_unlocked({"environment": environment})
+                    moved = self._process_step_unlocked({"environment": environment})
                     steps_run += 1
+                    # A night skipped in this batch (two around midnight: one span)
+                    meta = moved.get("meta") if isinstance(moved, dict) else None
+                    skip = meta.get("skipped_night") if isinstance(meta, dict) else None
+                    if skip:
+                        skipped = {"from": (skipped or skip)["from"], "to": skip["to"]}
                     # Update environment for next step
                     for persona_name in self.personas:
                         tile = self.personas_tile[persona_name]
                         environment[persona_name] = {"x": tile[0], "y": tile[1]}
 
-                return jsonify(
-                    {
-                        "status": "ok",
-                        "steps_run": steps_run,
-                        "current_step": self.step,
-                        "queued_movements": len(self._pending_movements),
-                    }
-                )
+                reply = {
+                    "status": "ok",
+                    "steps_run": steps_run,
+                    "current_step": self.step,
+                    "queued_movements": len(self._pending_movements),
+                }
+                if skipped:
+                    reply["skipped_night"] = skipped
+                return jsonify(reply)
             finally:
                 try:
                     if SERVE and steps_run:
@@ -835,6 +846,11 @@ class ReverieServer:
                     None,
                 )
                 self.maze.remove_event_from_tile(blank, new_tile)
+
+        # Everyone asleep in the night: one step to just before the first wake-up
+        wake = self._night_skip_to()
+        if wake:
+            return self._skip_night(wake)
 
         # Run cognitive pipeline for all personas
         movements = {"persona": {}, "meta": {}}
@@ -997,6 +1013,10 @@ class ReverieServer:
             for group_id, group in self.active_conversations.items()
         }
 
+        return self._end_step(movements)
+
+    def _end_step(self, movements):
+        """Record the step (movement file), advance step and clock, queue it."""
         # Per-step record on disk (replay and reverie/yasam_olc.py read it)
         for name, persona in self.personas.items():
             if name in movements["persona"]:
@@ -1020,6 +1040,89 @@ class ReverieServer:
             self._pending_movements.append(movements)
 
         return movements
+
+    def _night_skip_to(self):
+        """The time of the step after a night skip, or None: this step runs as usual.
+
+        Everyone asleep in the night (Persona._night_goes_on: until it ends only a
+        critical need or a visitor's message asks), nobody talking, no visitor's line
+        waiting. The skip ends at the first of: someone's night ends (the wake-up hour),
+        a need turns critical (needs.critical_in), a whole hour at which someone is no
+        longer asleep (is_asleep may read the sleep hours), midnight (the new day's plan,
+        compaction and dream run in that step's Persona.move). That step runs as usual.
+        A night was ~2880 steps of 10 s with no Claude call ("Gece herkes uyuduğunda
+        hemen sabah olsun").
+        """
+        now, sec = getattr(self, "curr_time", None), getattr(self, "sec_per_step", None)
+        if not self.personas or not now or not sec or getattr(self, "active_conversations", None):
+            return None
+        ends = [datetime.datetime.combine(now.date() + datetime.timedelta(days=1),
+                                          datetime.time())]
+        for persona in self.personas.values():
+            s = persona.scratch
+            night = getattr(persona, "_night_goes_on", None)
+            last = getattr(s, "curr_time", None)
+            if (not callable(night) or not last or last.date() != now.date()
+                    or getattr(s, "player_inbox", None) or getattr(s, "player_heard", None)
+                    or getattr(s, "chatting_with", None) or not night()):
+                return None
+            ends.append(s.act_start_time + datetime.timedelta(minutes=s.act_duration))
+            minutes = needs.critical_in(s)
+            if minutes is not None:
+                ends.append((s.needs_time or s.curr_time) + datetime.timedelta(minutes=minutes))
+        end = min(ends)
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        for when in [now] + [hour + datetime.timedelta(hours=h) for h in range(1, 25)]:
+            if when >= end:
+                break
+            if not all(self._asleep_at(p.scratch, when) for p in self.personas.values()):
+                end = when
+                break
+        steps = math.ceil((end - now).total_seconds() / sec - 1e-6)
+        wake = now + datetime.timedelta(seconds=steps * sec)
+        return wake if steps >= 2 and wake - now >= NIGHT_SKIP_MIN else None
+
+    @staticmethod
+    def _asleep_at(scratch, when):
+        saved, scratch.curr_time = scratch.curr_time, when
+        try:
+            return needs.is_asleep(scratch)
+        finally:
+            scratch.curr_time = saved
+
+    def _skip_night(self, wake):
+        """One step for the skipped night, recorded at the step before `wake` (everyone
+        still asleep there): needs move on as in sleep (needs.update), nobody is asked."""
+        start = self.curr_time
+        self.curr_time = wake - datetime.timedelta(seconds=self.sec_per_step)
+        movements = {"persona": {}, "meta": {}}
+        for name, persona in self.personas.items():
+            s = persona.scratch
+            if s.needs_time is None:
+                s.needs_time = s.curr_time
+            s.curr_time = self.curr_time  # same date: the new-day check is not taken
+            needs.update(s)
+            movements["persona"][name] = {
+                "movement": self.personas_tile[name],
+                "pronunciatio": s.act_pronunciatio or "😴",
+                "description": f"{s.act_description or ''} @ {s.act_address or ''}",
+                "chat": None,
+                "had_action": False,
+                "mood": emotions.mood(persona),
+                "money": round(s.money),
+                "player_reply": self._take_player_reply(name),
+            }
+        skipped = {"from": start.strftime(TIME_FMT), "to": wake.strftime(TIME_FMT)}
+        movements["meta"] = {
+            "curr_time": self.curr_time.strftime(TIME_FMT),
+            "step": self.step,
+            "had_new_action": False,
+            "active_personas": [],
+            "conversations": {},
+            "skipped_night": skipped,
+        }
+        cli.print_info(f"Gece atlandı: {start:%H:%M} → {wake:%H:%M}")
+        return self._end_step(movements)
 
     def _detect_new_encounters(self) -> list[tuple[str, str]]:
         """
