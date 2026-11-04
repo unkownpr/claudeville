@@ -934,6 +934,7 @@ def build_step_prompt(
                + tuple(_promise_lines(scratch)) + tuple(_appointment_lines(persona))
                + tuple(_unasked_plan_lines(persona)) + tuple(_unbooked_plan_lines(persona))
                + tuple(_plan_slot_lines(persona)) + tuple(_hedged_hour_lines(persona))
+               + tuple(_invite_lines(persona))
                + tuple(_debt_lines(persona, conversation_context))
                + tuple(_done_chore_lines(scratch))
                + tuple(_evening_lines(persona))
@@ -980,8 +981,12 @@ yourself - you do not know this person unless they tell you who they are.
     # An owner sees who sits unserved, not "IN SIGHT (~8 tiles)": Maria waited
     # 27 minutes while Isabella "waited for Maria to come". The guest's own
     # activity stays listed next to it (in_room puts them in close_personas).
+    # ... and an open order is seen wherever the guest is in her building: run 29, 17:22-17:41
+    # Klaus's "yemeğini bekliyor" on the cafe bathroom's tile, 4-6 tiles off, was no line in
+    # her prompt and she set tables for the party (hakem-kosu29 #2)
+    in_building = in_room | set(getattr(persona, "_in_building", None) or [])
     waiting = [(guest, since) for guest, since in money.unserved(scratch)
-               if guest in in_room and scratch.curr_time]
+               if guest in in_building and scratch.curr_time]
     guests = money.guests_here(scratch)
     # A guest's caption eating what nobody served reads as waiting for it, also on the
     # step it was decided (run 17: "Sandviçi sen aldın ya" for a sandwich never served)
@@ -1008,7 +1013,7 @@ yourself - you do not know this person unless they tell you who they are.
     # takes it as ordered): run 22, Maria's 11:13 lunch slot with only a coffee served, 34
     # minutes and "Yemeğin tam önünde" (the unserved notes below are for nothing served)
     waiting_for = sorted(guest for guest, entry in guests.items()
-                         if entry.get("held_caption") and guest in in_room
+                         if entry.get("held_caption") and guest in in_building
                          and guest not in {g for g, _ in waiting})
     for guest in waiting_for:
         entry = guests[guest]
@@ -1038,6 +1043,15 @@ yourself - you do not know this person unless they tell you who they are.
             nearby_lines.append(f"- {_first(guest)} {_at_clock(asked)} "
                                 f"{_order_thing(guests[guest])} istedi, masasında bekliyor; "
                                 "bunu ona henüz servis etmedin.")
+            continue
+        # Talked since they came: run 28, 16:55:30 "Maria, geldin de haberim yoktu!" four
+        # minutes after a five-line talk at her table (hakem-kosu28 #4)
+        talk = emotions.last_talk(persona, guest)
+        if talk and talk >= since:
+            nearby_lines.append(
+                f"- {guest} {_at_clock(since)} geldi ve masada oturuyor; {_at_clock(talk)} "
+                "onunla konuştunuz, yeni gelmiş değil. Ona henüz servis etmedin."
+                f"{_rough_wait(since, scratch.curr_time)}")
             continue
         # A rough wait, not a counter: "Dört dakikadır oturuyorsun" (run 16) was the clock
         minutes = (scratch.curr_time - since).total_seconds() / 60
@@ -3690,6 +3704,30 @@ def _booked(scratch, name, now) -> bool:
                for a in getattr(scratch, "appointments", None) or [])
 
 
+def _invite_lines(persona: Persona) -> list[str]:
+    """ "Klaus: bugün 10:53'te davet ettin, cevabı '...' (kabul etti); tekrar davet etme."
+    for each of today's invitations (scratch.invites), whatever TODAY SO FAR still shows (its
+    last TODAY_LINES). Run 28: Klaus accepted at 10:54 and 12:08, and Isabella invited him
+    again at 18:02, the 10:53 one long gone from TODAY SO FAR (hakem-kosu28 #4)."""
+    s = persona.scratch
+    now = getattr(s, "curr_time", None)
+    if not now:
+        return []
+    out = []
+    invites = getattr(s, "invites", None) or {}
+    for who, inv in sorted(invites.items(), key=lambda x: x[1].get("at") or now):
+        when = inv.get("at")
+        if not when or when.date() != now.date() or when > now:
+            continue
+        reply, answer = inv.get("reply"), inv.get("answer")
+        said = (f"cevabı '{_short(reply, 60)}'" + (f" ({answer})" if answer else "")
+                if reply else "henüz cevap vermedi")
+        tail = ("kesin değil, yine sorabilirsin" if _hedged_reply(s, who, now)
+                else "tekrar davet etme")
+        out.append(f"{_first(who)}: bugün {_at_clock(when)} davet ettin, {said}; {tail}.")
+    return out
+
+
 def _hedged_reply(scratch, name, now) -> str:
     """Their hedge ("bu akşam bakarım") to our invitation today, else ''."""
     inv = (getattr(scratch, "invites", None) or {}).get(name) or {}
@@ -3836,6 +3874,32 @@ def _evening_reply(persona, place, now):
 # on both sides: told when they meet before it, from PLAN_SLOT_AHEAD before it and again
 # HEDGED_AGAIN after it while they have not come (the waiting side), until HEDGED_LATE.
 HOUR_RE = re.compile(r"\b([01]?\d|2[0-3])[:.]([0-5]\d)\b")
+# ... and a day part said as the hour: run 29, 10:31:40 "öğlen Hobbs'ta bakarız" was no hour
+# (hakem-kosu29 #7). Not "öğlene kadar" (until noon) nor "öğle yemeği" (the meal), nor in a
+# sentence of another day ("yarın akşam beşten yediye kadar parti var": run logs had 40 such
+# invitations) or with a clock hour of its own ("akşam beşte").
+WORD_HOURS = {"öğleden sonra": (14, 0), "akşamüstü": (17, 0), "akşam üstü": (17, 0),
+              "öğleyin": (12, 0), "öğlen": (12, 0), "öğle": (12, 0), "akşam": (19, 0)}
+WORD_HOUR_RE = re.compile(r"\b(öğleden sonra|akşam ?üstü|öğleyin|öğlen|öğle|akşam)"
+                          r"(?:[ae]|ki|leyin)?\b(?!\s+(?:kadar|yeme))", re.I)
+
+
+def _named_hour(text, now):
+    """The hour `text` names (HOUR_RE, else WORD_HOURS) today, or None."""
+    from persona.persona import APPOINTMENT_RE, LATER_DAY_RE, PAST_DAY_RE
+
+    hour = HOUR_RE.search(str(text))
+    if hour:
+        h, m = int(hour.group(1)), int(hour.group(2))
+    else:
+        word = next((w for w in (WORD_HOUR_RE.search(x) for x in re.findall(
+            r"[^.!?]+[.!?]*", str(text)) if not (LATER_DAY_RE.search(x) or PAST_DAY_RE.search(x)
+                                              or APPOINTMENT_RE.search(x) or re.search(r"\d", x)))
+                     if w), None)
+        if not word:
+            return None
+        h, m = WORD_HOURS[" ".join(word.group(1).lower().split())]
+    return now.replace(hour=h, minute=m, second=0, microsecond=0)
 HEDGED_AGAIN = datetime.timedelta(minutes=20)
 HEDGED_LATE = datetime.timedelta(minutes=60)
 
@@ -3865,24 +3929,31 @@ def _hedged_hours(persona, now) -> list[dict]:
         for i, line in enumerate(lines):
             if not isinstance(line, (list, tuple)) or len(line) < 2:
                 continue
-            hour = HOUR_RE.search(str(line[1]))
-            if not hour:
+            at = _named_hour(line[1], now)
+            if not at:
                 continue
-            at = now.replace(hour=int(hour.group(1)), minute=int(hour.group(2)), second=0,
-                             microsecond=0)
             reply = next((x for x in lines[i + 1:] if isinstance(x, (list, tuple))
                           and len(x) >= 2 and x[0] != line[0]), None)
-            if at in named or reply is None or me not in (line[0], reply[0]):
+            # The hour hedged by the one naming it ("öğlen Hobbs'ta bakarız", run 29): with
+            # whom they talk, the reply's speaker or the last line's before it
+            own = _hedge_clause(line[1])
+            partner = reply or (next((x for x in reversed(lines[:i])
+                                      if isinstance(x, (list, tuple)) and len(x) >= 2
+                                      and x[0] != line[0]), None) if own else None)
+            if at in named or partner is None or me not in (line[0], partner[0]):
                 continue
             named.add(at)
-            other = reply[0] if line[0] == me else line[0]
+            other = partner[0] if line[0] == me else line[0]
             if (other, at) in decided:
                 continue
             decided.add((other, at))
-            said = _hedge_clause(reply[1])
+            said = _hedge_clause(reply[1]) if reply else ""
             if said:
                 out.append({"at": at, "with": other, "by_me": line[0] == me,
                             "hedge": said, "when": started})
+            elif own:
+                out.append({"at": at, "with": other, "by_me": line[0] != me,
+                            "hedge": own, "when": started})
     return out
 
 
@@ -4046,7 +4117,7 @@ def _whereabouts_text(persona: Persona) -> str:
 # owner's closing slot is over, the undone goals come first; alone for COMPANY_ALONE and
 # before COMPANY_UNTIL, who is awake is said, once in COMPANY_ALONE.
 EVENING_GOALS_HOUR = 18
-COMPANY_UNTIL = (21, 30)
+COMPANY_UNTIL = emotions.COMPANY_UNTIL
 COMPANY_ALONE = datetime.timedelta(hours=1)
 CLOSING_RE = re.compile(r"kapat|kapanış|\bclos(e|es|ing)\b", re.I)
 CLOSING_PLACE_RE = re.compile(r"kafe|cafe|dükk[âa]n|mağaza|shop|store|\bpub\b|bar\b", re.I)
@@ -4106,8 +4177,9 @@ def _company_lines(persona: Persona, present) -> list[str]:
     s = persona.scratch
     now = getattr(s, "curr_time", None)
     if not now or not _evening_free(s) or (now.hour, now.minute) >= COMPANY_UNTIL \
-            or present or getattr(s, "chatting_with", None) or needs.is_asleep(s):
-        return []
+            or present or getattr(s, "chatting_with", None) or needs.is_asleep(s) \
+            or emotions.company_urged(persona):
+        return []  # an urge named the neighbours within the hour (emotions._company_urge)
     for last in (getattr(persona, "_last_line_at", None),
                  getattr(persona, "_company_told", None)):
         if last and last <= now and now - last < COMPANY_ALONE:
@@ -4515,10 +4587,20 @@ SAID_DONE_KEPT = 10
 # One-off chores a plan repeats: (thing, the doing verbs). Matched with the verb, so
 # "kek hamurunu fırına veriyor" is not "kek hamurunu hazırlıyor"; recurring work
 # (serving, reading, studying) is not here.
+# Run 28: dough at 06:59, then "kurabiye hazırlıyor" 10:47, 12:11, 14:08, 17:51 and the line
+# never fired (hakem-kosu28 #3). The thing baked (BAKED_RE) is the noun right before its
+# verb: not "kurabiye tepsilerini hazırlıyor" (trays), "hazırladığı kurabiyeleri tepsilere
+# dizip fırına veriyor" (the oven step), "fırından çıkan kurabiyeleri" nor watching it
+# ("Isabella'nın kurabiye hazırlığını izliyor", run logs).
+BAKED_RE = re.compile(r"\b(kurabiye|kek|pasta|cookie|cake|muffin)(?:ler|lar|s)?"
+                      r"(?:i|ı|yi|yı|ni|nı)?\s+(?:hazırl(?!ığ)|pişir|yap(?!ış)|fırınla)"
+                      r"|\bbak(?:e|es|ing)\s+(?:some\s+|the\s+)?(cookie|cake|muffin)", re.I)
 DONE_CHORES = (
     (re.compile(r"hamur|batter|dough", re.I),
      re.compile(r"hazırl|yap(ıyor|ıp|mak|ar)|karıştır|çırp|yoğur|\bmix|prepar|\bmak(e|ing)",
                 re.I)),
+    # Run 28: the thing baked, not only its dough (_chore counts it with the dough)
+    (BAKED_RE, re.compile(r"hazırl|pişir|yap(ıyor|ıp|mak|ar)|fırınla|\bbak(e|es|ing)\b", re.I)),
     (re.compile(r"süsle|süsl|dekor|decorat", re.I),
      re.compile(r"süsl|dekore|decorat|\bas(ıyor|ıp|mak|ar)\b|\btak(ıyor|ıp|mak|ar)\b", re.I)),
     (re.compile(r"davetiye|invitation", re.I),
@@ -4739,6 +4821,9 @@ def _already_done(scratch, task) -> str:
 
 
 CHORE_LINES = 4  # chores done today said in the step prompt, the latest
+# Run 28: a fifth cookie batch was told "üçüncü kez" (hakem-kosu28 #3)
+_ORDINALS = {3: "üçüncü", 4: "dördüncü", 5: "beşinci", 6: "altıncı", 7: "yedinci",
+             8: "sekizinci", 9: "dokuzuncu", 10: "onuncu"}
 _CHORE_PLAIN = {"bir", "bu", "şu", "o", "kısa", "uzun", "yeni", "biraz", "a", "an", "the"}
 
 
@@ -4747,6 +4832,8 @@ def _chore(what):
     for i, (thing, verb) in enumerate(DONE_CHORES):
         m = thing.search(what)
         if m and verb.search(what) and not _NOT_DONE_RE.search(what):
+            if thing is BAKED_RE:  # cookies baked are their dough's chore ("kurabiye hamuru")
+                return 0, thing, verb, (m.group(1) or m.group(2)).lower()[:4]
             before = re.findall(r"\w+", what[:m.start()])
             word = before[-1].lower() if before else ""
             return i, thing, verb, "" if word in _CHORE_PLAIN else word[:4]
@@ -4787,7 +4874,8 @@ def _done_chore_lines(scratch) -> list[str]:
             f", {_at_clock(t)} yine yaptın" for t, _ in done[1:])
         line = f'Bugün {times}: "{_short(done[-1][1], 70)}".'
         if len(done) >= 2:
-            line += (" Bir daha yaparsan bu üçüncü kez olur; bitmiş işi yeniden yapma, "
+            nth = _ORDINALS.get(len(done) + 1, f"{len(done) + 1}.")
+            line += (f" Bir daha yaparsan bu {nth} kez olur; bitmiş işi yeniden yapma, "
                      "gerekmiyorsa başka bir şeye geç.")
         out.append(line)
     return out

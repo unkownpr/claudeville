@@ -19,6 +19,7 @@ from persona.needs import (
     WATER_WORDS,
     _on_site,
     after_walk,
+    toilet_trip,
     fed_served,
     hunger_kind,
     is_travel,
@@ -173,6 +174,9 @@ NOT_SERVED_YET_RE = re.compile(
     r"|\bşimdi\b|\bhemen\b|\bgel(ir|iyor)\b|getirem|getirmem|getirmedi"
     # The aorist is a promise too: "Maria, kekten bir dilim getiririm." billed 20 TL
     r"|getirir(im|iz)\b"
+    # ... and any handing verb's: "Yiyecek için de bir kurabiye çıkarırım, ..., bugünkü
+    # ikramdan" served and fed Klaus at 11:01:10 (run 28, hakem-kosu28 #5)
+    r"|\b(çıkar|ver|koy|yap|ısıt|pişir|uzat|götür)(ır|ir|ar|er|ur|ür)(ım|im|ız|iz|um|üm)\b"
     # "Maria gelirse ona da bir kahve hazır ederim" billed Klaus (inceleme-b18 #7)
     r"|\bhazır eder(im|iz)\b|\bhazırlar(ım|ız)\b"
     # Still to wait: "Bir dakika sabret", "biraz bekle" (not "beklettiğim için")
@@ -270,7 +274,19 @@ ON_ME_RE = re.compile(rf"(?:{FOOD_THING_RE.pattern})\w*(?:\s+(?:de|da))?\s+bende
                       r"(?:\s+olsun)?(?=\s*(?:[.!,;]|$))", re.I)
 TASTE_RE = re.compile(r"tadına bak", re.I)
 PRIZE_RE = re.compile(r"\bödül(?!lendir)", re.I)
-LATER_TREAT_RE = re.compile(r"\byarın|dahaki|başka (sefer|zaman)|haftaya", re.I)
+# Not "yarınki" (tomorrow's): "yarınkilerden değil, bugünkü ikramdan" is today's (run 28)
+LATER_TREAT_RE = re.compile(r"\byarın(?!k[iı])|dahaki|başka (sefer|zaman)|haftaya", re.I)
+# The owner says a thing is not there yet: run 28, Klaus's counter take at 11:05:20 was fed
+# while "Fırında değil, hamuru yeni yoğuruyorum" (11:14:50) and "Kurabiye hâlâ fırında mı?"
+# were the talk (hakem-kosu28 #5). Per part of a sentence; a part naming no food but the
+# baking is about a baked thing (a snack). A take of that kind is no take until the owner
+# says it is ready or serves it (or NOT_READY_KEPT): not fed, not billed.
+NOT_READY_RE = re.compile(
+    r"\bhenüz\s+(?:yok|pişmedi|hazır değil|çıkmadı|olmadı)\b|\bpişmedi\b|\bhazır değil\b"
+    r"|\bfırında\b|fırından\s+(?:henüz\s+|daha\s+)?çıkmadı|\bhamur\w*\s+(?:yeni|daha|henüz)\b"
+    r"|\byoğuruyorum\b", re.I)
+BAKING_RE = re.compile(r"hamur|fırın|yoğur|pişir|pişm", re.I)
+NOT_READY_KEPT = datetime.timedelta(minutes=45)
 
 # Getting ready for work, checking things or walking there is not paid work
 # (Maria's Twitch wage ran while she set up, walked and went to the toilet).
@@ -555,14 +571,19 @@ def _unpromised(clause, handed=False):
                                    or (handed and WITH_IT_RE.search(part))
                                    or (SERVE_RE.search(part) and not GIFT_RE.search(part)))
                   for part, promise in parts)
-    kept = []
+    kept, thing_promised = [], False
     for part, promise in parts:
         if promise:
             if not FOOD_THING_RE.search(part) \
                     and (not handing or THING_PROMISE_RE.search(part)):
                 return ""
+            thing_promised = True
             continue
         kept.append(part)
+    # With no handover and no thing of its own, the rest is about the promised thing:
+    # "bir kurabiye çıkarırım, yarınkilerden değil, bugünkü ikramdan" (run 28, 11:01:10)
+    if thing_promised and not handing and not any(FOOD_THING_RE.search(p) for p in kept):
+        return ""
     return ", ".join(p for p in kept if p.strip())
 
 
@@ -651,6 +672,7 @@ def served(scratch, text, to=None, owners=None):
     """
     owners = OWNERS if owners is None else owners
     _note_price(scratch, text, to, owners)
+    _note_not_ready(scratch, text, owners)
     _note_ready(scratch, text, to, owners)
     _note_treat(scratch, text, to, owners)
     action = getattr(scratch, "act_description", None)
@@ -676,8 +698,8 @@ def served(scratch, text, to=None, owners=None):
                 # Every food FOOD_THING_RE serves is one _things classes (one vocabulary,
                 # test_every_food_word_is_a_thing_and_classed): a named pasta never falls
                 # back to the paid coffee (run 19)
-                whats = _things(clause) or _things(entry.get("order")) \
-                    or _things(entry.get("came_for"))
+                whats = _things(clause) or _vessel_things(clause) \
+                    or _things(entry.get("order")) or _things(entry.get("came_for"))
                 if not whats:
                     print(f"  🧾 {scratch.name} -> {guest}: serving names nothing, "
                           "not billed", flush=True)
@@ -689,6 +711,20 @@ def _foods_named(text):
     """The food or drink words a text names (FOOD_THING_RE, not the vessels)."""
     found = [m.group(0).lower() for m in FOOD_THING_RE.finditer(text or "")]
     return [f for f in found if f not in _VESSELS]
+
+
+# A cup names its drink when nothing else is named: run 29, 11:17 "Buyur, ikinci fincanın
+# kefaretini ödedin" served Klaus's lunch order free (the treat "ikinci fincanı bedava")
+# and the coffee carried over was billed 25 TL; the toast at 11:24 was free
+# (hakem-kosu29 #4). A plate names no one thing.
+CUP_RE = re.compile(r"\bfincan", re.I)
+GLASS_RE = re.compile(r"\bbarda[kğ]", re.I)
+
+
+def _vessel_things(text):
+    """["coffee"] for a cup, ["a drink"] for a glass, else []."""
+    return ["coffee"] if CUP_RE.search(text or "") else \
+        ["a drink"] if GLASS_RE.search(text or "") else []
 
 
 def _clauses_for(guest, clauses, guests):
@@ -732,8 +768,42 @@ def _note_ready(scratch, text, to, owners):
             named = [g for g in guests if _named_in(g, [clause])]
             for guest in named or [g for g in guests if g in str(to or "")]:
                 guests[guest]["ready"] = whats
+                for what in whats:
+                    (guests[guest].get("not_ready") or {}).pop(_kind_of(what), None)
                 if permit:
                     guests[guest]["permit"] = True
+
+
+def _note_not_ready(scratch, text, owners):
+    """The owner says a thing is not there yet (NOT_READY_RE) in her place: each guest
+    there gets entry["not_ready"][kind] = now (a counter take of it is no take)."""
+    now = getattr(scratch, "curr_time", None)
+    address = getattr(scratch, "act_address", None) or ""
+    if not now or not text:
+        return
+    kinds = set()
+    for sentence in _SENTENCE_RE.split(text):
+        if sentence.rstrip().endswith("?"):
+            continue
+        for part in _PART_RE.split(sentence):
+            if not NOT_READY_RE.search(part):
+                continue
+            named = _things(part) if _foods_named(part) else []
+            kinds |= {_kind_of(w) for w in named} or ({"snack"} if BAKING_RE.search(part)
+                                                       else set())
+    if not kinds:
+        return
+    for place, owner in owners.items():
+        if owner != scratch.name or place not in address:
+            continue
+        for entry in (_guests.get(place) or {}).values():
+            entry.setdefault("not_ready", {}).update({kind: now for kind in kinds})
+
+
+def _not_ready(entry, kind, now):
+    """The owner said `kind` is not there yet (_note_not_ready) within NOT_READY_KEPT."""
+    at = ((entry or {}).get("not_ready") or {}).get(kind)
+    return bool(at and now and datetime.timedelta(0) <= now - at <= NOT_READY_KEPT)
 
 
 def _note_treat(scratch, text, to, owners):
@@ -760,7 +830,8 @@ def _note_treat(scratch, text, to, owners):
                         or PRIZE_RE.search(sentence))
             if not (firm or TASTE_RE.search(sentence)) or LATER_TREAT_RE.search(sentence):
                 continue
-            kinds = {_kind_of(w) for w in _things(sentence)} if _foods_named(sentence) else set()
+            kinds = {_kind_of(w) for w in (_things(sentence) if _foods_named(sentence)
+                                            else _vessel_things(sentence))}
             named = [g for g in guests if _named_in(g, [sentence])]
             for guest in named or [g for g in guests if g in str(to or "")]:
                 entry = guests[guest]
@@ -819,6 +890,8 @@ def _serve(owner, guest, entry, whats, gift, text, place):
         if not _handed_again(owner, guest, entry, whats, text):
             return  # served again (after a compaction): nothing new, no second bill
         again = True
+    for what in whats:
+        (entry.get("not_ready") or {}).pop(_kind_of(what), None)
     free = _treated(entry, now, whats)
     free = (set(whats) if gift else set()) if free is None else free
     gift = set(whats) <= free
@@ -835,8 +908,9 @@ def _serve(owner, guest, entry, whats, gift, text, place):
             # A second one handed over is eaten too: run 24 13:47, "tezgah arkasından bir
             # kurabiye alıp Maria'ya uzatıyor" after the 11:48 cookie fed nobody and
             # "kurabiyesini bitirip" relieved nothing (hakem-kosu24 #5). And it is a sale:
-            # run 26, the cookie two hours after the first was billed 0 (hakem-kosu26 #7)
-            kinds = {_kind_of(w) for w in whats} & {"meal", "snack"}
+            # run 26, the cookie two hours after the first was billed 0 (hakem-kosu26 #7);
+            # a second coffee too (run 28, Maria's 17:49 after 17:03, hakem-kosu28 #5)
+            kinds = {_kind_of(w) for w in whats} & AGAIN_KINDS
             for kind in kinds:
                 what = next(w for w in whats if _kind_of(w) == kind)
                 if what not in new and what not in free:
@@ -854,12 +928,15 @@ def _note_had(entry, whats, now):
             had[_kind_of(what)] = now
 
 
+AGAIN_KINDS = {"meal", "snack", "drink"}  # what is had again a sitting later (_handed_again)
+
+
 def _handed_again(owner, guest, entry, whats, text):
-    """Another food handed over to a guest who had it this visit: a new serving (not
-    billed) when the owner's words are new and the last serving was a sitting ago
+    """Another food or drink handed over to a guest who had it this visit: a new serving
+    (not billed) when the owner's words are new and the last serving was a sitting ago
     (needs.MEAL_GAP_MIN). The same action on every step, or a compaction's repeat of the
     line, is the same serving."""
-    kinds = {_kind_of(w) for w in whats} & {"meal", "snack"}
+    kinds = {_kind_of(w) for w in whats} & AGAIN_KINDS
     if not kinds:
         return False
     # The last of these kinds the guest got, served or taken at the counter (_note_had)
@@ -1156,8 +1233,9 @@ def may_eat(scratch, kind, action=None, owners=None):
         return True
     action = getattr(scratch, "act_description", None) if action is None else action
     entry = (_guests.get(place) or {}).get(scratch.name)
-    if _counter_take((action or "").lower(), kind, entry) or kind in _paid(scratch) \
-            or BROUGHT_RE.search(action or ""):
+    taken = _counter_take((action or "").lower(), kind, entry) \
+        and not _not_ready(entry, kind, getattr(scratch, "curr_time", None))
+    if taken or kind in _paid(scratch) or BROUGHT_RE.search(action or ""):
         return True  # paid this visit (served, whatever the entry says now), or brought
     # What was served, or anything with a served meal ("a meal comes with its drink"). A
     # served snack is no coffee: a counter cookie let an unserved drink through (B27a)
@@ -1237,6 +1315,11 @@ def _hold_caption(scratch, guest, owners):
     if held and (is_travel(scratch.act_description or "") or not _on_site(scratch)):
         return  # a walk in between: the wait comes back on arrival (inceleme-b20 #6)
     guest.pop("held_caption", None)
+    if toilet_trip(scratch.act_description or "", getattr(scratch, "act_address", None) or ""):
+        # The toilet first: run 29, 17:22 "Hobbs Cafe'ye yürüyor, orada yemek yiyip tuvalete
+        # gidecek" became "yemeğini bekliyor" on the toilet tile, bladder 70 -> 77 for 20 min
+        # (hakem-kosu29 #3)
+        return
     kind = _unserved_kind(scratch, owners)
     if kind:
         if _unasked(scratch.act_description, kind, guest):
@@ -1286,7 +1369,8 @@ def nothing_brought(scratch, owners=None):
 def _taken_on_the_way(scratch, guest, action):
     """ "tezgâhtan bir filtre kahve alıp masasına dönüyor": taken at the counter on the
     way to the table is served (billed when had). Run 18 held it as "kahvesini bekliyor"."""
-    whats = _things(action)
+    now = getattr(scratch, "curr_time", None)
+    whats = [w for w in _things(action) if not _not_ready(guest, _kind_of(w), now)]
     if not whats or not _counter_take(action, None, guest):
         return
     # Every thing it names: "Tezgâhın arkasına geçip son kurabiyeyi ve bir kahveyi alıyor"
@@ -1385,8 +1469,12 @@ def _pay(scratch, action, owners):
         kind = kind or (_kind_of(whats[0]) if whats else None)
         away = bool(kind) and _owner_away(owner, place)
         paid = _paid(scratch)
+        now = getattr(scratch, "curr_time", None)
         taken = [w for w in whats
-                 if away or _kind_of(w) == "meal" or "meal" not in paid]
+                 if (away or _kind_of(w) == "meal" or "meal" not in paid)
+                 and not _not_ready(guest, _kind_of(w), now)]
+        if kind and _not_ready(guest, kind, now):
+            guest["blocked"] = kind  # what she said is not there yet: not fed, not billed
         if taken:
             what = max(taken, key=lambda w: _RANK[_kind_of(w)])
             served = guest["served"]
@@ -1394,9 +1482,9 @@ def _pay(scratch, action, owners):
                     or _RANK[_kind_of(what)] > _RANK[_kind_of(served["what"])]:
                 guest["served"] = {"what": what, "gift": False, "counter": True,
                                    "at": getattr(scratch, "curr_time", None)}
-            guest.pop("blocked", None)
+            if not (kind and _not_ready(guest, kind, now)):
+                guest.pop("blocked", None)
             took = (_visit_key(scratch), getattr(scratch, "act_start_time", None))
-            now = getattr(scratch, "curr_time", None)
             again = _taken_again(guest, taken, took, now, paid, action)
             if again:
                 # A new sitting: needs ran first this step and closed it on the old one
