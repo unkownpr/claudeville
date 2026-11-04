@@ -146,7 +146,9 @@ NIGHT_SLEEP_MIN = 180  # minutes; shorter lying down in the day is a nap
 # Maria (01-09) "yatağına uzanıp uykuya dalıyor" at 22:47 for 120 min had no dream
 # Run 23, Klaus at 22:55 "odasına dönüp yatağına uzanıyor, uyumaya çalışıyor" (fatigue 83,
 # sleep 23-07) had no dream: trying to sleep in bed late is the night too.
-FALLS_ASLEEP_RE = re.compile(r"uykuya dal|uyuyakal|yatağ(a|ına)\s+(uzanıp|girip)\s+uyu"
+# Run 28, 21:25 (hakem-kosu28 #7): "yatağına uzanıyor ve uyuyor" too
+FALLS_ASLEEP_RE = re.compile(r"uykuya dal|uyuyakal"
+                             r"|yatağ(a|ına)\s+(uzanıp|girip|(uzanıyor|giriyor)\s+ve)\s+uyu"
                              r"|uyumaya çalış", re.I)
 # Not asleep yet: run 23, Isabella dreamt at 22:14 on "yatakta gözleri kapalı, uykuya
 # dalmadan dinleniyor" and was "yatakta uyuyor" only at 22:59. Still resting (is_asleep).
@@ -168,6 +170,17 @@ RESTING_RE = re.compile(
 AWAKE_IN_BED_RE = re.compile(
     r"telefon|kita[pb]|karıştır|oku|mesaj|izl|yaz|konuş|dinl(?!en)|düşün|phone|read|think",
     re.I)
+# ... unless it is put away: run 28, 21:25 Klaus's "Kitabını bırakıp yatağına uzanıyor ve
+# uyuyor" at fatigue 90 was reading in bed, a 120-min nap without a dream (hakem-kosu28 #7).
+# The thing and at most one word before the verb ("kitabını komodine bırakıp").
+PUT_AWAY_RE = re.compile(r"\b\w+\s+(?:\w+\s+)?(?:bırak|kapat|kenara koy)\w*", re.I)
+
+
+def _awake_in_bed(action):
+    """A phone, a book or a thought in bed (AWAKE_IN_BED_RE) not put away (PUT_AWAY_RE)."""
+    return bool(AWAKE_IN_BED_RE.search(PUT_AWAY_RE.sub(" ", action)))
+
+
 # Sleeping, not lying down to rest: a sleep word or eyes closed. Only this is the night
 # (dream and day-end compaction) short of NIGHT_SLEEP_MIN; "yatağına uzanıp dinleniyor"
 # still rests the body (_exhausted_in_bed). "gözleri yavaş yavaş kapanıyor" (run 15) closes.
@@ -584,6 +597,8 @@ def update(scratch):
     elif not getattr(scratch, "hunger_high_since", None):
         scratch.hunger_high_since = scratch.curr_time
     scratch.needs_time = scratch.curr_time
+    if is_asleep(scratch, (scratch.act_description or "").lower()):
+        scratch.asleep_seen = scratch.curr_time  # the morning counts from here (breakfast_due)
     _note_done(scratch)
 
 
@@ -788,7 +803,7 @@ def _exhausted_in_bed(scratch, action):
     fatigue falls, that night (scratch.bed_sleep).
     """
     if not (_late(scratch) and IN_BED_RE.search(action) and RESTING_RE.search(action)
-            and not AWAKE_IN_BED_RE.search(action)):
+            and not _awake_in_bed(action)):
         return False
     night = ((scratch.curr_time - datetime.timedelta(hours=12)).date(), action)
     if getattr(scratch, "bed_sleep", None) == night:
@@ -811,7 +826,7 @@ def is_asleep(scratch, action=None):
     action = action.lower()
     if _relieving("fatigue", action):
         return True
-    return (bool(RESTING_RE.search(action)) and not AWAKE_IN_BED_RE.search(action)
+    return (bool(RESTING_RE.search(action)) and not _awake_in_bed(action)
             and in_sleep_hours(scratch)) or _exhausted_in_bed(scratch, action)
 
 
@@ -863,7 +878,45 @@ def urgent(scratch):
             scratch.needs_alerted.add(need)
             hit = True
     starving_now = _starving_due(scratch)
-    return _exhausted(scratch, action) or starving_now or hit
+    breakfast_now = breakfast_due(scratch)
+    return _exhausted(scratch, action) or starving_now or breakfast_now or hit
+
+
+# Scorer flag (hakem-kosu28): the planners wrote Klaus's morning "kahvesini içip kütüphaneye
+# yürüyor" (hunger 30 at 07:00, 83 at 10:43) and Maria's "yatakta uyanmış, telefondan
+# mesajlara bakıyor" (first food 11:11); nothing asked for food before CRITICAL.
+BREAKFAST_AFTER_MIN = 60  # this long up in the morning with nothing eaten asks for breakfast
+BREAKFAST_LEVEL = LEVELS[0]  # ... once hunger is this high
+BREAKFAST_BY_HOUR = 12  # later it is lunch
+
+
+def breakfast_due(scratch):
+    """True once a morning (stamps breakfast_asked): BREAKFAST_AFTER_MIN after waking (the
+    last step asleep, asleep_seen) no meal or snack, hunger >= BREAKFAST_LEVEL, before
+    BREAKFAST_BY_HOUR; not while eating, asleep, on the way to food or in the toilet."""
+    now = scratch.curr_time
+    woke = getattr(scratch, "asleep_seen", None)
+    if not now or not woke or woke.date() != now.date() or now.hour >= BREAKFAST_BY_HOUR \
+            or (now - woke).total_seconds() < BREAKFAST_AFTER_MIN * 60 \
+            or (getattr(scratch, "needs", None) or {}).get("hunger", 0.0) < BREAKFAST_LEVEL:
+        return False
+    asked, meal = getattr(scratch, "breakfast_asked", None), getattr(scratch, "last_meal", None)
+    if (asked and asked.date() == now.date()) or (meal and meal >= woke):
+        return False
+    action = getattr(scratch, "act_description", None) or ""
+    if hunger_kind(action) in ("meal", "snack") or is_asleep(scratch, action.lower()) \
+            or _heading_to_relief(scratch, "hunger") or _held(scratch) == "bladder":
+        return False  # (a coffee is no breakfast: "sabahtan beri sadece kahveyle")
+    scratch.breakfast_asked = now
+    return True
+
+
+def breakfast_line(scratch):
+    """Turkish nudge for breakfast_due: since when up, nothing eaten."""
+    woke = getattr(scratch, "asleep_seen", None)
+    since = f" ({woke:%H:%M})" if woke else ""
+    return (f"Uyandığından beri{since} bir şey yemedin, karnın acıkmaya başladı: "
+            "kahvaltı zamanı.")
 
 
 EXHAUSTED = 90

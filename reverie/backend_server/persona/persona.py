@@ -51,6 +51,12 @@ STAY_RE = re.compile(r"\b(oturup|kal(ıp|ıyor|maya)|vazgeç(ip|iyor))\b", re.I)
 HOME_TO_RE = re.compile(r"\b(?:ev(?:e|ine|ime)|oda(?:sına|ma))\b", re.I)
 DORM_TO_RE = re.compile(r"\byurd(?:a|una|uma)\b", re.I)
 _OWNER_BEFORE_RE = re.compile(r"\w*(?:['’]n?[ıiuü]n|n[ıiuü]n)\s+$", re.I)
+# Someone else's walk in our caption: run 29, 11:26 Isabella's "Klaus kütüphaneye giderken
+# tezgâhın arkasına geçip kafeyi toparlıyor" walked her to the library (hakem-kosu29 #1).
+# Their name bare (not "Klaus'la", "Klaus ile") before the place in its clause, or theirs
+# before a walk made a noun ("Maria'nın yurda dönüşünü")
+_WITH_AFTER_RE = re.compile(r"\s+(?:ile|ve|birlikte|beraber)\b", re.I)
+_WALK_NOUN_RE = re.compile(r"\s+\w*(?:[iıuü]ş|[dt][ıiuü]ğ|[ae]c[ae]ğ)\w*", re.I)
 # A dative place word -> the maze's sector (else arena) name it is
 PLACE_TO = ((re.compile(r"\bkütüphane(?:ye|sine)\b", re.I), r"\blibrary\b"),
             (re.compile(r"\b(?:kafe|cafe)['’]?(?:ye|sine)\b", re.I), r"\bcafe\b"),
@@ -102,6 +108,13 @@ LINE_GAP = datetime.timedelta(seconds=20)
 # Others' lines we were asked about this often without answering are not asked
 # about again (run 13: 44 calls in 7 minutes over the same lines)
 UNHEARD_ASKS, UNHEARD_KEPT = 2, 100
+# Our own lines' times and addressees (Persona._said_times): a dropped held line is taken
+# back (_check_held), and "they ignored me" is weighed against the line before this step
+SAID_TIMES_KEPT = 20
+# Feeling ignored or brushed off. Run 28, 11:03:50 (hakem-kosu28 #8): Maria's "Klaus sorumu
+# duymazdan gelip kurabiyeye döndü" about a question his only line since was said with
+IGNORED_RE = re.compile(r"duymazdan gel|görmezden gel|kulak as(ma|madı)|umursama|geçiştir"
+                        r"|cevapsız bırak|\bignor", re.I)
 # An action that goes to someone ("Klaus'un masasına yaklaşıp...") walks up to
 # them even without a line; the owner otherwise stood still at the counter.
 # The name must govern the word: at most two words in between and no clause
@@ -120,7 +133,15 @@ VISITS_KEPT = 4
 # Own lines that promise something or invite someone: the dessert promised at
 # 11:17 was mentioned ten times and never served; Klaus was invited again at
 # 16:40 after "Tamam, uğrarım" at 11:18. "Söz, yarın uğrarım" is no errand for today.
-PROMISE_RE = re.compile(r"ikram|getirey|getiririm|getireceğim|söz veriyorum|\bpromise", re.I)
+# Run 28, 18:01: Klaus's "Cevabı kahveden sonra yurtta söylerim" was none, nothing
+# reminded him and the evening was 4 h 43 min without a line (hakem-kosu28 #1): telling
+# someone later and going to them is a promise too (not "söyleyeceğimi", not "söyleyeyim mi")
+TELL_OR_VISIT_RE = re.compile(r"\b(söyle(rim|yeceğim)|haber ver(irim|eceğim)|uğra(rım|yacağım)"
+                              r"|yanına gel(irim|eceğim))\b", re.I)
+# Run 29, 15:32: "Kaynaklar çantada, tostu bitirince uzatırım" (hakem-kosu29 #6)
+PROMISE_RE = re.compile(r"ikram|getirey|getiririm|getireceğim|söz veriyorum|\bpromise"
+                        r"|\buzat(ırım|acağım)\b|\bgötür(ürüm|eceğim)\b|"
+                        + TELL_OR_VISIT_RE.pattern, re.I)
 # "söz vermeden" (without promising) and "sözde" (supposedly) were filed as promises
 NOT_PROMISE_RE = re.compile(r"söz verme(den|m|yorum|yeceğim)|söz veremem|\bsözde\b", re.I)
 LATER_DAY_RE = re.compile(r"\b(yarın|haftaya|ertesi gün|tomorrow|next week)", re.I)
@@ -141,8 +162,9 @@ INVITE_ANSWER_LINES = 2
 DECLINE_RE = re.compile(r"\b(gelemem|gelemeyece(ğim|ğiz)|olmaz|maalesef|hayır|can't|cannot)",
                         re.I)
 # Run 24: Klaus's "Pub'a gelip gelmeyeceğime bu akşam bakarım" stayed answer=None
+# "Göreceğiz, gelirim" is a maybe too (hakem-kosu28 #1)
 MAYBE_RE = re.compile(r"\b(belki|bakarız|bakalım|bakarım|düşünürüm|düşüneceğim|emin değilim"
-                      r"|söz veremem|maybe)", re.I)
+                      r"|söz veremem|göreceğiz|görürüz|maybe)", re.I)
 # Run 17, 18:57: "Bu gece oyun yok, belki yarın" called the game off; Maria's and
 # Isabella's evening plans stayed on and Isabella felt "Maria gelmedi" at 19:50
 # inceleme-b20 #3: not a confirmation ("Planda değişiklik yok", "Başka planım yok",
@@ -567,6 +589,7 @@ from persona.memory_structures.spatial_memory import MemoryTree
 from persona.prompt_template.claude_structure import (
     APPOINTMENT_AHEAD,
     APPOINTMENT_LATE,
+    INVITE_EARLIER,
     WAIT_CHECK_MIN,
     WAITING_RE,
     StepResponse,
@@ -902,8 +925,9 @@ class Persona:
         feelings = step_response.feelings or []
         later = [f for f in feelings if emotions.waits_for_talk(f, said_to)]
         self._feel_later = (later, present, visitors) if later else None
-        emotions.feel(self, [f for f in feelings if not any(f is g for g in later)],
-                      present=present, visitors=visitors, unsaid=unsaid)
+        now_felt = self._early_ignored([f for f in feelings if not any(f is g for g in later)],
+                                       personas, present)
+        emotions.feel(self, now_felt, present=present, visitors=visitors, unsaid=unsaid)
         if step_response.social.wants_to_talk and step_response.social.target:
             emotions.acted_on(self, step_response.social.target)
 
@@ -927,13 +951,16 @@ class Persona:
         Run 26, 11:28:20 Maria's courage about "Hey Klaus!" filed in the step the line
         was held and then dropped; 18:25:40 Klaus's "Isabella hâlâ cevap vermedi" in the
         step her answer came (hakem-kosu26 #4, #5)."""
+        dropped = self._check_held()
         later, self._feel_later = getattr(self, "_feel_later", None), None
         if not later:
             return
         items, present, visitors = later
+        items = self._early_ignored(items, personas, present)
         queued = getattr(self, "_queued_lines", None)
         held = [to.strip() for e in (queued[1] if queued else [])
                 if len(e) > 2 and e[0] == self.name for to in str(e[2] or "").split(",")]
+        held += dropped  # said a step ago and dropped: no more said than one held now
         now = self.scratch.curr_time
         answered = set()
         for name, other in (personas or {}).items():
@@ -943,6 +970,84 @@ class Persona:
                 answered.add(name)
         emotions.feel(self, items, present=present, visitors=visitors,
                       unsaid=next((t for t in held if t), None), answered=answered)
+
+    def _check_held(self):
+        """Our line held back a step ago (_talked_over) that is not in the talk now
+        (_say_queued dropped it): we are told (_notes) and it is no longer our last line to
+        them (emotions._said_last, _said_to). Returns the names it was to.
+
+        Run 28, 11:03 (hakem-kosu28 #8): Maria's "... ölçüm sorumu unutma" and "Ben de
+        kurabiye kokusuna geldim" were dropped ("answered afresh", "the talk is over") and
+        she went on as if Klaus had heard them."""
+        now = self.scratch.curr_time
+        watched, queued = getattr(self, "_held_watch", None), getattr(self, "_queued_lines", None)
+        if watched and watched[1] == now:
+            return []  # (asked twice in a step)
+        self._held_watch = (queued, now) if queued else None
+        if not watched:
+            return []
+        (group_id, lines), said_at = watched
+        heard = {tuple(e[:2]) for e in self.scratch.chat or [] if len(e) >= 2}
+        left = getattr(self, "_left_talk", None)
+        if left and left[0] == group_id:
+            heard |= set(left[1])  # said as we left (_say_held)
+        out = []
+        for line in lines:
+            if len(line) < 2 or line[0] != self.name or tuple(line[:2]) in heard:
+                continue
+            to = [n.strip() for n in str(line[2] if len(line) > 2 and line[2] else "").split(",")
+                  if n.strip()]
+            text = " ".join(str(line[1]).split())
+            text = text if len(text) <= 200 else text[:199] + "…"
+            who = ", ".join(n.split()[0] for n in to)
+            self._notes = (getattr(self, "_notes", None) or []) + [
+                f"{who} seni duymadı, araya başkası girdi; şu sözün söylenmedi: \"{text}\""
+                if who else f"Şu sözün söylenmedi, araya başkası girdi: \"{text}\""]
+            said = emotions._note_said(self)
+            times = getattr(self, "_said_times", None) or []
+            for name in to:
+                times = [(x, n) for x, n in times if not (x == said_at and name in n)]
+                before = [x for x, n in times if name in n]
+                if said.get(name) == said_at and before:
+                    said[name] = max(before)
+            self._said_times = times
+            if (getattr(self, "_said_to", None) or (None,))[0] == said_at:
+                self._said_to = (None, set())  # no answer to anyone (feel_after_talk)
+            out += to
+        return out
+
+    def _early_ignored(self, items, personas, present=()):
+        """`items` without feeling ignored (IGNORED_RE) by someone who has said nothing
+        since our last line to them before this step, while it is younger than the silence
+        wait (emotions.SILENCE_WAIT_HERE with us, else SILENCE_WAIT). Run 28, 11:03:50: his
+        only line after her question was said in the same step as it (hakem-kosu28 #8)."""
+        now = self.scratch.curr_time
+        if not now:
+            return list(items or [])
+        kept = []
+        for f in items or []:
+            target = str(f.get("target") or "") if isinstance(f, dict) else ""
+            other = (personas or {}).get(target) if target else None
+            ours = [x for x, n in getattr(self, "_said_times", None) or []
+                    if target in n and x < now]
+            try:
+                hurt = float(f.get("valence") or 0) < 0  # not "şakayla geçiştirdi", relieved
+            except (TypeError, ValueError):
+                hurt = False
+            if other is None or not ours or not hurt \
+                    or not IGNORED_RE.search(str(f.get("summary") or "")):
+                kept.append(f)
+                continue
+            at = max(ours)
+            theirs = (getattr(other, "_said_to", None) or (None, None))[0]
+            wait = emotions.SILENCE_WAIT_HERE if target in set(present or ()) \
+                else emotions.SILENCE_WAIT
+            if (theirs is None or theirs <= at) and now - at < wait:
+                emotions._log_dropped(self, f, f"{target.split()[0]} has not spoken since "
+                                               f"our line ({at:%H:%M:%S})")
+                continue
+            kept.append(f)
+        return kept
 
     def _greet_named_on_the_way(self, step_response, nearby_personas, personas, maze):
         """On a walk, someone our caption or our plan slot (under way or due within
@@ -1183,12 +1288,29 @@ class Persona:
                              None)
                 if found:
                     named.append((m.start(), found))
+        named = [(at, address) for at, address in named if not self._others_walk(now, at)]
         for _, address in sorted(named, key=lambda x: x[0]):  # one's home first
             sector = address.split(":")[1:2]
             if sector and sector[0] != here:
                 cli.print_info(f"  {self.name} walks where the words go: {address}")
                 return address
         return act_address
+
+    def _others_walk(self, text, at) -> bool:
+        """The place word at `at` in `text` is someone else's walk (_WITH_AFTER_RE,
+        _WALK_NOUN_RE): a townsperson's bare name before it in its clause, or their name's
+        genitive before it with the walk made a noun after it."""
+        clause = re.split(r"[,;]", text[:at])[-1]
+        names = [n.split()[0] for n in _town if n != self.name and n.split()]
+        for name in names:
+            for m in re.finditer(rf"\b{re.escape(name)}\b", clause):
+                rest = clause[m.end():]
+                if not rest.startswith(("'", "’")) and not _WITH_AFTER_RE.match(rest):
+                    return True
+            if re.search(rf"\b{re.escape(name)}['’]n?[ıiuü]n\s+$", clause) \
+                    and _WALK_NOUN_RE.match(re.sub(r"^\S+", "", text[at:])):
+                return True
+        return False
 
     def _unstick_path(self, maze, personas):
         """A planned path that has not moved for PATH_STUCK_STEPS steps: plan it again
@@ -1293,6 +1415,9 @@ class Persona:
             if getattr(self.scratch, "exhausted_at", None) == self.scratch.curr_time:
                 self._notes = (getattr(self, "_notes", None) or []) + [
                     needs.bed_line(self.scratch)]
+            if getattr(self.scratch, "breakfast_asked", None) == self.scratch.curr_time:
+                self._notes = (getattr(self, "_notes", None) or []) + [
+                    needs.breakfast_line(self.scratch)]
             self.scratch.planned_path = []
             self.scratch.act_path_set = False
             return None
@@ -2921,6 +3046,9 @@ class Persona:
         speakers = {e[0] for e in self.scratch.chat or [] if e and e[0] != self.name}
         addressees = [t.strip() for t in (to or "").split(",") if t.strip()]
         self._said_to = (self.scratch.curr_time, set(addressees))  # (move: unsaid)
+        heard_by = set(addressees) or {self.scratch.chatting_with} - {None}  # (_note_said)
+        self._said_times = (getattr(self, "_said_times", None) or [])[-SAID_TIMES_KEPT:] + [
+            (self.scratch.curr_time, heard_by)]
         answered = all(a in speakers for a in addressees) if addressees else bool(speakers)
         if emotions.is_farewell(text):
             self._said_bye_at = self.scratch.curr_time  # no second goodbye slot (_farewell_slot)
@@ -2976,13 +3104,23 @@ class Persona:
             # Each invite counts from its own time: the 11:14 coffee kept the 19:05 game
             # evening "unasked" all evening (inceleme-b18 #1)
             for who in invited:
-                invites[who] = {"at": now, "answer": None, "heard": 0}
+                # An answer given just before (INVITE_EARLIER) stays until a new one: run 27,
+                # Isabella's 09:56 "Gelirsen kekin yarısı hâlâ senin" wiped Maria's 09:55
+                # reply, TODAY said "henüz cevap vermedi" and she felt unanswered at 10:05.
+                # The 11:14 coffee's yes is no answer to the 19:05 game (inceleme-b18 #1).
+                prev = invites.get(who) or {}
+                kept = {k: prev[k] for k in ("answer", "reply", "replied_at") if k in prev} \
+                    if prev.get("replied_at") and now - prev["replied_at"] <= INVITE_EARLIER \
+                    else {}
+                invites[who] = {"at": now, "answer": None, "heard": 0, **kept}
             s.invites = invites
         elif INVITE_WORD_RE.search(text) or INVITE_YOU_RE.search(text):
             pass  # about an invitation, not a promise ("Davetin için sağ ol, getiririm")
         elif (_promises(text) and not LATER_DAY_RE.search(text)
               and not (MAYBE_RE.search(text) or DECLINE_RE.search(text)
-                       or NOT_PROMISE_RE.search(text))):
+                       or NOT_PROMISE_RE.search(text))
+              # "Tamam, uğrarım" to an invitation is its answer (invited_by), no errand now
+              and not (answering and not _promises(TELL_OR_VISIT_RE.sub(" ", text)))):
             to = names[0] if names else None
             kept = getattr(s, "promises", None) or []
             # One open promise a person: the cookies were promised again and again
@@ -3008,11 +3146,15 @@ class Persona:
             # istemem" ten lines later read as a refusal
             answering = False
             for who, inv in invites.items():
-                if inv["answer"] is not None or inv.get("heard", 0) >= INVITE_ANSWER_LINES:
+                # An answer kept from before a second invitation (_note_own_line) is not
+                # this one's
+                answered = inv["answer"] is not None \
+                    and inv.get("replied_at", inv["at"]) >= inv["at"]
+                if answered or inv.get("heard", 0) >= INVITE_ANSWER_LINES:
                     continue
                 inv["heard"] = inv.get("heard", 0) + 1
                 if who == speaker:
-                    inv["answer"] = _answer(text)
+                    inv["answer"] = _answer(text) or inv["answer"]
                     # What they said, for the day's ledger ("Yarın geleceğim")
                     inv["reply"], inv["replied_at"] = " ".join(text.split()), now
                     answering = True
