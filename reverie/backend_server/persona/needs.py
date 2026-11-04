@@ -337,6 +337,11 @@ def hunger_kind(action):
 # the market it is shopping
 FETCH_FOOD_RE = re.compile(r"\byiyecek bir şey\w* al(ıyor|ıp|arak)\b", re.I)
 KITCHEN_RE = re.compile(r"kitchen|mutfak|buzdolab|fridge", re.I)
+# Run 27, 18:09:50 Maria at her desk "odasına girip akşam yemeğine oturuyor" fed nothing for
+# 25 min (82 -> 88, hakem-kosu27 #5): at home nobody serves, sitting down to it is the meal.
+# Not "yemek masasına oturup" (a table), "yemeğine oturmadan" (not yet).
+SIT_TO_MEAL_RE = re.compile(r"\b(?:yemeğ(?:e|ine)|kahvaltı(?:ya|sına)|sofra(?:ya|sına))\s+"
+                            r"otur(?:uyor|up|arak)\b", re.I)
 
 
 def _at_home(scratch):
@@ -346,9 +351,15 @@ def _at_home(scratch):
 
 
 def eating_kind(scratch, action):
-    """hunger_kind, and food taken at home or in a kitchen is a meal (FETCH_FOOD_RE)."""
+    """hunger_kind, and food taken at home or in a kitchen is a meal (FETCH_FOOD_RE); at
+    home, sitting down to a meal is eating it (SIT_TO_MEAL_RE)."""
     kind = hunger_kind(action)
-    if kind or not FETCH_FOOD_RE.search(action or ""):
+    if kind:
+        return kind
+    text = untimed(action or "")
+    if SIT_TO_MEAL_RE.search(text) and not NOT_EATING_RE.search(text) and _at_home(scratch):
+        return "meal"
+    if not FETCH_FOOD_RE.search(action or ""):
         return kind
     where = f"{getattr(scratch, 'act_address', None) or ''} {action}"
     return "meal" if _at_home(scratch) or KITCHEN_RE.search(where) else None

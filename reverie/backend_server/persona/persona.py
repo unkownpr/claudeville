@@ -45,6 +45,19 @@ DEPARTURE_KEPT = datetime.timedelta(minutes=10)
 # "biraz daha kalıyor", "kütüphaneden vazgeçip". Not "oturduğuna" (run 23, 10:41:50)
 # "yanına oturuyor" is where the walk ends, not a stay (inceleme-b30 #3)
 STAY_RE = re.compile(r"\b(oturup|kal(ıp|ıyor|maya)|vazgeç(ip|iyor))\b", re.I)
+# Where a walk says it goes (_said_destination): run 27, 13:40-14:09 "kafeden çıkıp yurda
+# doğru yürüyor" carried the cafe's own address, "arrived" on the spot and was re-asked
+# (hakem-kosu27 #1). Home words are one's living_area; not someone else's ("Klaus'un odasına").
+HOME_TO_RE = re.compile(r"\b(?:ev(?:e|ine|ime)|oda(?:sına|ma))\b", re.I)
+DORM_TO_RE = re.compile(r"\byurd(?:a|una|uma)\b", re.I)
+_OWNER_BEFORE_RE = re.compile(r"\w*(?:['’]n?[ıiuü]n|n[ıiuü]n)\s+$", re.I)
+# A dative place word -> the maze's sector (else arena) name it is
+PLACE_TO = ((re.compile(r"\bkütüphane(?:ye|sine)\b", re.I), r"\blibrary\b"),
+            (re.compile(r"\b(?:kafe|cafe)['’]?(?:ye|sine)\b", re.I), r"\bcafe\b"),
+            (re.compile(r"\bpark(?:a|ına)\b", re.I), r"\bpark\b(?!['’])"),
+            (re.compile(r"\b(?:pub|bar)['’]?(?:a|ına)\b", re.I), r"\bpub\b"),
+            (re.compile(r"\bmarket['’]?(?:e|ine)\b", re.I), r"\bmarket\b"),
+            (DORM_TO_RE, r"\bdorm\b"))
 
 # Objects that personas should stand ON (sit/lie down)
 # For all other objects, personas should stand NEXT TO them
@@ -735,6 +748,8 @@ class Persona:
         self._in_room = self._people_in_room(maze, personas, personas_tile)
         self._in_building = self._people_in_room(maze, personas, personas_tile, building=True)
         self._in_sight = sorted({name for name, *_ in nearby_personas or []})
+        # Whose talk we hear now (_get_nearby_conversations), not who was near at the last call
+        self._earshot = self._in_earshot(nearby_personas, maze, personas) | set(self._in_room)
         # A wait for someone here is over (and when: emotions._came_after_all)
         self._end_waits_for_present()
         # Since when each one here is here (an arrival: UnifiedPersonaClient._social_beat)
@@ -1136,6 +1151,45 @@ class Persona:
             and not needs.toilet_trip(walk, address) \
             and self._room(maze, self.scratch.curr_tile)[1] != dest[0]
 
+    def _said_destination(self, description, act_address, maze):
+        """A walk (not to the toilet) whose address is the building we stand in but whose
+        words go to another known place ("kafeden çıkıp yurda doğru yürüyor"): that place's
+        address (home and one's own room: living_area; else the maze's sector or arena the
+        place word names). The first place named in what happens now; else act_address.
+
+        Run 27: 13:40:10, 13:51:10 and 14:09:00 Maria's walks "yurda" carried "Hobbs
+        Cafe:cafe:cafe customer seating", arrived where she stood and were re-asked within a
+        minute: four exits in 69 minutes (hakem-kosu27 #1)."""
+        s = self.scratch
+        keys = getattr(maze, "address_tiles", None)
+        if not isinstance(keys, dict) or not s.curr_tile or not is_travel(description) \
+                or needs.toilet_trip(description, act_address) \
+                or self._leaves_building(description, act_address, maze):
+            return act_address
+        world, here = self._room(maze, s.curr_tile)[:2]
+        if not here:
+            return act_address
+        now = needs._now_part(description)
+        home = s.living_area or ""
+        named = [(m.start(), home) for m in HOME_TO_RE.finditer(now)
+                 if not _OWNER_BEFORE_RE.search(now[:m.start()])]
+        if re.search(r"\bdorm\b", home, re.I):
+            named += [(m.start(), home) for m in DORM_TO_RE.finditer(now)]
+        for word_re, name_re in PLACE_TO:
+            for m in word_re.finditer(now):
+                places = [k.split(":") for k in keys if k.startswith(f"{world}:")]
+                found = next((":".join(p) for depth in (1, 2) for p in sorted(places)
+                              if len(p) == depth + 1 and re.search(name_re, p[depth], re.I)),
+                             None)
+                if found:
+                    named.append((m.start(), found))
+        for _, address in sorted(named, key=lambda x: x[0]):  # one's home first
+            sector = address.split(":")[1:2]
+            if sector and sector[0] != here:
+                cli.print_info(f"  {self.name} walks where the words go: {address}")
+                return address
+        return act_address
+
     def _unstick_path(self, maze, personas):
         """A planned path that has not moved for PATH_STUCK_STEPS steps: plan it again
         from here, or drop it (then needs and meals count on site, _walk_is_over)."""
@@ -1263,6 +1317,8 @@ class Persona:
         curr_address = self.scratch.act_address or ""
 
         step = self._walk_to_unserved_guest(maze, personas)
+        if step is True:
+            return None  # next to the guest: the owner is asked where she stands
         if step is not None:
             return (step, curr_emoji, f"{curr_action} @ {curr_address}")
 
@@ -1414,6 +1470,7 @@ class Persona:
 
     def _walk_to_unserved_guest(self, maze, personas):
         """An owner walks over to a guest left unserved SERVE_WALK_UP minutes; first step.
+        True when already next to them: the LLM is asked now (_arrival_context).
 
         Maria sat 27 minutes at a table before her order was taken. Once per
         guest and visit; arriving next to them asks the LLM (_approach_is_over).
@@ -1432,7 +1489,14 @@ class Persona:
                 continue
             walked.add((guest, since))
             if not self._far_from(guest, personas):
-                continue
+                # Next to them already: asked now with the open order, no walk (B33a: the
+                # owner within WALK_UP_RANGE was never asked)
+                asked = ordered_at(s, guest)
+                self._arrival_context = (
+                    f"{_first_name(guest)} hemen yanında; "
+                    + (f"{asked}, ona henüz servis etmedin." if asked
+                       else "ona henüz servis etmedin, siparişini sor."))
+                return True
             step = self._approach(guest, maze, personas)
             if s.planned_path:
                 return step
@@ -2424,11 +2488,15 @@ class Persona:
 
         Returns:
             list of dicts: [{"participants": ["A", "B"], "chat": [("A", "Hi"), ...]}]
+
+        Those in earshot now (move: _earshot). Run 27, 13:08:10: Klaus in the library was
+        offered the cafe talk he had walked out of at 12:56 (_acknowledged_nearby is only
+        renewed after a call) and felt rejected by a line said 50 tiles away (hakem-kosu27 #3).
         """
         nearby_convos = []
         seen_groups = set()
 
-        for name, _ in self._acknowledged_nearby:
+        for name in sorted(getattr(self, "_earshot", None) or ()):
             if name not in personas:
                 continue
 
@@ -2616,6 +2684,7 @@ class Persona:
         act_address = (
             f"{curr_world}:{action.sector}:{action.arena}:{action.game_object}"
         )
+        act_address = self._said_destination(action.description, act_address, maze)
         kept_toilet = self._kept_toilet_walk(action, act_address, social, maze)
         toilet = bool(kept_toilet) or needs.toilet_trip(action.description, act_address)
         if kept_toilet:
