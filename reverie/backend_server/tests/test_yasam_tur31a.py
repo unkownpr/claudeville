@@ -227,7 +227,7 @@ class AHandedCookieIsServedTest(OwnerRegistry):
     cookie already paid at 11:48 this visit) made no serving, and "kurabiyesini bitirip"
     fed nothing: hunger 39 -> 40."""
 
-    def test_the_second_cookie_is_served_and_fed_unbilled(self):
+    def test_the_second_cookie_is_served_fed_and_billed(self):
         isa = wallet(ISA, "tezgâhın arkasında kasayı kontrol ediyor", COUNTER, at=at(11, 47),
                      job={"owns": ["Hobbs Cafe"]})
         money.update(isa, OWNERS)
@@ -244,7 +244,8 @@ class AHandedCookieIsServedTest(OwnerRegistry):
         money.update(isa, OWNERS)
         self.assertEqual(len(isa.servings), 2)
         self.assertLess(maria.needs["hunger"], 39.0)
-        self.assertEqual(maria.money, 500 - money.SNACK_PRICE)
+        # B33a: a second cookie a sitting later is a sale too (hakem-kosu26 #7: billed 0)
+        self.assertEqual(maria.money, 500 - 2 * money.SNACK_PRICE)
         # the same action on the next step is the same serving
         isa.curr_time = at(13, 48)
         money.update(isa, OWNERS)

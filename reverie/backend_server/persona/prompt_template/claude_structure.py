@@ -933,6 +933,7 @@ def build_step_prompt(
     on_mind = [x for x in (_toilet_line(persona), moment, _shopped_here(scratch))
                + tuple(_promise_lines(scratch)) + tuple(_appointment_lines(persona))
                + tuple(_unasked_plan_lines(persona)) + tuple(_unbooked_plan_lines(persona))
+               + tuple(_plan_slot_lines(persona)) + tuple(_done_chore_lines(scratch))
                + tuple(_evening_lines(persona))
                + tuple(_told_lines(persona, {n for n, *_ in nearby_personas or []}
                                    | set(getattr(persona, "_in_room", None) or [])
@@ -1029,6 +1030,12 @@ yourself - you do not know this person unless they tell you who they are.
             nearby_lines.append(
                 f"- {guest} masada oturuyor; onunla zaten konuşuyorsunuz, selamlaştınız. "
                 f"{order}, ona henüz servis etmedin.{_rough_wait(since, scratch.curr_time)}")
+            continue
+        if asked and asked == since:
+            # An order after an earlier serving (money._waiting_since): what and when
+            nearby_lines.append(f"- {_first(guest)} {_at_clock(asked)} "
+                                f"{_order_thing(guests[guest])} istedi, masasında bekliyor; "
+                                "bunu ona henüz servis etmedin.")
             continue
         # A rough wait, not a counter: "Dört dakikadır oturuyorsun" (run 16) was the clock
         minutes = (scratch.curr_time - since).total_seconds() / 60
@@ -1247,11 +1254,15 @@ You can hear this conversation. If socially appropriate, you may join by:
     is_service_activity = any(kw in action_lower for kw in service_activity_keywords)
     # Said once per waiting action and never over someone who just came in
     # (the customer got "nothing has come of it" instead of the NEARBY block)
+    # A guest in the room is no empty place, in sight or not (hakem-kosu26 #6: 13:01
+    # "Kafe bir saattir boş" with Maria at a table)
+    in_place = bool(is_service_activity and getattr(persona, "_in_room", None))
     waited = 0
     if (WAITING_RE.search(action_lower) and scratch.act_start_time and scratch.curr_time
-            and not nearby_personas
+            and not nearby_personas and not in_place
             and getattr(persona, "_wait_told", None) != scratch.act_start_time):
         waited = int((scratch.curr_time - scratch.act_start_time).total_seconds() // 60)
+    opened = _first_hour(scratch) if is_service_activity else None
 
     passing = getattr(persona, "_appointment_passing", None)
     persona._appointment_passing = None
@@ -1271,6 +1282,12 @@ You are on your way to {current_sector} > {current_arena}. By default keep walki
 set "continuing": true (you can still greet someone in passing with "social").
 Give a new action only if something here really changes your plan, and then write the
 reason in "thoughts"."""
+    elif waited >= WAIT_CHECK_MIN and opened:
+        # 08:16:30 "kimse gelmedi" twenty minutes after opening at 07:56 (hakem-kosu26 #6)
+        persona._wait_told = scratch.act_start_time
+        decision_guidance = f"""
+=== REALITY CHECK ===
+{_opened_text(opened)} Beklerken hazırlık ya da hedeflerinden biriyle uğraşabilirsin."""
     elif waited >= WAIT_CHECK_MIN:
         persona._wait_told = scratch.act_start_time
         if not is_service_activity:  # an empty cafe is already felt plenty (#3)
@@ -1300,7 +1317,7 @@ You're at a location for a social activity, but NO ONE ELSE is here.
             decision_guidance = f"""
 === REALITY CHECK ===
 You're working but there are NO CUSTOMERS or people around right now.
-- {_day_visitors(persona)}
+- {_opened_text(opened) if opened else _day_visitors(persona)}
 - It's quiet. Acknowledge the reality - don't pretend it's busy
 - Your thoughts should reflect the actual slow/quiet situation
 - Consider: organizing, cleaning, taking a break, reading, an errand or a short walk{_errand_text(persona)}
@@ -3312,6 +3329,27 @@ def _agreed_evening(scratch, now) -> list[str]:
     return out
 
 
+OPEN_QUIET = datetime.timedelta(hours=1)  # the first hour after opening is no empty morning
+
+
+def _first_hour(scratch):
+    """When the owner opened their place today (money.place_opened), while standing in it
+    within OPEN_QUIET of that; else None."""
+    opened = getattr(scratch, "place_opened", None)
+    now = getattr(scratch, "curr_time", None)
+    owns = (getattr(scratch, "job", None) or {}).get("owns") or []
+    address = getattr(scratch, "act_address", None) or ""
+    if not opened or not now or opened.date() != now.date() or now - opened >= OPEN_QUIET \
+            or not any(place in address for place in owns):
+        return None
+    return opened
+
+
+def _opened_text(opened) -> str:
+    """ "Burayı 07:56'da açtın; daha ilk saat, şu an kimse yok." (no "kimse gelmedi")."""
+    return f"Burayı {_at_clock(opened)} açtın; daha ilk saat, şu an kimse yok."
+
+
 def _day_visitors(persona: Persona) -> str:
     """Who came by today and when, from the visits seen and the till, in the past.
 
@@ -3678,6 +3716,74 @@ def _unbooked_plan_lines(persona: Persona) -> list[str]:
     return out
 
 
+# hakem-kosu26 #8: Klaus's own 19:13 cafe slot, after he had asked Isabella at 18:24 "bu akşam
+# bir süre burada olacak mısın?", passed with him at his desk. From PLAN_SLOT_AHEAD before an
+# evening slot at a place to PLAN_SLOT_LATE after its start, once.
+PLAN_SLOT_AHEAD = datetime.timedelta(minutes=15)
+PLAN_SLOT_LATE = datetime.timedelta(minutes=30)
+EVENING_ASK_RE = re.compile(r"\bakşam", re.I)
+
+
+def _plan_slot_lines(persona: Persona) -> list[str]:
+    """ 'Planında 19:13'te Hobbs Cafe var ("…"); şu an orada değilsin. Isabella 18:24'te
+    "Buradayım Klaus, …" dedi. …' for an evening plan slot at a named place (_plan_place)
+    while one is elsewhere and awake, with no appointment there (_appointment_lines says
+    those); the answer to one's own question about this evening today, if any."""
+    s = persona.scratch
+    now = getattr(s, "curr_time", None)
+    if not now or needs.is_asleep(s):
+        return []
+    address = getattr(s, "act_address", None) or ""
+    told = getattr(persona, "_slot_told", None) or set()
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    end, out = 0, []
+    for item in getattr(s, "f_daily_schedule", None) or []:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        start = midnight + datetime.timedelta(minutes=end)
+        end += _to_int(item[1], 0)
+        if start.hour < EVENING_FROM_HOUR or start in told \
+                or not start - PLAN_SLOT_AHEAD <= now <= start + PLAN_SLOT_LATE:
+            continue
+        task = str(item[0])
+        place = _plan_place(persona, task)
+        if not place or place in address or any(
+                a.get("place") == place and a.get("at") and a["at"].date() == now.date()
+                and not a.get("cancelled") for a in getattr(s, "appointments", None) or []):
+            continue
+        told.add(start)
+        line = (f'Planında {_at_clock(start)} {place} var ("{_short(task, 70)}"); '
+                "şu an orada değilsin.")
+        reply = _evening_reply(persona, place, now)
+        if reply:
+            who, when, said = reply
+            line += f' {_first(who)} {_at_clock(when)} "{_short(said, 80)}" dedi.'
+        out.append(line + " Gideceksen şimdi yola çık; gitmeyeceksen bunu bilerek bırak.")
+    persona._slot_told = told
+    return out
+
+
+def _evening_reply(persona, place, now):
+    """(speaker, talk start, line): today's answer to our own line about this evening, from
+    the place's owner (anyone when it has none), newest talk first; else None."""
+    owner = money.OWNERS.get(place)
+    chats = getattr(getattr(persona, "a_mem", None), "seq_chat", None)
+    for node in chats if isinstance(chats, list) else []:  # seq_chat is newest-first
+        created = getattr(node, "created", None)
+        filling = getattr(node, "filling", None)
+        if not created or created.date() != now.date() or created > now \
+                or not isinstance(filling, list):
+            continue
+        for i, line in enumerate(filling):
+            if len(line) < 2 or line[0] != persona.name or not EVENING_ASK_RE.search(str(line[1])):
+                continue
+            reply = next((x for x in filling[i + 1:] if len(x) >= 2 and x[0] != persona.name
+                          and (owner is None or x[0] == owner)), None)
+            if reply:
+                return reply[0], created, str(reply[1])
+    return None
+
+
 def _meets(persona, task, name) -> bool:
     """`task` is being somewhere with `name`: together with them (_together_in, or
     "birlikte"/"beraber"), a meeting word or a place it names, and not only a word to
@@ -3757,16 +3863,36 @@ def _closed_today(scratch) -> bool:
         end += _to_int(item[1], 0)
         if end > now_min:
             return False
-        if CLOSING_RE.search(task) and (CLOSING_PLACE_RE.search(task) or any(
-                str(o).split()[0].lower() in task.lower() for o in owns if str(o).split())):
+        if _closes(task, owns):
             return True
     return False
 
 
+def _closes(task, owns) -> bool:
+    """A plan slot closing one of `owns` ("kafeyi kapatıp toparlıyor")."""
+    task = str(task)
+    return bool(CLOSING_RE.search(task) and (CLOSING_PLACE_RE.search(task) or any(
+        str(o).split()[0].lower() in task.lower() for o in owns if str(o).split())))
+
+
+def _closing_slot(scratch) -> bool:
+    """An owner's plan has a slot today closing her place (_closes)."""
+    owns = (getattr(scratch, "job", None) or {}).get("owns") or []
+    return bool(owns) and any(
+        _closes(item[0], owns) for item in getattr(scratch, "f_daily_schedule", None) or []
+        if isinstance(item, (list, tuple)) and item)
+
+
 def _evening_free(scratch) -> bool:
-    """The evening: from EVENING_GOALS_HOUR, or after an owner has closed (_closed_today)."""
+    """The evening: from EVENING_GOALS_HOUR, or after an owner has closed (_closed_today).
+    An owner with a closing slot today has it only once that slot is over: from 18:00 the
+    cafe open till 20:00 got "uğrayabilir ya da çağırabilirsin" (inceleme-b32 #4)."""
     now = getattr(scratch, "curr_time", None)
-    return bool(now) and (now.hour >= EVENING_GOALS_HOUR or _closed_today(scratch))
+    if not now:
+        return False
+    if _closing_slot(scratch):
+        return _closed_today(scratch)
+    return now.hour >= EVENING_GOALS_HOUR
 
 
 def _company_lines(persona: Persona, present) -> list[str]:
@@ -4205,8 +4331,11 @@ DONE_CHORES = (
     (FINISH_THING_RE, FINISH_VERB_RE),
 )
 # Looking it over is no doing it again: "kurabiye listesini gözden geçiriyor"
-_NOT_DONE_RE = re.compile(r"düşün|planl|hayal|kontrol|\bbak(ıyor|ıp|arak)|konuş|anlat|bahs"
-                          r"|\bbekl|\bthink|\bplan|gözden geçir|göz at|yarıda bırak", re.I)
+# ... nor what was made before ("hazırlanan kurabiye hamurunu fırına koyuyor", run 26 13:21);
+# a message telling of it is written ("Sofia'ya partiyi anlatan bir mesaj yazıyor", 15:19)
+_NOT_DONE_RE = re.compile(r"düşün|planl|hayal|kontrol|\bbak(ıyor|ıp|arak)|konuş|anlat(?!an\b)|bahs"
+                          r"|\bbekl|\bthink|\bplan|gözden geçir|göz at|yarıda bırak"
+                          r"|\bhazırlan(?:an|mış)", re.I)
 _WORD_RE = re.compile(r"\w{4,}")
 _STOP = {"için", "sonra", "biraz", "daha", "yeni", "tekrar", "bütün", "bugün"}
 
@@ -4404,6 +4533,61 @@ def _already_done(scratch, task) -> str:
                     and _same_work(task, line, thing, verb, want, said=True):
                 return f" (bugün {_at_clock(when)} yaptın)"
     return ""
+
+
+CHORE_LINES = 4  # chores done today said in the step prompt, the latest
+_CHORE_PLAIN = {"bir", "bu", "şu", "o", "kısa", "uzun", "yeni", "biraz", "a", "an", "the"}
+
+
+def _chore(what):
+    """(DONE_CHORES index, thing, verb, the word before the thing or '') of a done action."""
+    for i, (thing, verb) in enumerate(DONE_CHORES):
+        m = thing.search(what)
+        if m and verb.search(what) and not _NOT_DONE_RE.search(what):
+            before = re.findall(r"\w+", what[:m.start()])
+            word = before[-1].lower() if before else ""
+            return i, thing, verb, "" if word in _CHORE_PLAIN else word[:4]
+    return None
+
+
+def _done_chore_lines(scratch) -> list[str]:
+    """ 'Bugün 07:11'de yaptın, 13:01'de yine yaptın: "kurabiye hamuru hazırlıyor". Bu
+    üçüncü kez olur; ...' for each chore (DONE_CHORES) done today, not the one under way.
+
+    hakem-kosu26: cookie dough at 07:11, 13:01, 14:19, 18:21 and the Sofia message at 11:17,
+    15:19, 19:33 in free choice; "(bugün ... yaptın)" was only on the goal and plan lines.
+    Cookie dough is not cake dough ("kek hamuru"): the word before the thing tells them."""
+    now = getattr(scratch, "curr_time", None)
+    if not now:
+        return []
+    current = getattr(scratch, "act_start_time", None)
+    groups = []  # [chore, [(when, what)]]
+    for when, what in getattr(scratch, "done_today", None) or []:
+        if not when or when == current or when.date() != now.date() or when > now:
+            continue
+        chore = _chore(what)
+        if not chore:
+            continue
+        i, thing, verb, word = chore
+        for group in groups:
+            j, _, _, other = group[0]
+            first = group[1][0][1]
+            if i == j and (not word or not other or word == other) \
+                    and _same_work(first, what, thing, verb, _objects(first, thing, verb)):
+                group[1].append((when, what))
+                break
+        else:
+            groups.append([chore, [(when, what)]])
+    out = []
+    for _chore_key, done in sorted(groups, key=lambda g: g[1][-1][0])[-CHORE_LINES:]:
+        times = f"{_at_clock(done[0][0])} yaptın" + "".join(
+            f", {_at_clock(t)} yine yaptın" for t, _ in done[1:])
+        line = f'Bugün {times}: "{_short(done[-1][1], 70)}".'
+        if len(done) >= 2:
+            line += (" Bir daha yaparsan bu üçüncü kez olur; bitmiş işi yeniden yapma, "
+                     "gerekmiyorsa başka bir şeye geç.")
+        out.append(line)
+    return out
 
 
 def _same_work(task, what, thing, verb, want, said=False) -> bool:
