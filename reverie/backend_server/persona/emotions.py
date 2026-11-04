@@ -138,10 +138,13 @@ SAID_RE = re.compile(r"\b(davet|teklif|itiraf) ett(im|ik)\b|\b(sordum|söyledim|
 # her answer came (hakem-kosu26 #5). Not "net bir cevap vermedi": a vague answer is one
 # ... and "Klaus'un cevap vermemesi" (run 27, 20:58:40); not "karşılık bulmadı" (an answer
 # that did not amuse, 13:53:10)
-SILENCE_RE = re.compile(r"(?<!net bir )(?<!açık bir )\b(cevap|yanıt|karşılık) "
-                        r"(vermedi\w*|vermiyor\w*|vermeme\w*|vermeyince|vermeyiş\w*"
-                        r"|gelmedi\w*|gelmiyor\w*|gelmeme\w*|gelmeyince)\b|\bsessiz kaldı\b",
-                        re.I)
+# ... and "Klaus cevabını vermeden konuyu değiştirdi" (run 28, 18:00:40, felt on the spot
+# in the step of her own new line, hakem-kosu28 #2); not one's own "cevabımı veremeden"
+SILENCE_RE = re.compile(r"(?<!net bir )(?<!açık bir )\b(cevap|cevabı|cevabını|yanıt|yanıtı"
+                        r"|yanıtını|karşılık) "
+                        r"(vermedi\w*|vermiyor\w*|vermeme\w*|vermeyince|vermeyiş\w*|vermeden"
+                        r"|vermeyip|gelmedi\w*|gelmiyor\w*|gelmeme\w*|gelmeyince)\b"
+                        r"|\bsessiz kaldı\b", re.I)
 ANSWER_WITHIN = datetime.timedelta(seconds=30)
 # "They did not answer" is felt only once our last line to them is this old and they said
 # nothing since: run 27, 18:58:10 Maria's "Klaus cevap vermedi" ten seconds after her
@@ -189,6 +192,13 @@ def last_heard(persona, name):
     return lines[-1] if lines else None
 
 
+def last_talk(persona, name):
+    """When we last talked with `name` (their last line to us or ours to them), or None."""
+    heard = last_heard(persona, name)
+    times = [x for x in (heard[0] if heard else None, _note_said(persona).get(name)) if x]
+    return max(times) if times else None
+
+
 def _silence_early(persona, item, here=()):
     """Why "they did not answer" is not (yet) true, or "": our last line to them is younger
     than SILENCE_WAIT (SILENCE_WAIT_HERE when they are with us), or they spoke to us after it."""
@@ -221,6 +231,11 @@ def waits_for_talk(item, said_to=()):
 
 
 REPEAT_WINDOW = datetime.timedelta(minutes=60)
+# One brush-off is one wound whatever it is called: run 28, Isabella's "Bu konuda pek konuşmak
+# istemiyorum" (18:16) and "Belki yarın konuşuruz" (18:17) were Klaus's rebuff 18:16:30 and
+# rejection 18:17:30, both at 0.8 (hakem-kosu28 #6). These labels are one event to the
+# same-event-and-target dedupe of _felt_lately.
+HURT_EVENTS = {"rebuff", "rejection", "hurt"}
 # Felt at most once a day about the same person: the till wrote four
 # "X paid, after the empty room" successes for Isabella in one day.
 ONCE_A_DAY = ("success", "praise")
@@ -502,7 +517,7 @@ def _felt_lately(persona, item):
     if event and target:
         # Without a target the event alone says too little: "worry: the cafe
         # is empty" then "worry: the rent" are two things
-        keys.append(("event", target, event))
+        keys.append(("event", target, "rebuff" if event in HURT_EVENTS else event))
     if event in ONCE_A_DAY and target:
         keys.append(("day", target, event, when.date()))
     recent = {k: t for k, t in getattr(persona, "_felt_recent", {}).items()
@@ -638,6 +653,22 @@ GOALS_REVIEW_HOURS = (10, 15)  # mid-morning and afternoon the day's goals come 
 # A drive urge is felt when it arises, then fades from the prompt: repeated in
 # every step it became the persona's whole day.
 URGE_SHOWN_MIN = 15
+# One action this long asks for a break, a meal or someone, once in each hour more of it:
+# run 28, Maria's stream 187 min and Klaus's article 255 min under one caption each
+# (hakem-kosu28, scorer flags)
+LONG_ACTION_MIN = 90
+LONG_ACTION_EVERY = datetime.timedelta(hours=1)
+# The evening alone with someone known awake in the same building: a way over, once in each
+# COMPANY_EVERY from COMPANY_QUIET after one's own last line (or from COMPANY_FROM_HOUR).
+# Run 28: Klaus and Maria in their dorm rooms 18:36-23:00, ten tiles and a wall apart, not
+# a line. Their prompts came only at plan-slot ends (19:06, 20:06, 20:46; 18:34, 18:59,
+# 20:59), and the prompt's company line (claude_structure._company_lines) waited an hour
+# after one's last line: Maria's 18:59:40 was 59 min after 18:00:40 (hakem-kosu28 #1).
+COMPANY_FROM_HOUR = 18
+COMPANY_UNTIL = (21, 30)
+COMPANY_QUIET = datetime.timedelta(minutes=30)
+COMPANY_EVERY = datetime.timedelta(hours=1)
+COMPANY_QUOTE_CHARS = 90
 FAREWELL_RE = re.compile(
     r"görüşürüz|görüşmek üzere|hoşça kal|hoşçakal|güle güle|sonra konuşuruz|kendine iyi bak"
     r"|iyi (günler|akşamlar|geceler|çalışmalar)|\bbye\b|see you"
@@ -714,8 +745,17 @@ def _drive_urges(persona, present=()):
     if mind(persona).state.drives.get("social", 0.0) >= LONELY_AT:
         out.append(("lonely", "You have hardly talked to anyone for hours; you would "
                               "like some company."))
+    company = _company_urge(persona)
+    if company:
+        out.append(company)
     if started and doing:
         minutes = (s.curr_time - started).total_seconds() / 60
+        if minutes >= LONG_ACTION_MIN and not getattr(s, "chatting_with", None):
+            n = int((minutes - LONG_ACTION_MIN) * 60 // LONG_ACTION_EVERY.total_seconds())
+            what = doing if len(doing) <= 60 else doing[:57] + "..."
+            out.append((f"long@{started}@{n}",
+                        f"{int(minutes)} dakikadır aynı şeyi yapıyorsun ({what}); mola, yemek "
+                        "ya da biriyle konuşmak?"))
         if minutes >= DRIFT_AFTER_MIN:
             # Klaus wrote for six hours and felt nothing: ask once how it is going
             out.append((f"drift@{started}",
@@ -731,6 +771,54 @@ def _drive_urges(persona, present=()):
                     f"{when}. Your goals for today were: " + "; ".join(goals[:6])
                     + ". Which of them have you not got to yet?"))
     return out
+
+
+def _company_urge(persona):
+    """(key, line) naming the known people awake in our building (Persona._in_building) with a
+    way over, in the evening, alone (nobody in our room, no talk, not walking, not at work in
+    our own place), from COMPANY_QUIET after our last line; a new key each COMPANY_EVERY.
+    What they last said to us today is quoted. None otherwise."""
+    s = persona.scratch
+    now = s.curr_time
+    if not now or now.hour < COMPANY_FROM_HOUR or (now.hour, now.minute) >= COMPANY_UNTIL \
+            or getattr(s, "chatting_with", None) or getattr(s, "planned_path", None) \
+            or getattr(persona, "_in_room", None):
+        return None
+    owns = (getattr(s, "job", None) or {}).get("owns") or []
+    if any(o in (getattr(s, "act_address", None) or "") for o in owns):
+        return None
+    known = mind(persona).state.relationships
+    near = [n for n in getattr(persona, "_in_building", None) or [] if n in known]
+    if not near:
+        return None
+    base = now.replace(hour=COMPANY_FROM_HOUR, minute=0, second=0, microsecond=0)
+    last = getattr(persona, "_last_line_at", None)
+    if last and last.date() == now.date():
+        base = max(base, last + COMPANY_QUIET)
+    if now < base:
+        return None
+    n = int((now - base) // COMPANY_EVERY)
+    names = ", ".join(x.split()[0] for x in near)
+    line = (f"Akşam oldu ve bir süredir yalnızsın; {names} de şu an bu binada, uyanık. "
+            "Odasına uğrayabilir, kapısını çalıp bir şey sorabilir ya da birlikte bir şey "
+            "yapmayı önerebilirsin.")
+    for name in near:
+        heard = last_heard(persona, name)
+        if heard and heard[0].date() == now.date():
+            said = " ".join(str(heard[1]).split())
+            if len(said) > COMPANY_QUOTE_CHARS:
+                said = said[:COMPANY_QUOTE_CHARS - 3] + "..."
+            line += f' {name.split()[0]} sana en son (saat {heard[0]:%H:%M}) "{said}" demişti.'
+    return (f"company@{base:%Y-%m-%d %H:%M}@{n}", line)
+
+
+def company_urged(persona):
+    """A company urge (_company_urge) woke the persona within COMPANY_EVERY."""
+    now = persona.scratch.curr_time
+    fired = getattr(persona, "_urges_fired", None) or {}
+    return bool(now) and any(key.startswith("company@") and when
+                             and datetime.timedelta(0) <= now - when < COMPANY_EVERY
+                             for key, when in fired.items())
 
 
 def _close(m, kind, targets, now):
