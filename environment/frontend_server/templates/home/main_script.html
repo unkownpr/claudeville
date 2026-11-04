@@ -273,6 +273,7 @@
 			if (result.status === 'ok' || result.status === 'busy') {
 				simulatedStep = result.current_step;
 				queuedMovements = result.queued_movements;
+				if (result.skipped_night) showNightSkip(result.skipped_night);
 			} else if (result.status === 'budget') {
 				// Spend limit hit: stop asking the backend for more steps
 				simulationActive = false;
@@ -354,6 +355,22 @@
 		line.appendChild(document.createTextNode(text));
 		log.appendChild(line);
 		log.scrollTop = log.scrollHeight;
+		return line;
+	}
+
+	// Everyone asleep: the backend skipped the night ({from, to} sim times). It
+	// stops for midnight's step, so a skip from where the last one ended
+	// continues that line: "Gece atlandı: 23:40 → 06:00".
+	let nightSkip = null;
+	function showNightSkip(skip) {
+		const hm = t => (/(\d+:\d+):\d+$/.exec(String(t || "")) || [])[1] || "?";
+		const from = hm(skip.from), to = hm(skip.to);
+		if (nightSkip && nightSkip.to === from) {
+			nightSkip.to = to;
+		} else {
+			nightSkip = { from, to, line: addPlayerLog("Sistem", "") };
+		}
+		nightSkip.line.lastChild.textContent = `Gece atlandı: ${nightSkip.from} → ${nightSkip.to}`;
 	}
 
 	document.getElementById("player-form").addEventListener("submit", async function(e) {

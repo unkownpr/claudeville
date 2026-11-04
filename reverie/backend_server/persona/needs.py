@@ -859,6 +859,22 @@ def is_night_sleep(scratch, description, minutes):
         bool(IN_BED_RE.search(description or "")) or (minutes or 0) >= FALLS_ASLEEP_MIN)
 
 
+def critical_in(scratch):
+    """Minutes from needs_time until a rising need turns critical (urgent asks then), or
+    None. Rates as update's: asleep, fatigue falls and the rest rise at a third; a need
+    already critical and asked about asks no more. (The night skip's end, reverie.)"""
+    alerted = getattr(scratch, "needs_alerted", None) or set()
+    asleep = _on_site(scratch) and is_asleep(scratch)
+    out = None
+    for need, level in (scratch.needs or {}).items():
+        if (need == "fatigue" and asleep) or need not in RISE \
+                or (level >= CRITICAL and need in alerted):
+            continue
+        minutes = max(0.0, (CRITICAL - level) / (RISE[need] / (3 if asleep else 1)))
+        out = minutes if out is None else min(out, minutes)
+    return out
+
+
 def urgent(scratch):
     """True once when a need turns critical and the persona is not handling it.
 
