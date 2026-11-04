@@ -72,14 +72,15 @@ def describe(persona, interlocutor=None):
     return "\n".join(keep).strip()
 
 
-def feel(persona, feelings, present=(), visitors=(), unsaid=None):
+def feel(persona, feelings, present=(), visitors=(), unsaid=None, answered=()):
     """Feed the persona's own appraisals into limbic; malformed items are skipped.
 
     present: townspeople with the persona right now; visitors: out-of-town
     people talking to them. Only a feeling about one of them is contact; a
     feeling about anyone or anything else is just a thought. unsaid: the one we
     are walking over to with a line not said yet; what it says to them is no feeling yet
-    (_about_unsaid).
+    (_about_unsaid). answered: those who spoke to us this step or within ANSWER_WITHIN;
+    "they did not answer" about them is not felt (_about_answered).
     """
     m = mind(persona)
     now = _now(persona)
@@ -89,7 +90,8 @@ def feel(persona, feelings, present=(), visitors=(), unsaid=None):
             _log_dropped(persona, {}, "not an object")
             continue
         item = _english_event(item)
-        why = _about_unsaid(item, unsaid) or _felt_lately(persona, item)
+        why = _about_unsaid(item, unsaid) or _about_answered(item, answered) \
+            or _felt_lately(persona, item)
         if why:
             _log_dropped(persona, item, why)
             continue
@@ -125,9 +127,17 @@ def feel(persona, feelings, present=(), visitors=(), unsaid=None):
 # What a feeling says was said to someone: run 24, 21:25:50 Maria walking over to Klaus
 # filed "Klaus'a davet ettim, cevabını bilmiyorum"; the invitation was said at 21:26:30
 # (hakem-kosu24 #3). Said, or its answer awaited: not "sormak istiyorum" (still to come)
+# ... and "konuşmaya cesaret edebildiğim" about a line held and dropped (run 26, 11:28:20,
+# hakem-kosu26 #4)
 SAID_RE = re.compile(r"\b(davet|teklif|itiraf) ett(im|ik)\b|\b(sordum|söyledim|dedim|çağırdım)\b"
                      r"|\bdavetim|\bteklifim|cevap (vermedi|gelmedi)"
+                     r"|\bcesaret (ett(im|iğim)|edebil(dim|diğim))\b"
                      r"|\bI (asked|told|said|invited)\b", re.I)
+# "They did not answer": run 26, 18:25:40 Klaus's "Isabella hâlâ cevap vermedi" in the step
+# her answer came (hakem-kosu26 #5). Not "net bir cevap vermedi": a vague answer is one
+SILENCE_RE = re.compile(r"(?<!net bir )(?<!açık bir )\b(cevap|yanıt|karşılık) "
+                        r"(vermedi|vermiyor|gelmedi)\b|\bsessiz kaldı\b", re.I)
+ANSWER_WITHIN = datetime.timedelta(seconds=30)
 
 
 def _about_unsaid(item, unsaid):
@@ -137,6 +147,26 @@ def _about_unsaid(item, unsaid):
             or not SAID_RE.search(str(item.get("summary") or "")):
         return ""
     return f"about a line to {unsaid.split()[0]} not said yet"
+
+
+def _about_answered(item, answered):
+    """Why "they did not answer" about someone who just spoke to us is wrong, or ""."""
+    target = str(item.get("target") or "")
+    if not target or target not in set(answered or ()) \
+            or not SILENCE_RE.search(str(item.get("summary") or "")):
+        return ""
+    return f"{target.split()[0]} answered within {ANSWER_WITHIN.seconds} s"
+
+
+def waits_for_talk(item, said_to=()):
+    """Is this appraisal read after the step's talk is synced: about one we said a line to
+    this step (it may be held, _about_unsaid) or about someone not answering (their
+    answer may come this very step, _about_answered)."""
+    if not isinstance(item, dict):
+        return False
+    target = str(item.get("target") or "")
+    return bool(target) and (target in set(said_to or ())
+                             or bool(SILENCE_RE.search(str(item.get("summary") or ""))))
 
 
 REPEAT_WINDOW = datetime.timedelta(minutes=60)
