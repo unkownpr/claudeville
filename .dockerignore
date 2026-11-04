@@ -1,0 +1,20 @@
+# Never in the image: git history, secrets, worktrees, local run data
+.git
+.env
+.env.*
+.wt
+.claude
+olcum
+plans
+node_modules
+test-results
+playwright-report
+local_config.json
+**/__pycache__
+# Keep the empty runs dir so the named volume mounted there is owned by app
+environment/frontend_server/storage/runs/*
+!environment/frontend_server/storage/runs/.gitkeep
+environment/frontend_server/temp_storage/*
+!environment/frontend_server/temp_storage/.gitkeep
+environment/frontend_server/compressed_storage/*
+!environment/frontend_server/compressed_storage/.gitkeep

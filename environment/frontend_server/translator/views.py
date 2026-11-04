@@ -6,8 +6,11 @@ File: views.py
 """
 
 import datetime
+import hmac
 import json
 import os
+import threading
+import time
 
 import requests
 from django.http import Http404, HttpResponse, JsonResponse
@@ -21,6 +24,41 @@ BACKEND_URL = "http://127.0.0.1:5000"
 # Claude calls that may take 120 s) before it answers; a shorter read timeout
 # reports 504 while the backend is still stepping.
 SIMULATE_TIMEOUT = (5, 1800)
+
+# Start gate: the sim makes no Claude call until a visitor enters this
+# password (env only, never in the repo). Unset/empty = start always refused.
+START_PASSWORD_ENV = "CLAUDEVILLE_START_PASSWORD"
+START_MAX_FAILS = 5
+START_WINDOW_S = 600
+# ip -> monotonic times of wrong passwords within START_WINDOW_S.
+# ponytail: in-memory, per process, forgotten on restart; enough for one
+# runserver process. Shared store (Redis/DB) only if it ever runs >1 worker.
+_start_fails = {}
+_start_fails_lock = threading.Lock()
+
+
+def _client_ip(request):
+    # ponytail: first X-Forwarded-For value. Traefik replaces the header from
+    # untrusted clients, so behind it this is the visitor; without a proxy a
+    # client could rotate it, so the limit is only meaningful behind Traefik.
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    return forwarded.split(",")[0].strip() or request.META.get("REMOTE_ADDR", "")
+
+
+def _recent_fails(ip, now):
+    """Wrong attempts of ip inside the window (drops expired ones). Hold the lock."""
+    fails = [t for t in _start_fails.get(ip, ()) if now - t < START_WINDOW_S]
+    if fails:
+        _start_fails[ip] = fails
+    else:
+        _start_fails.pop(ip, None)
+    return fails
+
+
+def _locked_reply():
+    return JsonResponse(
+        {"status": "locked", "message": "Simülasyon başlatılmadı."}, status=403
+    )
 
 
 # =============================================================================
@@ -70,10 +108,71 @@ def api_save(request):
         return JsonResponse({"error": str(e)}, status=502)
 
 
+def api_start(request):
+    """Check the start password; on success unlock the backend for this visitor."""
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+
+    ip = _client_ip(request)
+    with _start_fails_lock:
+        if len(_recent_fails(ip, time.monotonic())) >= START_MAX_FAILS:
+            return JsonResponse(
+                {"status": "limited", "message": "Çok fazla yanlış deneme. 10 dakika sonra tekrar dene."},
+                status=429,
+            )
+
+    expected = os.environ.get(START_PASSWORD_ENV, "")
+    if not expected:
+        return JsonResponse(
+            {"status": "disabled", "message": "Başlatma bu sunucuda kapalı."}, status=403
+        )
+    try:
+        given = json.loads(request.body or b"{}").get("password", "")
+    except (ValueError, AttributeError):
+        given = ""
+    if not isinstance(given, str) or not hmac.compare_digest(
+        given.encode(), expected.encode()
+    ):
+        with _start_fails_lock:
+            _recent_fails(ip, time.monotonic())
+            _start_fails.setdefault(ip, []).append(time.monotonic())
+        return JsonResponse({"status": "denied", "message": "Parola yanlış."}, status=403)
+
+    try:
+        response = requests.post(f"{BACKEND_URL}/start", timeout=5)
+        response.raise_for_status()
+    except requests.RequestException:
+        return JsonResponse(
+            {"status": "error", "message": "Simülasyon sunucusuna ulaşılamadı."}, status=502
+        )
+    request.session.cycle_key()
+    request.session["started"] = True
+    return JsonResponse({"status": "ok", "started": True})
+
+
+def api_stop(request):
+    """Lock the backend again (only a visitor who started it may stop it)."""
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+    if not request.session.get("started"):
+        return _locked_reply()
+    request.session["started"] = False
+    try:
+        response = requests.post(f"{BACKEND_URL}/stop", timeout=5)
+        response.raise_for_status()
+    except requests.RequestException:
+        return JsonResponse(
+            {"status": "error", "message": "Simülasyon sunucusuna ulaşılamadı."}, status=502
+        )
+    return JsonResponse({"status": "ok", "started": False})
+
+
 def api_simulate(request):
     """Request simulation steps from backend."""
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
+    if not request.session.get("started"):
+        return _locked_reply()
 
     try:
         data = json.loads(request.body) if request.body else {}
@@ -284,6 +383,9 @@ def home(request):
         "persona_names": persona_names,
         "persona_init_pos": persona_init_pos,
         "mode": "simulate",
+        # A reload resumes only if this visitor started it and the backend
+        # (which locks again on restart) is still running.
+        "started": bool(request.session.get("started") and status.get("started")),
     }
     template = "home/home.html"
     return render(request, template, context)

@@ -82,6 +82,12 @@
 
 <!-- Visitor panel: the player walks up to a resident and talks -->
 <div id="player-panel" class="ui-overlay" style="position:fixed;left:16px;top:96px;width:280px;max-width:calc(100vw - 32px);background:rgba(20,20,35,.92);color:#eee;border-radius:8px;padding:10px;font-size:13px;z-index:20">
+  <!-- Start gate: nothing is simulated (no Claude call) before the password -->
+  <form id="start-form" style="display:flex;gap:4px;margin-bottom:4px">
+    <input id="start-password" type="password" autocomplete="current-password" placeholder="Başlatma parolası" style="flex:1;min-width:0">
+    <button id="start-button" type="submit">Başlat</button>
+  </form>
+  <div id="start-message" style="min-height:1em;margin-bottom:6px;color:#f0b37e"></div>
   <div style="font-weight:600;margin-bottom:6px">Kasabaya gir</div>
   <input id="player-name" placeholder="Adın (ör. Semih)" style="width:100%;box-sizing:border-box;margin-bottom:4px">
   <select id="player-target" style="width:100%;margin-bottom:4px">

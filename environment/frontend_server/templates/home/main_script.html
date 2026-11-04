@@ -240,7 +240,9 @@
 	// Simulation Control (Frontend-driven)
 	// ==========================================================================
 	let isSimulating = false;
-	let simulationActive = true;  // Master switch for auto-simulation
+	// Master switch for auto-simulation. Off until this visitor starts the sim
+	// with the password (or already did: the server says so on reload).
+	let simulationActive = {{ started|yesno:"true,false" }};
 	let queuedMovements = 0;      // Steps queued but not yet animated
 	let displayedStep = step;     // Step currently being displayed
 	let simulatedStep = step;     // Step simulated on backend
@@ -259,6 +261,13 @@
 				body: JSON.stringify({ steps: numSteps })
 			});
 			const result = await response.json();
+			if (result.status === 'locked') {
+				// Not started (or the server restarted): ask for the password again
+				setStarted(false);
+				isSimulating = false;
+				updateSimStatus('Simülasyon başlatılmadı', false);
+				return;
+			}
 			// 'busy': a step is already running (CLI or an earlier batch); its
 			// counters are still the backend's real state.
 			if (result.status === 'ok' || result.status === 'busy') {
@@ -280,6 +289,58 @@
 		isSimulating = false;
 		updateSimStatus('Hazır', false);
 	}
+
+	// ==========================================================================
+	// Start gate (Başlat / Durdur)
+	// ==========================================================================
+	function setStarted(on) {
+		simulationActive = on;
+		document.getElementById("start-password").hidden = on;
+		document.getElementById("start-button").textContent = on ? "Durdur" : "Başlat";
+	}
+
+	function showStartMessage(text) {
+		document.getElementById("start-message").textContent = text;
+	}
+
+	const START_ERRORS = {
+		403: "Parola yanlış.",
+		429: "Çok fazla yanlış deneme. 10 dakika sonra tekrar dene.",
+	};
+
+	document.getElementById("start-form").addEventListener("submit", async function(e) {
+		e.preventDefault();
+		const stopping = simulationActive;
+		const passwordEl = document.getElementById("start-password");
+		const button = document.getElementById("start-button");
+		button.disabled = true;
+		showStartMessage("");
+		try {
+			const r = await fetch(stopping ? "{% url 'api_stop' %}" : "{% url 'api_start' %}", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
+				body: JSON.stringify(stopping ? {} : { password: passwordEl.value })
+			});
+			let data = {};
+			try { data = await r.json(); } catch (err) {}
+			if (r.ok) {
+				passwordEl.value = "";
+				setStarted(!stopping);
+				if (stopping) {
+					updateSimStatus("Durduruldu", false);
+				} else {
+					maybeRequestSimulation();
+				}
+			} else if (stopping && r.status === 403) {
+				setStarted(false);
+			} else {
+				showStartMessage(data.message || START_ERRORS[r.status] || "Bir hata oluştu.");
+			}
+		} catch (err) {
+			showStartMessage("Sunucuya ulaşılamadı.");
+		}
+		button.disabled = false;
+	});
 
 	// ==========================================================================
 	// Visitor (player) chat
@@ -1723,7 +1784,10 @@
 	});
 
 	// Initial simulation request to get things started
+	setStarted(simulationActive);
 	if (simulationActive) {
 		requestSimulation(TARGET_BUFFER);
+	} else {
+		updateSimStatus('Simülasyon başlatılmadı', false);
 	}
 </script>

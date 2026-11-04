@@ -18,6 +18,8 @@ import django  # noqa: E402
 
 django.setup()
 
+from django.conf import settings  # noqa: E402
+
 import requests  # noqa: E402
 from django.test import Client  # noqa: E402
 from django.test.utils import (  # noqa: E402
@@ -45,6 +47,14 @@ def backend_reply(payload, status=200):
     resp.json.return_value = payload
     resp.raise_for_status.return_value = None
     return resp
+
+
+def start_session(client):
+    """The start password was accepted: api/simulate is locked without this."""
+    session = client.session
+    session["started"] = True
+    session.save()
+    client.cookies[settings.SESSION_COOKIE_NAME] = session.session_key
 
 
 def csrf_client():
@@ -115,6 +125,7 @@ class CsrfTest(InRunDir):
         self.assertIn("csrftoken", page.cookies)
         token = re.search(r'CSRF_TOKEN = "([^"]+)"', page.content.decode())
         self.assertIsNotNone(token, "home page must expose the CSRF token to JS")
+        start_session(client)
 
         ok = backend_reply({"status": "ok", "current_step": 8, "queued_movements": 1})
         with mock.patch.object(views.requests, "post", return_value=ok) as post:
@@ -130,8 +141,8 @@ class CsrfTest(InRunDir):
     def test_frontend_sends_token_on_every_post(self):
         templates = FRONTEND / "templates"
         home = (templates / "home" / "main_script.html").read_text()
-        self.assertEqual(home.count("method: 'POST'") + home.count('method: "POST"'), 3)
-        self.assertEqual(home.count('"X-CSRFToken": CSRF_TOKEN'), 3)
+        self.assertEqual(home.count("method: 'POST'") + home.count('method: "POST"'), 4)
+        self.assertEqual(home.count('"X-CSRFToken": CSRF_TOKEN'), 4)
         tester = (templates / "path_tester" / "main_script.html").read_text()
         self.assertIn('setRequestHeader("X-CSRFToken"', tester)
 
@@ -213,8 +224,10 @@ class SimulateTimeoutTest(InRunDir):
 
     def test_read_timeout_covers_ten_steps_of_claude_calls(self):
         ok = backend_reply({"status": "ok", "current_step": 8, "queued_movements": 1})
+        client = csrf_client()
+        start_session(client)
         with mock.patch.object(views.requests, "post", return_value=ok) as post:
-            resp = csrf_client().post(
+            resp = client.post(
                 "/api/simulate/",
                 data='{"steps": 2}',
                 content_type="application/json",

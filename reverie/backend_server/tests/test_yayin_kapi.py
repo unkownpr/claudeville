@@ -1,0 +1,367 @@
+"""Publish gate: no Claude call before a visitor starts the sim with the password.
+
+Backend (Flask) keeps a process-wide lock; Django checks the password and
+keeps a per-visitor session. No real Claude calls, no real backend.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from flask import Flask
+
+REPO = Path(__file__).resolve().parents[3]
+FRONTEND = REPO / "environment" / "frontend_server"
+sys.path.insert(0, str(FRONTEND))
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "frontend_server.settings")
+
+import django  # noqa: E402
+
+django.setup()
+
+from django.test import Client  # noqa: E402
+from django.test.utils import (  # noqa: E402
+    setup_test_environment,
+    teardown_test_environment,
+)
+
+import reverie  # noqa: E402
+from persona.prompt_template import claude_structure  # noqa: E402
+from tests.test_reverie_api import StepPersona, make_step_server  # noqa: E402
+from translator import views  # noqa: E402
+
+TOKEN = "b" * 32
+PASSWORD = "dogru-parola"
+
+
+def setUpModule():
+    setup_test_environment()
+
+
+def tearDownModule():
+    teardown_test_environment()
+
+
+# =============================================================================
+# Backend (reverie.py Flask)
+# =============================================================================
+
+
+class BackendLockTest(unittest.TestCase):
+    def setUp(self):
+        self.server = make_step_server([StepPersona("A")])
+        self.server.sim_code = "sim"
+        self.server.flask_app = Flask("test")
+        self.server._setup_flask_routes()
+        self.steps = mock.MagicMock()
+        self.server._process_step_unlocked = self.steps
+        self.client = self.server.flask_app.test_client()
+        patches = [
+            mock.patch.object(claude_structure, "ClaudeSDKClient"),
+            mock.patch.object(reverie, "over_budget", lambda: False),
+            mock.patch.object(reverie.cli, "print_step_start"),
+        ]
+        self.sdk = patches[0].start()
+        for p in patches[1:]:
+            p.start()
+        for p in patches:
+            self.addCleanup(p.stop)
+
+    def test_new_server_is_locked(self):
+        self.assertFalse(reverie.ReverieServer.started)
+        self.assertFalse(self.client.get("/status").get_json()["started"])
+
+    def test_locked_simulate_runs_no_step_and_no_claude(self):
+        body = self.client.post("/simulate", json={"steps": 5}).get_json()
+        self.assertEqual(body["status"], "locked")
+        self.steps.assert_not_called()
+        self.sdk.assert_not_called()
+        self.assertEqual(self.server.step, 3)
+
+    def test_start_unlocks_and_stop_locks_again(self):
+        self.assertEqual(self.client.post("/start").get_json()["started"], True)
+        self.assertTrue(self.client.get("/status").get_json()["started"])
+        body = self.client.post("/simulate", json={"steps": 2}).get_json()
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(self.steps.call_count, 2)
+
+        self.assertEqual(self.client.post("/stop").get_json()["started"], False)
+        body = self.client.post("/simulate", json={"steps": 2}).get_json()
+        self.assertEqual(body["status"], "locked")
+        self.assertEqual(self.steps.call_count, 2)
+
+    def test_start_only_from_loopback(self):
+        resp = self.client.post("/start", environ_base={"REMOTE_ADDR": "10.0.0.7"})
+        self.assertEqual(resp.status_code, 403)
+        self.assertFalse(self.server.started)
+
+    def test_locked_player_say_only_queues(self):
+        self.server.personas["A"].scratch.player_inbox = []
+        resp = self.client.post("/player_say", json={"target": "A", "text": "selam"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.server.personas["A"].scratch.player_inbox, [("Ziyaretçi", "selam")])
+        self.steps.assert_not_called()
+
+    def test_cli_run_steps_ignores_the_web_lock(self):
+        with mock.patch.object(self.server, "_process_step") as step:
+            self.server.run_steps(2)
+        self.assertEqual(step.call_count, 2)
+
+    def test_serve_mode_saves_after_each_batch(self):
+        self.client.post("/start")
+        save = mock.MagicMock()
+        self.server._save_unlocked = save
+        with mock.patch.object(reverie, "SERVE", True):
+            self.client.post("/simulate", json={"steps": 2})
+        save.assert_called_once()
+        self.assertFalse(self.server._step_lock.locked())
+
+    def test_local_mode_does_not_autosave(self):
+        self.client.post("/start")
+        save = mock.MagicMock()
+        self.server._save_unlocked = save
+        with mock.patch.object(reverie, "SERVE", False):
+            self.client.post("/simulate", json={"steps": 2})
+        save.assert_not_called()
+
+
+class ServeModeStartupTest(unittest.TestCase):
+    def test_serve_mode_does_not_warm_sessions_at_boot(self):
+        # Warm-up sends each persona's initial prompt: a Claude call per persona
+        # on every container start, before anyone entered the password.
+        server = make_step_server([StepPersona("A")])
+        with (
+            mock.patch.object(reverie, "SERVE", True),
+            mock.patch.object(claude_structure, "initialize_all_personas_sync") as warm,
+        ):
+            server._warm_sessions()
+        warm.assert_not_called()
+
+    def test_local_mode_still_warms_sessions(self):
+        server = make_step_server([StepPersona("A")])
+        with (
+            mock.patch.object(reverie, "SERVE", False),
+            mock.patch.object(claude_structure, "initialize_all_personas_sync") as warm,
+        ):
+            server._warm_sessions()
+        warm.assert_called_once_with(server.personas)
+
+    def test_serve_mode_picks_new_run_without_stdin(self):
+        with (
+            mock.patch.object(reverie, "SERVE", True),
+            mock.patch("builtins.input", side_effect=EOFError) as ask,
+        ):
+            origin, target = reverie.pick_simulation("base_x", "old_run")
+        ask.assert_not_called()
+        self.assertEqual(origin, "base_x")
+        self.assertTrue(target.startswith("base_x_"))
+
+    def test_serve_mode_waits_on_http_instead_of_cli(self):
+        rs = mock.MagicMock()
+        with mock.patch.object(reverie, "SERVE", True):
+            reverie.run_server(rs)
+        rs.start_http_server.assert_called_once()
+        rs.flask_thread.join.assert_called_once()
+        rs.open_server.assert_not_called()
+
+    def test_local_mode_keeps_cli(self):
+        rs = mock.MagicMock()
+        with mock.patch.object(reverie, "SERVE", False):
+            reverie.run_server(rs)
+        rs.open_server.assert_called_once()
+
+
+# =============================================================================
+# Django gate (translator/views.py)
+# =============================================================================
+
+
+def backend_reply(payload, status=200):
+    resp = mock.MagicMock()
+    resp.status_code = status
+    resp.json.return_value = payload
+    resp.raise_for_status.return_value = None
+    return resp
+
+
+class DjangoGateTest(unittest.TestCase):
+    def setUp(self):
+        views._start_fails.clear()
+        self.client = Client(enforce_csrf_checks=True)
+        self.client.cookies["csrftoken"] = TOKEN
+        env = mock.patch.dict(os.environ, {"CLAUDEVILLE_START_PASSWORD": PASSWORD})
+        env.start()
+        self.addCleanup(env.stop)
+        self.post = mock.patch.object(
+            views.requests, "post", return_value=backend_reply({"status": "ok", "started": True})
+        ).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def api(self, url, body=None, **extra):
+        return self.client.post(
+            url,
+            data=json.dumps(body or {}),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=TOKEN,
+            **extra,
+        )
+
+    def start(self, password, **extra):
+        return self.api("/api/start/", {"password": password}, **extra)
+
+    def backend_paths(self):
+        return [c.args[0].removeprefix(views.BACKEND_URL) for c in self.post.call_args_list]
+
+    def test_wrong_password_is_403_and_backend_untouched(self):
+        resp = self.start("yanlis")
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(self.backend_paths(), [])
+
+    def test_missing_or_empty_env_always_refuses(self):
+        for env in ({}, {"CLAUDEVILLE_START_PASSWORD": ""}):
+            with self.subTest(env=env), mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(self.start("").status_code, 403)
+                self.assertEqual(self.start(PASSWORD).status_code, 403)
+        self.assertEqual(self.backend_paths(), [])
+
+    def test_start_needs_csrf_token(self):
+        resp = Client(enforce_csrf_checks=True).post(
+            "/api/start/", data=json.dumps({"password": PASSWORD}), content_type="application/json"
+        )
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(self.backend_paths(), [])
+
+    def test_five_wrong_then_429_even_with_right_password(self):
+        for _ in range(5):
+            self.assertEqual(self.start("yanlis").status_code, 403)
+        self.assertEqual(self.start(PASSWORD).status_code, 429)
+        self.assertEqual(self.backend_paths(), [])
+
+    def test_limit_is_per_forwarded_ip(self):
+        for _ in range(5):
+            self.start("yanlis", HTTP_X_FORWARDED_FOR="1.1.1.1, 10.0.0.2")
+        self.assertEqual(self.start("x", HTTP_X_FORWARDED_FOR="1.1.1.1").status_code, 429)
+        self.assertEqual(self.start("x", HTTP_X_FORWARDED_FOR="2.2.2.2").status_code, 403)
+
+    def test_old_failures_expire_after_ten_minutes(self):
+        with mock.patch.object(views.time, "monotonic", return_value=1000.0):
+            for _ in range(5):
+                self.start("yanlis")
+        with mock.patch.object(views.time, "monotonic", return_value=1000.0 + 601):
+            self.assertEqual(self.start("yanlis").status_code, 403)
+
+    def test_right_password_starts_session_and_backend(self):
+        resp = self.start(PASSWORD)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.backend_paths(), ["/start"])
+        self.assertTrue(self.client.session["started"])
+
+        self.post.return_value = backend_reply({"status": "ok", "current_step": 4, "queued_movements": 1})
+        resp = self.api("/api/simulate/", {"steps": 2})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.backend_paths()[-1], "/simulate")
+
+        self.post.return_value = backend_reply({"status": "ok", "started": False})
+        self.assertEqual(self.api("/api/stop/").status_code, 200)
+        self.assertEqual(self.backend_paths()[-1], "/stop")
+        self.assertEqual(self.api("/api/simulate/", {"steps": 2}).status_code, 403)
+
+    def test_session_cookie_is_signed_and_http_only(self):
+        from django.conf import settings
+
+        self.assertEqual(settings.SESSION_ENGINE, "django.contrib.sessions.backends.signed_cookies")
+        self.start(PASSWORD)
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        self.assertTrue(cookie["httponly"])
+        self.assertEqual(cookie["samesite"], "Lax")
+
+    def test_no_session_simulate_and_stop_are_403(self):
+        for url in ("/api/simulate/", "/api/stop/"):
+            with self.subTest(url=url):
+                self.assertEqual(self.api(url, {"steps": 2}).status_code, 403)
+        self.assertEqual(self.backend_paths(), [])
+
+    def test_home_page_reports_started_only_with_session_and_live_backend(self):
+        get = mock.patch.object(views.requests, "get").start()
+        get.return_value = backend_reply({"sim_code": "nosuch", "step": 1, "started": True})
+        with mock.patch.object(views.os.path, "isdir", return_value=True), mock.patch.object(
+            views, "_run_personas", return_value=([], set())
+        ), mock.patch.object(views, "_persona_init_pos", return_value=[]):
+            self.assertFalse(self.client.get("/simulator_home").context["started"])
+            self.start(PASSWORD)
+            self.assertTrue(self.client.get("/simulator_home").context["started"])
+            get.return_value = backend_reply({"sim_code": "nosuch", "step": 1, "started": False})
+            self.assertFalse(self.client.get("/simulator_home").context["started"])
+
+
+class SettingsFromEnvTest(unittest.TestCase):
+    """Settings are read at import: check them in a fresh interpreter."""
+
+    def load(self, env):
+        code = (
+            "import django; django.setup(); from django.conf import settings as s; "
+            "import json; print(json.dumps([s.DEBUG, s.ALLOWED_HOSTS, s.CSRF_TRUSTED_ORIGINS, "
+            "s.SESSION_COOKIE_SECURE, s.CSRF_COOKIE_SECURE, list(s.SECURE_PROXY_SSL_HEADER)]))"
+        )
+        base = {k: v for k, v in os.environ.items() if not k.startswith("DJANGO_")}
+        base["DJANGO_SETTINGS_MODULE"] = "frontend_server.settings"
+        return subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=FRONTEND,
+            env={**base, **env},
+            capture_output=True,
+            text=True,
+        )
+
+    def test_local_defaults(self):
+        r = self.load({})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        debug, hosts, _, secure_session, _, proxy = json.loads(r.stdout)
+        self.assertTrue(debug)
+        self.assertIn("localhost", hosts)
+        self.assertFalse(secure_session)
+        self.assertEqual(proxy, ["HTTP_X_FORWARDED_PROTO", "https"])
+
+    def test_prod_without_secret_key_refuses_to_start(self):
+        r = self.load({"DJANGO_DEBUG": "0"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("DJANGO_SECRET_KEY", r.stderr)
+
+    def test_prod_settings_from_env(self):
+        r = self.load(
+            {
+                "DJANGO_DEBUG": "0",
+                "DJANGO_SECRET_KEY": "x" * 50,
+                "DJANGO_ALLOWED_HOSTS": "village.example.com, other.example",
+                "DJANGO_CSRF_TRUSTED_ORIGINS": "https://village.example.com",
+            }
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        debug, hosts, origins, secure_session, secure_csrf, _ = json.loads(r.stdout)
+        self.assertFalse(debug)
+        self.assertEqual(hosts, ["village.example.com", "other.example"])
+        self.assertEqual(origins, ["https://village.example.com"])
+        self.assertTrue(secure_session and secure_csrf)
+
+
+class ProdFilesTest(unittest.TestCase):
+    def test_prod_compose_has_no_published_port_and_no_env_file(self):
+        compose = (REPO / "docker-compose.prod.yml").read_text()
+        self.assertNotRegex(compose, r"(?m)^\s*ports:")
+        self.assertNotIn("env_file", compose)
+        self.assertNotRegex(compose, r"(?m)^\s*(stdin_open|tty):")
+        self.assertIn("CLAUDEVILLE_SERVE", compose)
+        self.assertIn("--insecure", compose)
+
+    def test_dockerignore_keeps_secrets_out_of_image(self):
+        ignored = (REPO / ".dockerignore").read_text().split()
+        for path in (".git", ".env", ".wt"):
+            self.assertIn(path, ignored)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -24,6 +24,8 @@ urlpatterns = [
     path("api/status/", translator_views.api_status, name="api_status"),
     path("api/save/", translator_views.api_save, name="api_save"),
     path("api/simulate/", translator_views.api_simulate, name="api_simulate"),
+    path("api/start/", translator_views.api_start, name="api_start"),
+    path("api/stop/", translator_views.api_stop, name="api_stop"),
     path("api/saves/", translator_views.api_saves, name="api_saves"),
     path("api/player_say/", translator_views.api_player_say, name="api_player_say"),
     # Page views

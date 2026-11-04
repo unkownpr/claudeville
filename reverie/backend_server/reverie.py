@@ -200,6 +200,9 @@ def _are_within_range(tile1: tuple, tile2: tuple, vision_r: int = 4) -> bool:
 
 # Backend HTTP server port
 BACKEND_PORT = 5000
+# Server mode (published deploy): no startup menu, no CLI; the process keeps
+# Flask up and saves after every web batch so a restart keeps the run.
+SERVE = os.environ.get("CLAUDEVILLE_SERVE") == "1"
 
 ##############################################################################
 #                                  REVERIE                                   #
@@ -207,6 +210,10 @@ BACKEND_PORT = 5000
 
 
 class ReverieServer:
+    # Web lock: /simulate runs no step (no Claude call) until Django, after a
+    # correct start password, calls /start. CLI `run N` ignores it.
+    started = False
+
     def __init__(self, fork_sim_code, sim_code):
         # FORKING FROM A PRIOR SIMULATION:
         # <fork_sim_code> indicates the simulation we are forking from.
@@ -337,12 +344,7 @@ class ReverieServer:
             )
             self.__dict__.setdefault("_event_tiles", {})[persona_name] = (p_x, p_y)
 
-        # Initialize all persona sessions in parallel (avoids delays later)
-        from persona.prompt_template.claude_structure import (
-            initialize_all_personas_sync,
-        )
-
-        initialize_all_personas_sync(self.personas)
+        self._warm_sessions()
 
         # REVERIE SETTINGS PARAMETERS:
         # <server_sleep> denotes the amount of time that our while loop rests each
@@ -386,6 +388,21 @@ class ReverieServer:
         # Maps group_id -> ConversationGroup
         self.active_conversations: dict[str, ConversationGroup] = {}
 
+    def _warm_sessions(self):
+        """
+        Send every persona's initial prompt now (avoids delays later). Skipped in
+        SERVE mode: it is a Claude call per persona at every container start,
+        before anyone entered the start password; the first step initializes
+        each session lazily instead.
+        """
+        if SERVE:
+            return
+        from persona.prompt_template.claude_structure import (
+            initialize_all_personas_sync,
+        )
+
+        initialize_all_personas_sync(self.personas)
+
     def _setup_flask_routes(self):
         """Set up Flask HTTP endpoints for frontend communication."""
 
@@ -423,8 +440,28 @@ class ReverieServer:
                     "curr_time": self.curr_time.strftime("%B %d, %Y, %H:%M:%S"),
                     "personas": list(self.personas.keys()),
                     "personas_tile": tiles,
+                    "started": self.started,
                 }
             )
+
+        def _from_loopback():
+            return request.remote_addr in ("127.0.0.1", "::1")
+
+        @self.flask_app.route("/start", methods=["POST"])
+        def handle_start():
+            """Unlock /simulate. Only Django (same host) may call this."""
+            if not _from_loopback():
+                return jsonify({"error": "forbidden"}), 403
+            self.started = True
+            return jsonify({"status": "ok", "started": True})
+
+        @self.flask_app.route("/stop", methods=["POST"])
+        def handle_stop():
+            """Lock /simulate again; a running batch finishes."""
+            if not _from_loopback():
+                return jsonify({"error": "forbidden"}), 403
+            self.started = False
+            return jsonify({"status": "ok", "started": False})
 
         @self.flask_app.route("/player_say", methods=["POST"])
         def handle_player_say():
@@ -451,6 +488,15 @@ class ReverieServer:
             Request body: {"steps": N} where N is number of steps to simulate.
             Returns immediately after queueing the steps.
             """
+            if not self.started:
+                return jsonify(
+                    {
+                        "status": "locked",
+                        "current_step": self.step,
+                        "queued_movements": len(self._pending_movements),
+                    }
+                )
+
             if over_budget():
                 return jsonify(
                     {
@@ -473,6 +519,7 @@ class ReverieServer:
                     }
                 )
 
+            steps_run = 0
             try:
                 data = request.get_json() or {}
                 num_steps = min(data.get("steps", 1), 10)  # Cap at 10 steps per request
@@ -484,7 +531,6 @@ class ReverieServer:
                     environment[persona_name] = {"x": tile[0], "y": tile[1]}
 
                 # Run the steps (movements get queued automatically)
-                steps_run = 0
                 for i in range(num_steps):
                     # Budget can be crossed mid-batch; stop instead of running
                     # steps in which every persona move fails.
@@ -516,7 +562,13 @@ class ReverieServer:
                     }
                 )
             finally:
-                self._step_lock.release()
+                try:
+                    if SERVE and steps_run:
+                        self._save_unlocked()
+                except Exception as e:
+                    cli.print_error(f"Autosave failed: {e}")
+                finally:
+                    self._step_lock.release()
 
         @self.flask_app.route("/saves", methods=["GET"])
         def handle_list_saves():
@@ -2356,12 +2408,10 @@ def generate_simulation_name(fork_name):
     return f"{fork_name}_{timestamp}"
 
 
-if __name__ == "__main__":
-    # Load local config
-    config, config_path = load_local_config()
-    default_fork = config.get("default_fork", "the_ville_isabella_maria_klaus")
-    # A run deleted outside `discard` must not be offered as "continue"
-    last_sim = existing_last_simulation(config.get("last_simulation"))
+def pick_simulation(default_fork, last_sim):
+    """Return (origin, target). SERVE mode asks nothing: a new run of default_fork."""
+    if SERVE:
+        return default_fork, generate_simulation_name(default_fork)
 
     # Show startup menu
     cli.print_startup_menu(default_fork, last_sim)
@@ -2401,14 +2451,28 @@ if __name__ == "__main__":
         origin = default_fork
         target = generate_simulation_name(origin)
 
+    return origin, target
+
+
+def run_server(rs):
+    """Serve HTTP; locally also run the CLI, in SERVE mode just keep Flask up."""
+    rs.start_http_server()
+    if SERVE:
+        cli.print_info("Server mode: waiting for the web start (no CLI).")
+        rs.flask_thread.join()
+    else:
+        rs.open_server()
+
+
+if __name__ == "__main__":
+    config, config_path = load_local_config()
+    default_fork = config.get("default_fork", "the_ville_isabella_maria_klaus")
+    # A run deleted outside `discard` must not be offered as "continue"
+    last_sim = existing_last_simulation(config.get("last_simulation"))
+    origin, target = pick_simulation(default_fork, last_sim)
+
     # Save the simulation name to local config
     config["last_simulation"] = target
     save_local_config(config, config_path)
 
-    rs = ReverieServer(origin, target)
-
-    # Start HTTP server for frontend communication
-    rs.start_http_server()
-
-    # Run CLI interface
-    rs.open_server()
+    run_server(ReverieServer(origin, target))

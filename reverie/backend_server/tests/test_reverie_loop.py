@@ -163,6 +163,7 @@ class DiscardTest(unittest.TestCase):
 class SimulateBudgetTest(unittest.TestCase):
     def test_batch_stops_when_budget_is_crossed(self):
         server = make_server([FakePersona("A")])
+        server.started = True  # web lock is on by default
         server.flask_app = Flask("test")
         server._setup_flask_routes()
 
