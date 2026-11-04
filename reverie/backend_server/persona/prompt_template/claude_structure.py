@@ -933,7 +933,9 @@ def build_step_prompt(
     on_mind = [x for x in (_toilet_line(persona), moment, _shopped_here(scratch))
                + tuple(_promise_lines(scratch)) + tuple(_appointment_lines(persona))
                + tuple(_unasked_plan_lines(persona)) + tuple(_unbooked_plan_lines(persona))
-               + tuple(_plan_slot_lines(persona)) + tuple(_done_chore_lines(scratch))
+               + tuple(_plan_slot_lines(persona)) + tuple(_hedged_hour_lines(persona))
+               + tuple(_debt_lines(persona, conversation_context))
+               + tuple(_done_chore_lines(scratch))
                + tuple(_evening_lines(persona))
                + tuple(_told_lines(persona, {n for n, *_ in nearby_personas or []}
                                    | set(getattr(persona, "_in_room", None) or [])
@@ -3152,7 +3154,8 @@ def today_so_far(persona: Persona) -> str:
     if not now:
         return ""
     today = now.date()
-    items = [(t, x) for t, x in getattr(s, "money_ledger", None) or [] if t and t.date() == today]
+    items = [(t, _paid_note(x)) for t, x in getattr(s, "money_ledger", None) or []
+             if t and t.date() == today]
     items += [(t, _meal_label(t, d)) for t, d in getattr(s, "meals_eaten", None) or []
               if t and t.date() == today]
     for who, inv in (getattr(s, "invites", None) or {}).items():
@@ -3160,6 +3163,9 @@ def today_so_far(persona: Persona) -> str:
             reply = f"'{_short(inv['reply'], 30)}' dedi" if inv.get("reply") else None
             # "bakarım" is no answer: asked again before the plan (hakem-kosu23 #1)
             hedged = _hedged_reply(s, who, now)
+            earlier = None if inv["answer"] or reply else _hedged_before(persona, who, inv["at"])
+            if earlier:
+                reply, hedged = f"önce '{_short(earlier, 40)}' dedi", earlier
             items.append((inv["at"], f"davet ettin: {_first(who)} — "
                                      f"{inv['answer'] or reply or 'henüz cevap vermedi'} "
                                      + ("(kesin değil, yine sorabilirsin)"
@@ -3181,6 +3187,38 @@ def today_so_far(persona: Persona) -> str:
             items.append((inv["at"], f"{_first(who)} seni davet etti — {reply}"))
     items.sort(key=lambda tx: tx[0])
     return "\n".join(_short(f"- {t:%H:%M} {x}") for t, x in items[-TODAY_LINES:])
+
+
+# Run 27: Isabella's 09:56 "Gelirsen kekin yarısı hâlâ senin" was a fresh invite with no
+# reply after Maria's "parti biraz kafa dağıtır belki" (09:55:30); at 10:05 TODAY said
+# "henüz cevap vermedi" and she felt "Davetime Maria cevap vermedi" (hakem-kosu27 #8)
+INVITE_EARLIER = datetime.timedelta(minutes=30)
+PAID_NOTE = " — ödendi, borç yok"
+
+
+def _hedged_before(persona, who, invited_at) -> str:
+    """The hedge `who` said to us within INVITE_EARLIER before our invitation, else ''."""
+    heard = emotions.last_heard(persona, who)
+    if not heard or not heard[0] or heard[0] > invited_at \
+            or invited_at - heard[0] > INVITE_EARLIER:
+        return ""
+    return _hedge_clause(heard[1])
+
+
+def _hedge_clause(text) -> str:
+    """ "bir bakarım": the clause of `text` that hedges (HEDGE_RE), else ''."""
+    said = next((x for x in re.split(r"[.!?,;]+", str(text or "")) if HEDGE_RE.search(x)), "")
+    return " ".join(said.split())
+
+
+def _paid_note(text) -> str:
+    """A payment in the till's ledger, with "it is paid" (run 27: Klaus paid 60 TL twice and
+    both talked about his debt for five hours, hakem-kosu27 #6)."""
+    text = " ".join(str(text or "").split())
+    if not re.search(r"\bpaid\b", text):
+        return text
+    room = TODAY_LINE_CHARS - len(PAID_NOTE) - 8  # "- HH:MM "
+    return (text if len(text) <= room else text[: room - 1] + "…") + PAID_NOTE
 
 
 def _short(text: str, limit: int = TODAY_LINE_CHARS) -> str:
@@ -3463,8 +3501,11 @@ def planned_with(scratch, name, now) -> list[dict]:
     if not now or not name:
         return []
     first = re.escape(_first(name))
+    # ... the full name too: run 27, "Hobbs Cafe'de Maria Lopez'le oturup" was nobody's
+    rest = " ".join(str(name).split()[1:])
+    full = rf"{first}(\s+{re.escape(rest)})?" if rest else first
     # ... or a call to them ("Maria'yı arayıp"): a neighbour's call can be a visit
-    together = re.compile(rf"\b{first}(['’]?y?l[ae]\b|\s+ile\b|\s+ve\b)"
+    together = re.compile(rf"\b{full}(['’]?y?l[ae]\b|\s+ile\b|\s+ve\b)"
                           r"|\b(birlikte|beraber)\b|" + CALL_TO.format(first), re.I)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     now_min, end, out = now.hour * 60 + now.minute, 0, []
@@ -3583,11 +3624,12 @@ def _unasked_plan_lines(persona: Persona) -> list[str]:
         getattr(persona, "_in_room", None) or [])
     building = set(getattr(persona, "_in_building", None) or [])
     out = []
+    hedged = {h["with"] for h in _hedged_hours(persona, now) if h["by_me"]}
     for plan in unasked_plans(s, [n for n in _town if n != persona.name]):
         who = plan["with"]
         first = _first(who)
-        if _hedged_reply(s, who, now):
-            continue  # asked, and "bakarım" came back: _unbooked_plan_lines says so
+        if _hedged_reply(s, who, now) or who in hedged:
+            continue  # asked, and "bakarım" came back: _unbooked/_hedged_hour_lines say so
         if who not in sight | building and (now < plan["start"] - UNASKED_AHEAD
                                             or plan.get("open")):
             continue
@@ -3628,8 +3670,10 @@ MEET_RE = re.compile(r"buluş|görüş|takıl|vakit geçir|\boyun|oyna|izle|\bbi
                      r"|kahve iç|yürüyüş|\bgez|sohbet|geveze", re.I)
 ONLY_WORD_RE = re.compile(r"davet|mesaj|haber ver|haberdar|duyur|söyle|anlat|hatırlat|çağır"
                           r"|\bsor(mak|up|arak)\b|ara(mak|yıp|yarak)\b", re.I)
+# "göreceğiz"/"görürüz" (run 27, hakem-kosu27 #2); not "bakacağım" ("notlara bakacağım", 5 of
+# 7 such lines in run logs 1-27 were looking at something)
 HEDGE_RE = re.compile(r"\b(bakar[ıi]m|bakarız|bakalım|düşünürüm|düşüneceğim|düşünürüz|belki"
-                      r"|emin değilim|söz veremem|maybe)", re.I)
+                      r"|göreceğiz|görürüz|emin değilim|söz veremem|maybe)", re.I)
 
 
 def _together_in(task, name) -> bool:
@@ -3688,7 +3732,9 @@ def _unbooked_plan_lines(persona: Persona) -> list[str]:
         if name not in _town or _booked(s, name, now) or _called_off(s, name, now) \
                 or (told.get(name) and now - told[name] < UNBOOKED_AGAIN):
             continue
-        hedge = _hedged_reply(s, name, now)
+        hedge = _hedged_reply(s, name, now) or next(
+            (h["hedge"] for h in _hedged_hours(persona, now)
+             if h["with"] == name and h["by_me"]), "")
         # A slot not begun yet (inceleme-b30 #1: at 18:30, both in the pub, for the slot
         # 17:51-19:37 "plan saatinden (17:51) önce bir kez daha sor")
         items = [(p["task"], p["start"]) for p in planned_with(s, name, now)
@@ -3708,8 +3754,8 @@ def _unbooked_plan_lines(persona: Persona) -> list[str]:
         line = f"Planında {first} ile {what} var ama saat konuşmadınız; ona sor ya da vazgeç."
         if hedge:
             by = f"plan saatinden ({start:%H:%M}) önce" if start else "gitmeden önce"
-            line += (f" {first} '{_short(hedge, 45)}' dedi, bu bir evet değil; {by} bir kez "
-                     "daha sor.")
+            line += (f" {first} '{_short(hedge, 45)}' dedi, bu bir evet değil, söz vermedi; "
+                     f"{by} bir kez daha sor.")
         told[name] = now
         out.append(line)
     persona._unbooked_told, persona._unbooked_times = told, times
@@ -3782,6 +3828,163 @@ def _evening_reply(persona, place, now):
             if reply:
                 return reply[0], created, str(reply[1])
     return None
+
+
+# hakem-kosu27 #2: Isabella's 13:05:20 "Akşam 19:40'ta burada olsun" got Maria's "bir
+# bakarım"; at 17:12:40 she said "bana 19:40'ta geleceğine söz verdin" and sat 19:38-20:18
+# "Maria'yı bekliyor". An hour one of us named, answered with a hedge (HEDGE_RE), is a maybe
+# on both sides: told when they meet before it, from PLAN_SLOT_AHEAD before it and again
+# HEDGED_AGAIN after it while they have not come (the waiting side), until HEDGED_LATE.
+HOUR_RE = re.compile(r"\b([01]?\d|2[0-3])[:.]([0-5]\d)\b")
+HEDGED_AGAIN = datetime.timedelta(minutes=20)
+HEDGED_LATE = datetime.timedelta(minutes=60)
+
+
+def _talks_today(persona, now):
+    """(start, lines) of today's talks, the one going on first, then newest first."""
+    out = []
+    chat = getattr(persona.scratch, "chat", None)
+    if isinstance(chat, list) and chat:
+        out.append((now, chat))
+    chats = getattr(getattr(persona, "a_mem", None), "seq_chat", None)
+    for node in chats if isinstance(chats, list) else []:  # seq_chat is newest-first
+        created, filling = getattr(node, "created", None), getattr(node, "filling", None)
+        if created and created.date() == now.date() and created <= now \
+                and isinstance(filling, list) and filling is not chat:
+            out.append((created, filling))
+    return out
+
+
+def _hedged_hours(persona, now) -> list[dict]:
+    """[{at, with, by_me, hedge, when}]: today's newest answer to an hour named between us
+    and someone (its first naming in a talk) that was a hedge; a yes, a no or another
+    answer to the same hour later on settles it."""
+    me, decided, out = persona.name, set(), []
+    for started, lines in _talks_today(persona, now):
+        named = set()
+        for i, line in enumerate(lines):
+            if not isinstance(line, (list, tuple)) or len(line) < 2:
+                continue
+            hour = HOUR_RE.search(str(line[1]))
+            if not hour:
+                continue
+            at = now.replace(hour=int(hour.group(1)), minute=int(hour.group(2)), second=0,
+                             microsecond=0)
+            reply = next((x for x in lines[i + 1:] if isinstance(x, (list, tuple))
+                          and len(x) >= 2 and x[0] != line[0]), None)
+            if at in named or reply is None or me not in (line[0], reply[0]):
+                continue
+            named.add(at)
+            other = reply[0] if line[0] == me else line[0]
+            if (other, at) in decided:
+                continue
+            decided.add((other, at))
+            said = _hedge_clause(reply[1])
+            if said:
+                out.append({"at": at, "with": other, "by_me": line[0] == me,
+                            "hedge": said, "when": started})
+    return out
+
+
+def _hedged_hour_lines(persona: Persona) -> list[str]:
+    """ 'Maria 19:40 için söz vermedi ...' for an hour answered with a hedge (_hedged_hours),
+    not booked or called off: when they meet before it, around it, and once more on the
+    waiting side if they have not come."""
+    s = persona.scratch
+    now = getattr(s, "curr_time", None)
+    if not now or needs.is_asleep(s):
+        return []
+    here = set(getattr(persona, "_in_room", None) or []) | set(
+        getattr(persona, "_in_sight", None) or []) | {s.chatting_with}
+    told = getattr(persona, "_hedged_told", None) or set()
+    out = []
+    for h in _hedged_hours(persona, now):
+        who, at = h["with"], h["at"]
+        if _booked(s, who, now) or _called_off(s, who, now):
+            continue
+        first, clock, said = _first(who), _at_clock(at), _short(h["hedge"], 60)
+        if who in here:
+            phase = "here" if now < at - PLAN_SLOT_AHEAD else None
+        elif at - PLAN_SLOT_AHEAD <= now < at + HEDGED_AGAIN:
+            phase = "due"
+        elif h["by_me"] and at + HEDGED_AGAIN <= now < at + HEDGED_LATE:
+            phase = "late"
+        else:
+            phase = None
+        if not phase or (who, at, phase) in told:
+            continue
+        told.add((who, at, phase))
+        if not h["by_me"]:
+            out.append(f"{first} {_at_clock(h['when'])} seninle {clock} buluşmak istedi; sen "
+                       f"'{said}' dedin, söz vermedin. Gideceksen yola çık; gitmeyeceksen "
+                       "bunu bilerek bırak.")
+        elif phase == "here":
+            out.append(f"{first} {clock} için söz vermedi ({_at_clock(h['when'])} '{said}' "
+                       "dedi); bunu söz gibi anma, istersen bir kez daha sor.")
+        elif phase == "due":
+            out.append(f"{clock} {first} ile buluşmak istedin ama {first} söz vermedi: "
+                       f"{_at_clock(h['when'])} '{said}' dedi; belki gelir, belki gelmez, "
+                       "onu beklemek zorunda değilsin.")
+        else:
+            out.append(f"{first} henüz gelmedi; {clock} için söz vermedi ('{said}' dedi), "
+                       "belki gelir, belki gelmez: beklemeye devam etmek zorunda değilsin.")
+    persona._hedged_told = told
+    return out
+
+
+# hakem-kosu27 #6: a talk about "borç" between an owner and a guest the till says paid
+DEBT_RE = re.compile(r"\bborç|\bborc|veresiye|\bdebt\b|\bowe\b", re.I)
+
+
+def _debt_lines(persona: Persona, conversation_context=None) -> list[str]:
+    """ 'Hesap (kasa): Klaus bugün sana iki kez ödedi (11:57'de, 17:10'da); sana borcu yok.'
+    once per talk with someone, when this talk or one with them earlier today speaks of a
+    debt and one of us owns the place the till knows (money.OWNERS). Times, no amounts (the
+    money line asks not to quote them)."""
+    from persona.persona import _dative  # persona.persona imports this module
+
+    s = persona.scratch
+    now = getattr(s, "curr_time", None)
+    if not now:
+        return []
+    me = persona.name
+    partners = {e[0] for e in conversation_context or [] if e and e[0] != me}
+    partners |= {s.chatting_with} - {None}
+    talk = getattr(s, "conversation_group_id", None) or s.chatting_with or ""
+    told = getattr(persona, "_debt_told", None) or set()
+    ledger = [(t, x) for t, x in getattr(s, "money_ledger", None) or []
+              if t and t.date() == now.date()]
+    mine = set(money.OWNERS.values())
+    out = []
+    for who in sorted(partners):
+        key = (talk, who, now.date())
+        if key in told or not (me in mine or who in mine):
+            continue
+        talked = any(len(e) > 1 and DEBT_RE.search(str(e[1])) for e in conversation_context or [])
+        talked = talked or any(
+            who in {str(x[0]) for x in lines if x} and any(
+                len(x) > 1 and DEBT_RE.search(str(x[1])) for x in lines if x)
+            for _, lines in _talks_today(persona, now))
+        if not talked:
+            continue
+        told.add(key)
+        first = _first(who)
+        if me in mine:
+            times = [t for t, x in ledger if re.match(rf"{re.escape(who)} paid you ", x or "")]
+        else:
+            times = [t for t, x in ledger
+                     if (m := re.match(r"you paid \d+ TL for .+ at (.+)$", x or ""))
+                     and money.OWNERS.get(m.group(1)) == who]
+        when = ", ".join(_at_clock(t) for t in times[-3:])
+        count = {1: "bir kez", 2: "iki kez", 3: "üç kez"}.get(len(times), f"{len(times)} kez")
+        if me in mine:
+            out.append(f"Hesap (kasa): {first} bugün sana {count} ödedi ({when}); sana borcu "
+                       "yok." if times else f"Hesap (kasa): {first} adına borç kaydı yok.")
+        else:
+            out.append(f"Hesap: bugün {_dative(first)} {count} ödedin ({when}); ona borcun "
+                       "yok." if times else f"Hesap: {_dative(first)} borç kaydın yok.")
+    persona._debt_told = told
+    return out
 
 
 def _meets(persona, task, name) -> bool:
