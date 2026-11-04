@@ -85,13 +85,14 @@ def feel(persona, feelings, present=(), visitors=(), unsaid=None, answered=()):
     m = mind(persona)
     now = _now(persona)
     here = set(present) | set(visitors)
+    _note_said(persona)
     for item in feelings or []:
         if not isinstance(item, dict):
             _log_dropped(persona, {}, "not an object")
             continue
         item = _english_event(item)
         why = _about_unsaid(item, unsaid) or _about_answered(item, answered) \
-            or _felt_lately(persona, item)
+            or _silence_early(persona, item, here) or _felt_lately(persona, item)
         if why:
             _log_dropped(persona, item, why)
             continue
@@ -135,9 +136,19 @@ SAID_RE = re.compile(r"\b(davet|teklif|itiraf) ett(im|ik)\b|\b(sordum|söyledim|
                      r"|\bI (asked|told|said|invited)\b", re.I)
 # "They did not answer": run 26, 18:25:40 Klaus's "Isabella hâlâ cevap vermedi" in the step
 # her answer came (hakem-kosu26 #5). Not "net bir cevap vermedi": a vague answer is one
+# ... and "Klaus'un cevap vermemesi" (run 27, 20:58:40); not "karşılık bulmadı" (an answer
+# that did not amuse, 13:53:10)
 SILENCE_RE = re.compile(r"(?<!net bir )(?<!açık bir )\b(cevap|yanıt|karşılık) "
-                        r"(vermedi|vermiyor|gelmedi)\b|\bsessiz kaldı\b", re.I)
+                        r"(vermedi\w*|vermiyor\w*|vermeme\w*|vermeyince|vermeyiş\w*"
+                        r"|gelmedi\w*|gelmiyor\w*|gelmeme\w*|gelmeyince)\b|\bsessiz kaldı\b",
+                        re.I)
 ANSWER_WITHIN = datetime.timedelta(seconds=30)
+# "They did not answer" is felt only once our last line to them is this old and they said
+# nothing since: run 27, 18:58:10 Maria's "Klaus cevap vermedi" ten seconds after her
+# question, his answer at 18:58:30; at a shared table a pause is longer (20:58:40, a 2 min
+# 40 s pause at the pool table before "Vurdun mu?", hakem-kosu27 #4)
+SILENCE_WAIT = datetime.timedelta(minutes=1)
+SILENCE_WAIT_HERE = datetime.timedelta(minutes=3)
 
 
 def _about_unsaid(item, unsaid):
@@ -156,6 +167,46 @@ def _about_answered(item, answered):
             or not SILENCE_RE.search(str(item.get("summary") or "")):
         return ""
     return f"{target.split()[0]} answered within {ANSWER_WITHIN.seconds} s"
+
+
+def _note_said(persona):
+    """persona._said_last: {name: when} of our last line to each (Persona._said_to keeps
+    only the last line; a line to the partner without an addressee is to them)."""
+    at, to = getattr(persona, "_said_to", None) or (None, set())
+    said = getattr(persona, "_said_last", None) or {}
+    if at:
+        partner = getattr(persona.scratch, "chatting_with", None)
+        for name in set(to or ()) or ({partner} if partner else set()):
+            if not said.get(name) or said[name] < at:
+                said[name] = at
+    persona._said_last = said
+    return said
+
+
+def last_heard(persona, name):
+    """(when, line) of the last line `name` said to us (hear), or None."""
+    lines = (getattr(persona, "_heard_from", None) or {}).get(name) or []
+    return lines[-1] if lines else None
+
+
+def _silence_early(persona, item, here=()):
+    """Why "they did not answer" is not (yet) true, or "": our last line to them is younger
+    than SILENCE_WAIT (SILENCE_WAIT_HERE when they are with us), or they spoke to us after it."""
+    target = str(item.get("target") or "")
+    now = persona.scratch.curr_time
+    if not target or not now or not SILENCE_RE.search(str(item.get("summary") or "")):
+        return ""
+    said = _note_said(persona).get(target)
+    if not said:
+        return ""
+    first = target.split()[0]
+    heard = last_heard(persona, target)
+    if heard and heard[0] >= said:
+        return f"{first} spoke after our line ({said:%H:%M:%S})"
+    wait = SILENCE_WAIT_HERE if target in set(here or ()) else SILENCE_WAIT
+    if now - said < wait:
+        return f"our line to {first} was {int((now - said).total_seconds())} s ago"
+    return ""
 
 
 def waits_for_talk(item, said_to=()):
@@ -201,6 +252,14 @@ TR_EVENTS = {
     "aksilik": "disappointment", "romance": "attraction", "romantizm": "attraction",
     "self-doubt": "worry", "self_doubt": "worry", "self doubt": "worry",
     "kendinden şüphe": "worry",
+    # run 27: six more (hakem-kosu27 #7). limbic feels from valence/agency, the word is its
+    # habituation and our dedupe key: obligation and rivalry about Maria (20:42, 21:00) are
+    # two words, both felt
+    "humor": "joke", "mizah": "joke", "conflict": "tension", "çatışma": "tension",
+    "tartışma": "tension", "need": "belonging", "ihtiyaç": "belonging",
+    "companionship": "warmth", "arkadaşlık": "warmth", "yoldaşlık": "warmth",
+    "obligation": "nervousness", "yükümlülük": "nervousness", "sorumluluk": "nervousness",
+    "rivalry": "excitement", "rekabet": "excitement",
 }
 KNOWN_EVENTS = set(TR_EVENTS.values()) | {
     "praise", "insult", "success", "failure", "loss", "worry", "joke", "rejection", "rebuff",
@@ -224,7 +283,9 @@ LABEL_HINTS = {"doubt": _SELF, "şüphe": _SELF, "kuşku": _SELF,
                "teasing": _TEASE, "takılma": _TEASE, "romance": _ROMANCE,
                "romantizm": _ROMANCE, "dismissal": _DISMISS, "geri çevrilme": _DISMISS,
                "forgetting": _SELF, "unutkanlık": _SELF, "self-doubt": _SELF,
-               "self_doubt": _SELF, "self doubt": _SELF, "kendinden şüphe": _SELF}
+               "self_doubt": _SELF, "self doubt": _SELF, "kendinden şüphe": _SELF,
+               # run 27: a joke is funny (limbic's amusement comes from humor)
+               "humor": {"humor": 0.4}, "mizah": {"humor": 0.4}}
 _warned_events: set = set()
 
 # Target-less lows: "the cafe is empty" came back seven times a day as worry, endişe,
