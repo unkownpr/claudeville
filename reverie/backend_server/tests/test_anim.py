@@ -103,6 +103,8 @@ class ReplayBackendTest(unittest.TestCase):
         c = self.client()
         self.assertEqual(c.post("/save").get_json()["status"], "saved")
         self.assertIn("saves", c.get("/saves").get_json())
+        self.assertEqual(c.post("/start").get_json()["start_id"], "replay")
+        self.assertFalse(c.post("/stop").get_json()["started"])
         self.assertEqual(c.post("/player_say", json={"target": "A", "text": "hi"}).status_code, 200)
         self.assertEqual(c.post("/player_say", json={"target": "Z", "text": "hi"}).status_code, 400)
 
