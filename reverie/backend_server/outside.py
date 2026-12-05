@@ -6,6 +6,7 @@ runs, else at the start of the next step. The feed is <run>/feed.jsonl, append-o
 one JSON object per line: {"n": int, "t": sim_time_iso, "type": ..., ...}.
 """
 
+import logging
 import datetime
 import json
 import os
@@ -110,8 +111,8 @@ def _say_apply(desk, reverie, cmd):
     try:
         belief.visitor_word(persona, text, reverie.personas, lambda: belief.certainty_from_trust(
             (emotions.relation(persona, belief.VISITOR) or {}).get("trust")))
-    except (TypeError, AttributeError):
-        pass  # a memory that cannot take a sourced node (a stand-in): the line is still delivered
+    except Exception:  # noqa: BLE001 - belief bookkeeping must never stop the line or the feed
+        logging.getLogger(__name__).exception("visitor word not taken as a belief")
     desk.feed_add({"type": "say", "name": name, "text": text})
 
 
