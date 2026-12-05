@@ -205,6 +205,15 @@
 		$("outside-form").dataset.action = action;  // the CSS lays the fields out per action
 		$("talk-log").hidden = action !== "say";
 		$("outside-events").hidden = action !== "event";
+		// Olay tab: Herkese duyur | Yalnız seçtiklerim görsün; "some" swaps the announce fields
+		// (and Gönder) for the show form (Göster), so two submit buttons are never up together
+		const some = action === "event" && showMode === "some";
+		$("show-mode").hidden = action !== "event";
+		$("show-pane").hidden = !some;
+		document.querySelector("#outside-form .sc-fields").hidden = some;
+		for (const b of document.querySelectorAll("#show-mode [data-show-mode]")) {
+			b.setAttribute("aria-pressed", String(b.dataset.showMode === showMode));
+		}
 	}
 
 	function pickAction(action, focus) {
@@ -340,6 +349,7 @@
 				const action = $("outside-action").value;
 				const list = action === "order" ? shops : places;
 				fillSelect($("outside-place"), (action === "event" ? [["", "(mekân yok)"]] : []).concat(list.map(p => [p, p])));
+				fillSelect($("show-place"), [["", "(mekân seçme)"]].concat(places.map(p => [p, p])));
 				renderStats(data.stats);
 			}
 		} catch (err) {}

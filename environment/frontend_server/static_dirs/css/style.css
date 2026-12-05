@@ -900,6 +900,11 @@ kbd {
   background: #4CAF50;
 }
 
+.pp-seg[hidden],
+.pp-show[hidden] {
+  display: none;
+}
+
 .pp-show {
   display: flex;
   flex-direction: column;

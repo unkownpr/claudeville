@@ -221,6 +221,37 @@ class ShowPanelTest(unittest.TestCase):
         self.assertIn('" ve "', body)
 
 
+class ShowScriptRunTest(unittest.TestCase):
+    """The page script itself, run by node against a small fake DOM."""
+
+    DRIVER = '\nconst vm = require("vm");\nconst fs = require("fs");\nconst code = fs.readFileSync(process.argv[2], "utf8").replace(/^\\s*<script[^>]*>/, "").replace(/<\\/script>\\s*$/, "");\nconst cache = {};\nclass El {\n  constructor(id) {\n    this.id = id; this.hidden = false; this.dataset = {}; this.attrs = {}; this.handlers = {};\n    this.children = []; this.value = ""; this.disabled = false; this.style = {}; this.scrollTop = 0;\n    this.scrollHeight = 0; this.offsetWidth = 0; this.tabIndex = 0; this.className = ""; this._text = "";\n    this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };\n  }\n  set textContent(v) { this._text = String(v); this.children = []; }\n  get textContent() { return this._text; }\n  setAttribute(k, v) { this.attrs[k] = String(v); }\n  getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; }\n  addEventListener(t, f) { (this.handlers[t] = this.handlers[t] || []).push(f); }\n  dispatchEvent(e) { for (const f of this.handlers[e.type] || []) f.call(this, e); }\n  appendChild(c) { this.children.push(c); return c; }\n  closest() { return null; }\n  focus() {}\n  querySelector() { return null; }\n}\nconst byId = id => cache[id] || (cache[id] = new El(id));\nconst seg = ["all", "some"].map(m => { const b = new El("seg-" + m); b.dataset.showMode = m; b.attrs["aria-pressed"] = String(m === "all"); return b; });\nconst tabs = ["order", "event", "feed"].map(t => { const b = new El("tab-" + t); b.dataset.tab = t; return b; });\nconst fields = new El("fields");\nbyId("outside-action").value = "say";\nconst doc = {\n  getElementById: byId,\n  createElement: () => new El("new"),\n  createTextNode: () => new El("text"),\n  querySelector: sel => sel === "#outside-form .sc-fields" ? fields : null,\n  querySelectorAll: sel => sel === "#show-mode [data-show-mode]" ? seg : sel === "#card-tabs .sc-tab" ? tabs : [],\n};\nlet feed = { run: "r", items: [], last: 0, visitor: { money: 5 }, events: [], places: ["Fırın", "Park"], shops: ["Fırın"], stats: null };\nconst sandbox = { document: doc, window: {}, CSRF_TOKEN: "t", Event: class { constructor(t) { this.type = t; } },\n  fetch: async () => ({ ok: true, status: 200, json: async () => feed }),\n  setInterval() {}, setTimeout() {}, clearTimeout() {}, console };\nvm.runInNewContext(code, sandbox);\nconst out = {};\nconst state = () => ({ mode: byId("show-mode").hidden, pane: byId("show-pane").hidden, fields: fields.hidden,\n  pressed: seg.map(b => b.attrs["aria-pressed"]) });\nconst click = b => b.handlers.click.forEach(f => f.call(b, {}));\n(async () => {\n  await new Promise(r => setImmediate(r));\n  sandbox.window.syncCard("visitor", null);\n  click(tabs[1]);                       // Olay\n  out.olay_all = state();\n  click(seg[1]);                        // Yalnız seçtiklerim görsün\n  out.olay_some = state();\n  click(tabs[0]);                       // Sipariş\n  out.order = state();\n  click(tabs[1]);\n  out.back = state();\n  click(seg[0]);\n  out.all_again = state();\n  out.place = byId("show-place").children.map(o => o.value + "|" + o.textContent);\n  console.log(JSON.stringify(out));\n})();\n'
+
+    def test_olay_tab_choice_swaps_the_forms(self):
+        import json
+        import shutil
+        import subprocess
+        import tempfile
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node yok")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "page.html").write_text(render("outside_script.html"), encoding="utf-8")
+            (Path(tmp) / "driver.js").write_text(self.DRIVER, encoding="utf-8")
+            done = subprocess.run([node, "driver.js", "page.html"], cwd=tmp, capture_output=True,
+                                  text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = json.loads(done.stdout.strip().splitlines()[-1])
+        # hidden flags: mode = the two-way choice, pane = show form, fields = announce form (+ Gönder)
+        self.assertEqual(got["olay_all"], {"mode": False, "pane": True, "fields": False, "pressed": ["true", "false"]})
+        self.assertEqual(got["olay_some"], {"mode": False, "pane": False, "fields": True, "pressed": ["false", "true"]})
+        self.assertTrue(got["order"]["mode"] and got["order"]["pane"])
+        self.assertFalse(got["order"]["fields"])
+        self.assertEqual(got["back"]["pane"], False)  # the choice was kept: "some" is still on
+        self.assertEqual(got["all_again"], {"mode": False, "pane": True, "fields": False, "pressed": ["true", "false"]})
+        self.assertEqual(got["place"], ["|(mekân seçme)", "Fırın|Fırın", "Park|Park"])
+
+
 class DiaryPanelTest(unittest.TestCase):
     def test_card_has_the_diary_tab(self):
         html = render("outside_panel.html")
