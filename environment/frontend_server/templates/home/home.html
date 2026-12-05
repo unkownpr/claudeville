@@ -69,6 +69,38 @@
       <label class="sp-field" id="start-budget-field" for="start-budget"><span class="sp-label">Harcama limiti ($)</span>
         <input id="start-budget" type="number" min="0.1" max="{{ budget_max_usd }}" step="0.1" value="3">
       </label>
+      <div id="llm-settings">
+        <div class="sp-field">
+          <label class="sp-label" for="llm-provider">Model</label>
+          <select id="llm-provider">
+            <option value="claude" selected>Claude</option>
+            <option value="openai">Yerel model</option>
+          </select>
+        </div>
+        <div id="llm-claude-fields">
+          <label class="sp-field" for="llm-model"><span class="sp-label">Claude modeli</span>
+            <select id="llm-model">
+              <option value="haiku">haiku</option>
+              <option value="sonnet">sonnet</option>
+              <option value="opus">opus</option>
+            </select>
+          </label>
+        </div>
+        <div id="llm-local-fields" hidden>
+          <label class="sp-field" for="llm-base-url"><span class="sp-label">Sunucu adresi</span>
+            <input id="llm-base-url" type="text" maxlength="200" spellcheck="false" autocomplete="off">
+          </label>
+          <label class="sp-field" for="llm-local-model"><span class="sp-label">Model adı</span>
+            <input id="llm-local-model" type="text" maxlength="120" spellcheck="false" autocomplete="off">
+          </label>
+          <label class="sp-field" for="llm-ctx"><span class="sp-label">Bağlam (token)</span>
+            <input id="llm-ctx" type="number" min="2048" max="262144" step="1024">
+          </label>
+          <label class="sp-field" for="llm-concurrency"><span class="sp-label">Eşzamanlı çağrı</span>
+            <input id="llm-concurrency" type="number" min="1" max="16" step="1" placeholder="varsayılan">
+          </label>
+        </div>
+      </div>
     </div>
     <button id="start-button" type="submit" class="pp-btn primary">Başlat</button>
   </form>

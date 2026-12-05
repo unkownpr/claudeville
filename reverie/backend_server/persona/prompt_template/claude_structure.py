@@ -92,6 +92,10 @@ PROVIDER = (os.environ.get("CLAUDEVILLE_LLM_PROVIDER") or "claude").strip().lowe
 LLM_BASE_URL = os.environ.get("CLAUDEVILLE_LLM_BASE_URL") or "http://host.docker.internal:11234/v1"
 LLM_MODEL = os.environ.get("CLAUDEVILLE_LLM_MODEL") or "mlx-community/Qwen3.5-9B-4bit"
 LLM_CTX = int(os.environ.get("CLAUDEVILLE_LLM_CTX") or 16384)
+# Set from the page at /start (set_llm); None = the env value / the provider's default.
+# Read at call time, so the env stays the default and a test can still change it.
+CLAUDE_MODEL: str | None = None
+LLM_CONCURRENCY: int | None = None
 # Floor for one local call. Parallel calls share the server's speed: with 4 at once a
 # 600-token day plan took 90-120 s and half of 16 residents timed out at 120 (2026-12-05).
 LLM_LOCAL_TIMEOUT = 300.0
@@ -121,13 +125,77 @@ _semaphores: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # loop -> 
 def _model_name() -> str:
     if PROVIDER == "openai":
         return LLM_MODEL
-    return os.environ.get("CLAUDEVILLE_MODEL", "opus")
+    return _claude_model()
+
+
+def _claude_model() -> str:
+    """The Claude model of every new session: the page's choice, else CLAUDEVILLE_MODEL."""
+    return CLAUDE_MODEL or os.environ.get("CLAUDEVILLE_MODEL", "opus")
+
+
+_UNSET = object()
+
+
+def llm_settings() -> dict[str, Any]:
+    """The model settings the page can change (what set_llm takes back)."""
+    return {"provider": PROVIDER, "model": _claude_model(), "base_url": LLM_BASE_URL,
+            "local_model": LLM_MODEL, "ctx": LLM_CTX, "concurrency": LLM_CONCURRENCY}
+
+
+def llm_saved() -> dict[str, Any]:
+    """The raw settings (not env-resolved): put back with set_llm(**saved)."""
+    return {"provider": PROVIDER, "model": CLAUDE_MODEL, "base_url": LLM_BASE_URL,
+            "local_model": LLM_MODEL, "ctx": LLM_CTX, "concurrency": LLM_CONCURRENCY}
+
+
+def set_llm(provider=_UNSET, model=_UNSET, base_url=_UNSET, local_model=_UNSET, ctx=_UNSET,
+            concurrency=_UNSET) -> None:
+    """Apply model settings from the web panel (reverie.py has checked them); an unset
+    argument keeps its value, concurrency=None goes back to the provider's default.
+    Sessions already open keep their model: the caller drops them (drop_sessions)."""
+    global PROVIDER, CLAUDE_MODEL, LLM_BASE_URL, LLM_MODEL, LLM_CTX, LLM_CONCURRENCY
+    if provider is not _UNSET:
+        PROVIDER = provider
+    if model is not _UNSET:
+        CLAUDE_MODEL = model
+    if base_url is not _UNSET:
+        LLM_BASE_URL = base_url
+    if local_model is not _UNSET:
+        LLM_MODEL = local_model
+    if ctx is not _UNSET:
+        LLM_CTX = ctx
+    if concurrency is not _UNSET:
+        LLM_CONCURRENCY = concurrency
+
+
+async def _drop_all_sessions():
+    for client in list(_persona_clients.values()):
+        try:
+            await asyncio.wait_for(client.disconnect(), timeout=10.0)
+        except Exception:
+            pass
+    _persona_clients.clear()
+    _persona_usage.clear()
+    _persona_initialized.clear()
+    _session_cost_seen.clear()
+
+
+def has_sessions() -> bool:
+    return bool(_persona_clients)
+
+
+def drop_sessions() -> None:
+    """Close every open Claude session: the next call opens one with the current model."""
+    if _persona_clients:
+        _run_async(_drop_all_sessions())
 
 
 def llm_stats() -> dict[str, Any]:
     return {"provider": PROVIDER, "model": _model_name(), "calls": _stats["calls"],
             "failed": _stats["failed"], "waiting": _stats["waiting"], "down": llm_down(),
-            "last_error": _stats["last_error"]}
+            "last_error": _stats["last_error"], "claude_model": _claude_model(),
+            "base_url": LLM_BASE_URL, "local_model": LLM_MODEL, "ctx": LLM_CTX,
+            "concurrency": LLM_CONCURRENCY}
 
 
 def llm_probe() -> tuple[bool, str]:
@@ -176,6 +244,8 @@ def _concurrency() -> int:
     """CLAUDEVILLE_LLM_CONCURRENCY; empty or unset: 0 (unlimited) for claude, 4 for
     openai; 0 = unlimited."""
     default = 4 if PROVIDER == "openai" else 0
+    if LLM_CONCURRENCY is not None:
+        return LLM_CONCURRENCY
     raw = os.environ.get("CLAUDEVILLE_LLM_CONCURRENCY", "").strip()
     try:
         return max(0, int(raw)) if raw else default
@@ -2469,7 +2539,7 @@ class UnifiedPersonaClient:
                     tools=[],
                     allowed_tools=[],
                     permission_mode="bypassPermissions",
-                    model=os.environ.get("CLAUDEVILLE_MODEL", "opus"),
+                    model=_claude_model(),
                 )
                 client = ClaudeSDKClient(options)
                 _session_cost_seen.pop(self.persona_name, None)

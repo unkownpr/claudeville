@@ -59,6 +59,12 @@ Sonraki eyleme geç (next action) and a Hız (speed) slider.
 | `CLAUDEVILLE_BUDGET_MAX_USD` | `20` | Highest limit the panel accepts. |
 | `CLAUDEVILLE_SERVE` | `1` | `0` switches to the terminal CLI. |
 
+The model settings (provider, Claude model, local server address, local model name, context,
+concurrency) can also be set from the ⚙ menu on the page. The variables above and in the local-model
+section are only the defaults; what the menu sends with Başlat replaces them for that run, and the
+choice is kept in the browser. Changing the provider or the Claude model needs the run stopped
+(Durdur first); the residents reopen their sessions from their saved memory on the next step.
+
 Rough measurement, an estimate and not a guarantee: 3 residents for about 3 simulated hours on
 `haiku` cost about $1.1. 10 residents cost roughly 3-5 times that. Costs depend on the model and on
 how the day unfolds.
@@ -261,6 +267,9 @@ ortasında kapanırsa simülasyon duraklar, model dönünce kaldığı yerden s�
 başlayınca kasaba kaldığı yerden devam eder; sıfırdan başlamak için Başlat'tan önce **Yeni kasaba**'yı
 işaretle. Gerçek modeli denemek için yukarıdaki "Trying a real model" adımlarını izle: önce 6 sakinle
 çıtasız ısınma, sonra 16 sakinle ölçülü koşu.
+
+Model ayarları (sağlayıcı, Claude modeli, yerel sunucu adresi ve model adı, bağlam, eşzamanlı çağrı) sayfadaki
+⚙ menüsünden de yapılır; `.env` değerleri varsayılandır, seçim tarayıcıda saklanır.
 
 Kurulum: Docker gerekir. `cp .env.example .env`, içine `claude setup-token` çıktısını
 (`CLAUDE_CODE_OAUTH_TOKEN`) ya da `ANTHROPIC_API_KEY` yaz, sonra:
