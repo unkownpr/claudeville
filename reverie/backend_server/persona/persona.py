@@ -41,6 +41,13 @@ PATH_STUCK_STEPS = 3
 # The decision after a goodbye keeps the walk out this long (run 17: 2 minutes after
 # "İyi akşamlar" the next slot sat Klaus back down, _kept_departure)
 DEPARTURE_KEPT = datetime.timedelta(minutes=10)
+# A resident whose model calls fail FAIL_STREAK times in a row asks no model for the
+# next COOLDOWN_STEPS steps (keeps the current action); one success resets the streak.
+# A broken resident must not choke a local model for everyone else (WP05).
+FAIL_STREAK = 3
+COOLDOWN_STEPS = 5
+# A new day's plan call that ended with a failed call is asked again, this many times in all
+PLAN_TRIES = 3
 # A decision asked on a walk out that says it stays (_kept_walk): "masaya oturup",
 # "biraz daha kalıyor", "kütüphaneden vazgeçip". Not "oturduğuna" (run 23, 10:41:50)
 # "yanına oturuyor" is where the walk ends, not a stay (inceleme-b30 #3)
@@ -763,6 +770,15 @@ class Persona:
         ):
             new_day = "New day"
         self.scratch.curr_time = curr_time
+        if new_day:
+            # Set before the plan call: a midnight step that raises or whose call fails
+            # must not lose the day's plan (_plan_the_day clears it)
+            self.scratch.day_plan_pending = {"kind": new_day, "tries": 0}
+        pending = getattr(self.scratch, "day_plan_pending", None)
+        # Streak cooldown: this step asks no model (see FAIL_STREAK)
+        cooling = getattr(self, "_llm_cooldown", 0) > 0
+        if cooling:
+            self._llm_cooldown -= 1
 
         # Perceive environment (always needed for spatial memory updates)
         perceived_nodes = self.perceive(maze)
@@ -789,8 +805,9 @@ class Persona:
         # =====================================================================
         # SKIP LOGIC - Avoid unnecessary LLM calls
         # =====================================================================
+        # A pending plan is not skipped past, except in the night (it waits for the waking)
         skip_result = self._should_skip_llm_call(
-            new_day, perceptions, nearby_personas, maze, personas
+            new_day or (pending and not self._night_goes_on()), perceptions, nearby_personas, maze, personas
         )
         if skip_result:
             skip_result = self._walking_label(skip_result, curr_tile, maze)
@@ -824,18 +841,23 @@ class Persona:
             valid_objects,
         ) = self._build_accessible_locations(maze)
 
+        if pending and not cooling:
+            await self._plan_the_day()
         if new_day:
-            await self._handle_new_day(new_day)
             sleep = self._sleep_till_wake_up(maze, personas)
             if sleep:
                 # The night is read here too: a bed caption with no sleep word was asleep
                 # but not the night (is_night_sleep) and never dreamt or compacted
                 # (inceleme-b29 #1); _dream is once a night, compaction has its floor.
                 # Not the first midnight of a run: no day was lived (inceleme-b30 #7)
-                if new_day == "New day":
+                if new_day == "New day" and not cooling:
                     await self.unified_client.compact_for_sleep()
                 self._night_from = self.scratch.act_start_time  # (_night_goes_on)
                 return (*sleep, False)  # no step call: sleeping on was not asked
+
+        if cooling:
+            # The model is not asked: the current action goes on, the visitor's line waits
+            return (*self._keep_current_action(curr_tile, maze), False)
 
         # Build conversation context if we're in a conversation
         conversation_context = None
@@ -850,11 +872,13 @@ class Persona:
         if hasattr(self, "_encounter_context") and self._encounter_context:
             perceptions = perceptions + [self._encounter_context]
         arrived = (getattr(self, "_arrival_context", None) or "").startswith("You have arrived")
-        if getattr(self, "_arrival_context", None):
-            perceptions = perceptions + [self._arrival_context]
+        arrival_line = getattr(self, "_arrival_context", None)
+        if arrival_line:
+            perceptions = perceptions + [arrival_line]
             self._arrival_context = None
-        if getattr(self, "_notes", None):
-            perceptions = perceptions + self._notes
+        notes = getattr(self, "_notes", None) or []
+        if notes:
+            perceptions = perceptions + notes
             self._notes = []
         # The line this persona is now being asked to react to (see _has_unheard_dialogue)
         chat = self.scratch.chat or []
@@ -872,14 +896,14 @@ class Persona:
                 nearby_conversations=nearby_conversations,
             )
         except BaseException:
-            # The prompt builder moved the visitor's lines inbox -> heard; put
-            # them back (ahead of newer ones) so the next step answers them.
-            if self.scratch.player_heard:
-                self.scratch.player_inbox = (
-                    self.scratch.player_heard + self.scratch.player_inbox
-                )
-                self.scratch.player_heard = []
+            self._unanswered(notes, arrival_line)
             raise
+
+        if self._call_failed():
+            # No answer to act on: the current action, the visitor's lines, the notes and
+            # the arrival line all stay for the next step (an empty answer is no action)
+            self._unanswered(notes, arrival_line)
+            return (*self._keep_current_action(curr_tile, maze), False)
 
         # Update acknowledged nearby after LLM call
         self._acknowledged_nearby = _seen_activity(nearby_personas)
@@ -2692,6 +2716,46 @@ class Persona:
                     valid_objects[sector][arena] = obj_list
 
         return accessible_locations, valid_sectors, valid_arenas, valid_objects
+
+    def _unanswered(self, notes, arrival_line):
+        """What this step's prompt used up, given back: the visitor's lines (the prompt
+        builder moved inbox -> heard; ahead of newer ones), the notes, the arrival line."""
+        if self.scratch.player_heard:
+            self.scratch.player_inbox = self.scratch.player_heard + self.scratch.player_inbox
+            self.scratch.player_heard = []
+        if notes:
+            self._notes = notes + (getattr(self, "_notes", None) or [])
+        if arrival_line and not getattr(self, "_arrival_context", None):
+            self._arrival_context = arrival_line
+
+    def _keep_current_action(self, curr_tile, maze):
+        """The execution tuple of the current action going on (no model asked)."""
+        s = self.scratch
+        result = self._continue_current_action(
+            s.act_pronunciatio or "💭", s.act_description or f"{self.name} is idle",
+            s.act_address or "")
+        return self._walking_label(result, curr_tile, maze)
+
+    def _call_failed(self) -> bool:
+        """Whether the latest model call failed (client.last_error); counts the streak."""
+        error = getattr(self.unified_client, "last_error", None)
+        if not isinstance(error, str) or not error:
+            self._llm_fails = 0
+            return False
+        self._llm_fails = getattr(self, "_llm_fails", 0) + 1
+        if self._llm_fails >= FAIL_STREAK:
+            self._llm_fails = 0
+            self._llm_cooldown = COOLDOWN_STEPS
+        return True
+
+    async def _plan_the_day(self):
+        """Ask for the pending day plan (scratch.day_plan_pending). It is cleared when the
+        call ended without an error or after PLAN_TRIES; an error keeps it for the next step."""
+        pending = self.scratch.day_plan_pending
+        pending["tries"] = pending.get("tries", 0) + 1  # counted first: a raise is a try
+        await self._handle_new_day(pending.get("kind"))
+        if not self._call_failed() or pending["tries"] >= PLAN_TRIES:
+            del self.scratch.day_plan_pending
 
     async def _handle_new_day(self, new_day):
         """

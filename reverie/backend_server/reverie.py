@@ -908,9 +908,12 @@ class ReverieServer:
                 had_llm_call,
             )
 
-        remaining_names = [
-            name for name in self.personas if name not in handled_personas
-        ]
+        # Residents with a visitor's line waiting start first (the model slots are
+        # granted in start order; the parallelism is unchanged)
+        remaining_names = sorted(
+            (name for name in self.personas if name not in handled_personas),
+            key=lambda n: not getattr(self.personas[n].scratch, "player_inbox", None),
+        )
 
         async def run_remaining_personas():
             """Run remaining personas (not handled by sequential initiative) in parallel."""
@@ -1347,6 +1350,22 @@ class ReverieServer:
 
                 traceback.print_exc()
                 results.append(e)
+
+        # Whoever started a move but has no result (it raised) stays in place; the caller
+        # marks every result's persona handled, so no second paid call this step
+        done = {r[0] for r in results if isinstance(r, tuple)}
+        for name in moved - done:
+            persona = self.personas[name]
+            results.append(
+                (
+                    name,
+                    self.personas_tile[name],
+                    persona.scratch.act_pronunciatio or "💭",
+                    persona.scratch.act_description or f"{name} is idle",
+                    persona.scratch.chat,
+                    False,
+                )
+            )
 
         return results
 
