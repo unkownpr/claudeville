@@ -673,7 +673,8 @@ kbd {
 #sel-mood:empty + .sep,
 #sel-money:empty,
 #sel-money:empty + .sep,
-#sel-place:empty {
+#sel-place:empty,
+#sel-goal:empty {
   display: none;
 }
 

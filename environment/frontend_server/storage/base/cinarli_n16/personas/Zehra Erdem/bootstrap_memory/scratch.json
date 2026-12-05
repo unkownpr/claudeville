@@ -108,5 +108,19 @@
     "Birlikte bakal\u0131m, ad\u0131m ad\u0131m.",
     "Bir \u00f6rnekle a\u00e7ay\u0131m.",
     "Anlad\u0131n m\u0131, tekrar edeyim mi?"
+  ],
+  "goals": [
+    {
+      "text": "Okul k\u00fct\u00fcphanesini \u00e7ocuklar\u0131n sevece\u011fi bir yere \u00e7evirmek",
+      "kind": "stay",
+      "place": "\u00c7\u0131narl\u0131 Okulu",
+      "target": 60
+    },
+    {
+      "text": "Kasaba tarihi oyunu i\u00e7in Cemal'den eski foto\u011fraflar\u0131 almak",
+      "kind": "talk",
+      "who": "Cemal Ayd\u0131n",
+      "target": 4
+    }
   ]
 }

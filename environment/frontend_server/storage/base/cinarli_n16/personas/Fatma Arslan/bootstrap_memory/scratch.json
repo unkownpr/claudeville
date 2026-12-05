@@ -112,5 +112,18 @@
     "Oturun oturun, so\u011fuyor!",
     "Yaa, ne bak\u0131yorsun, ye!",
     "Tuzu ka\u00e7\u0131rma, dikkat!"
+  ],
+  "goals": [
+    {
+      "text": "Annesinin tarifleriyle yemek kitab\u0131 bast\u0131rmak i\u00e7in para biriktirmek",
+      "kind": "money",
+      "target": 3200
+    },
+    {
+      "text": "Ramazan'la k\u0131\u015f men\u00fcs\u00fcn\u00fcn tariflerini birlikte oturtmak",
+      "kind": "talk",
+      "who": "Ramazan Kaya",
+      "target": 8
+    }
   ]
 }

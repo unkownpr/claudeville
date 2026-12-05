@@ -108,5 +108,19 @@
     "Hadi ya, olmaz diye bir \u015fey yok.",
     "Of, tamam da yerimde duram\u0131yorum.",
     "Bi' dakika, bi' dakika, geliyorum!"
+  ],
+  "goals": [
+    {
+      "text": "Okul k\u00fct\u00fcphanesinde h\u00fccre biyolojisine \u00e7al\u0131\u015f\u0131p ilk s\u0131nav\u0131 vermek",
+      "kind": "stay",
+      "place": "\u00c7\u0131narl\u0131 Okulu",
+      "target": 60
+    },
+    {
+      "text": "Eczac\u0131 Nermin'den t\u0131p okuma yolu hakk\u0131nda tavsiye almak",
+      "kind": "talk",
+      "who": "Nermin \u015eahin",
+      "target": 4
+    }
   ]
 }

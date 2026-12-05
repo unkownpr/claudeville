@@ -39,7 +39,7 @@ from utils import (
 )
 from utils.file_utils import atomic_write_json
 
-from persona import belief, emotions, money, needs, persist, places
+from persona import belief, emotions, goals, money, needs, persist, places
 from persona.cognitive_modules import perceive
 from persona.persona import CONVERSATION_INIT_RANGE, LINE_KEEPS_TALK, Persona
 
@@ -1218,6 +1218,7 @@ class ReverieServer:
                     "had_action": had_llm_call,
                     "mood": emotions.mood(self.personas[name]),
                     "money": round(self.personas[name].scratch.money),
+                    "goal": goals.card(self.personas[name]),
                     "player_reply": self._take_player_reply(name),
                 }
                 self.personas_tile[name] = next_tile
@@ -1302,6 +1303,7 @@ class ReverieServer:
                 "had_action": had_llm_call,  # Mark individual persona's LLM status
                 "mood": emotions.mood(self.personas[name]),
                 "money": round(self.personas[name].scratch.money),
+                "goal": goals.card(self.personas[name]),
                 "player_reply": self._take_player_reply(name),
             }
             # Update backend position state with new tile

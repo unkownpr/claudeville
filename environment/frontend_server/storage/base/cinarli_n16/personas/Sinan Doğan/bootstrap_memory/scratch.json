@@ -109,5 +109,18 @@
     "Kes kes, anlatay\u0131m, olay \u015fu.",
     "Ha ha, yok yok, daha bitmedi!",
     "Bak bakal\u0131m, kafa nas\u0131l olacak?"
+  ],
+  "goals": [
+    {
+      "text": "Arasta'da caml\u0131 k\u00fc\u00e7\u00fck bir berber d\u00fckk\u00e2n\u0131 i\u00e7in para biriktirmek",
+      "kind": "money",
+      "target": 2400
+    },
+    {
+      "text": "K\u0131\u015f\u0131n da Arasta'da d\u00fczenli m\u00fc\u015fteri bulmak",
+      "kind": "stay",
+      "place": "Arasta",
+      "target": 60
+    }
   ]
 }

@@ -1079,6 +1079,7 @@
 			view.action = actionText;
 			if (personaData["mood"]) view.mood = personaData["mood"];
 			if (personaData["money"] !== undefined) view.money = personaData["money"];
+			if (personaData["goal"] !== undefined) view.goal = personaData["goal"] ? personaData["goal"].line : "";
 			view.address = (description_content.split("@")[1] ?? "").trim();
 			const moodEl = document.getElementById("mood__" + curr_persona_name_os);
 			if (moodEl && view.mood) {
@@ -1726,6 +1727,8 @@
 		const placeEl = set('sel-place', '');
 		placeEl.textContent = v.address ? "📍 " + shortAddress(v.address) : "";
 		placeEl.title = v.address;
+		const goalEl = set('sel-goal', v.goal ? "🎯 " + v.goal : "");
+		goalEl.title = v.goal || "";
 	}
 
 	function openCard(mode) {

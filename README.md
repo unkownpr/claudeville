@@ -183,6 +183,25 @@ plain code or an extra field in a call the resident already makes.
 Known limits: a first name that is also a common word (Ramazan, Kadir) can be taken for a person in
 a heard sentence. How well a small local model keeps the night format has not been measured yet.
 
+## Long-term goals
+
+Every Çınarlı resident has one or two goals that stretch over weeks (grow the shop, save for an exam
+fee, learn a trade, patch things up with someone). They are listed per resident in
+`reverie/towns/cinarli.json` (`goals`); the first is active, the next takes over when it is reached or
+given up. A goal is a short Turkish sentence plus a measurable condition: the money in the purse,
+conversations begun with a named person, or hours spent at a named place. Code measures the progress
+from state, never from words, and keeps it in the run folder, so it survives save and load. A smaller
+set (6 residents) keeps only goals about people who are in it; the old Smallville sets have none and
+behave as before.
+
+A goal adds no model call. One short line joins calls the resident already makes: the day plan and
+the night's diary always get it; a step gets it only when it matters (the person it is about is
+there, the resident is at the place, or money just moved), and then at most once every 12 simulated
+hours, so residents do not mention their goal in every conversation. The night line says if the day
+brought them closer, and the diary may carry hope or discouragement. A goal with no gain for 7 days is
+put to the resident at night ("still want it?"); after 14 days without gain it is given up and the
+next one takes over. The resident's card shows the active goal and its progress on one line.
+
 ## Trying a real model
 
 The automated tests run the whole town against a scripted model. Only a real model shows whether the
@@ -262,7 +281,9 @@ o gün yaşadıklarına göre tartar. Ziyaretçinin sözü de söylentidir: tekr
 ama tek başına tam inandırmaz. Olay sekmesindeki **Yalnız seçtiklerim görsün** ile bir şeyi yalnız
 seçtiğin sakinlere (ya da bir mekândakilere) gösterebilirsin; onlar kendi gözleriyle görmüş sayılır,
 diğerleri ancak onlardan duyar. Sakin kendini model ya da asistan olarak sunarsa o cevap reddedilir;
-"yapay zeka" konusunu konuşmak serbesttir. Bunların hiçbiri ek model çağrısı yapmaz. Yerel model kapalıysa Başlat reddedilir; koşu
+"yapay zeka" konusunu konuşmak serbesttir. Her sakinin haftalara yayılan 1-2 hedefi vardır (para biriktirmek, bir kişiyle görüşmek, bir yerde
+vakit geçirmek; `reverie/towns/cinarli.json`); ilerlemeyi kod ölçer, hedef yalnız ilgili olduğunda
+bağlama girer ve kartta tek satırda görünür. Bunların hiçbiri ek model çağrısı yapmaz. Yerel model kapalıysa Başlat reddedilir; koşu
 ortasında kapanırsa simülasyon duraklar, model dönünce kaldığı yerden sürer. Konteyner yeniden
 başlayınca kasaba kaldığı yerden devam eder; sıfırdan başlamak için Başlat'tan önce **Yeni kasaba**'yı
 işaretle. Gerçek modeli denemek için yukarıdaki "Trying a real model" adımlarını izle: önce 6 sakinle

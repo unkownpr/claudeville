@@ -109,5 +109,18 @@
     "Tamam tamam, geliyorum!",
     "Aaa, s\u00fcper, bir saniye!",
     "Merak etme, ben hallederim!"
+  ],
+  "goals": [
+    {
+      "text": "\u00dcniversite s\u0131nav \u00fccretini biriktirmek",
+      "kind": "money",
+      "target": 1800
+    },
+    {
+      "text": "Zehra \u00d6\u011fretmen'den s\u0131nava haz\u0131rlan\u0131rken yol g\u00f6stermesini istemek",
+      "kind": "talk",
+      "who": "Zehra Erdem",
+      "target": 5
+    }
   ]
 }
