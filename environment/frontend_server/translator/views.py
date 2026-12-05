@@ -118,13 +118,15 @@ def api_save(request):
 def api_start(request):
     """Unlock the backend for this visitor with the chosen resident set and spend limit.
 
-    The backend checks both (an allow-listed base key, a number in range); only
-    these two fields are passed on.
+    The backend checks them (an allow-listed base key, a number in range, a boolean);
+    only these three fields are passed on. fresh=true opens a new town.
     """
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
     data = _json_body(request)
     payload = {"base": data.get("base"), "budget_usd": data.get("budget_usd")}
+    if "fresh" in data:
+        payload["fresh"] = data["fresh"]
     try:
         response = requests.post(f"{BACKEND_URL}/start", json=payload, timeout=START_TIMEOUT)
         body = response.json()

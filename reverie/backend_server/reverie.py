@@ -35,8 +35,9 @@ from utils import (
     fs_storage_runs,
     fs_temp_storage,
 )
+from utils.file_utils import atomic_write_json
 
-from persona import emotions, money, needs, places
+from persona import emotions, money, needs, persist, places
 from persona.persona import CONVERSATION_INIT_RANGE, LINE_KEEPS_TALK, Persona
 
 # A conversation ends after this much sim time with nobody speaking. It was
@@ -243,6 +244,59 @@ NIGHT_SKIP_MIN = datetime.timedelta(minutes=10)
 ##############################################################################
 
 
+def _reset_modules():
+    """Module state filled from one resident set; a new or resumed run starts clean."""
+    money.OWNERS.clear()
+    money._pending_income.clear()
+    money._guests.clear()
+    emotions._minds.clear()
+    emotions._store = None
+
+
+META_KEYS = ("start_date", "curr_time", "sec_per_step", "maze_name", "persona_names", "step")
+
+
+def latest_run():
+    """Name of the newest run under storage/runs with a readable meta.json, else None."""
+    best = None
+    try:
+        names = os.listdir(fs_storage_runs)
+    except OSError:
+        return None
+    for name in names:
+        meta_path = f"{fs_storage_runs}/{name}/reverie/meta.json"
+        try:
+            with open(meta_path) as f:
+                meta = json.load(f)
+            stamp = os.path.getmtime(meta_path)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(meta, dict) or any(k not in meta for k in META_KEYS):
+            continue
+        if best is None or stamp > best[0]:
+            best = (stamp, name)
+    return best[1] if best else None
+
+
+def open_serve_server(default_fork):
+    """
+    The server of a container start: the last run continues at its last full save; no
+    run, or any error while loading it, opens a new run (the old folder is kept).
+    """
+    last = latest_run()
+    if last:
+        try:
+            with open(f"{fs_storage_runs}/{last}/reverie/meta.json") as f:
+                fork = json.load(f).get("fork_sim_code") or default_fork
+            server = ReverieServer(fork, last)
+            cli.print_info(f"Continuing {last} at step {server.step}")
+            return server
+        except Exception as e:
+            cli.print_error(f"Could not continue {last} ({e}); opening a new town, the old folder stays.")
+            _reset_modules()
+    return ReverieServer(default_fork, generate_simulation_name(default_fork))
+
+
 class ReverieServer:
     # Web lock: /simulate runs no step (no Claude call) until Django, after
     # Başlat on the page, calls /start. CLI `run N` ignores it.
@@ -300,6 +354,9 @@ class ReverieServer:
         if not os.path.exists(sim_folder):
             shutil.copytree(fork_folder, sim_folder)
 
+        # Module state of an earlier run (or a failed load) must not leak into this one
+        _reset_modules()
+
         # Emotions persist next to the run so a continued sim keeps its moods
         emotions.DB_PATH = f"{sim_folder}/limbic.db"
 
@@ -309,9 +366,9 @@ class ReverieServer:
         with open(f"{sim_folder}/reverie/meta.json") as json_file:
             reverie_meta = json.load(json_file)
 
-        with open(f"{sim_folder}/reverie/meta.json", "w") as outfile:
-            reverie_meta["fork_sim_code"] = fork_sim_code
-            outfile.write(json.dumps(reverie_meta, indent=2))
+        # Also stamps the run as the newest one (latest_run orders by this file)
+        reverie_meta["fork_sim_code"] = fork_sim_code
+        atomic_write_json(f"{sim_folder}/reverie/meta.json", reverie_meta, indent=2)
 
         # LOADING REVERIE'S GLOBAL VARIABLES
         # The start datetime of the Reverie:
@@ -410,6 +467,12 @@ class ReverieServer:
             )
             self.__dict__.setdefault("_event_tiles", {})[persona_name] = (p_x, p_y)
 
+        # Money state that lives outside the personas (cleared by _reset_modules)
+        if os.path.exists(f"{sim_folder}/reverie/world.json") and not persist.load_world(
+            sim_folder, money, people={n: p.scratch for n, p in self.personas.items()}
+        ):
+            raise ValueError(f"unreadable world.json in {self.sim_code}")
+
         self._warm_sessions()
 
         # SIGNALING THE FRONTEND SERVER:
@@ -441,10 +504,7 @@ class ReverieServer:
         Replace an untouched run (no step yet, so no Claude call and no memory)
         with a new run of another base. Caller holds _step_lock.
         """
-        # Module state filled from the old resident set
-        money.OWNERS.clear()
-        emotions._minds.clear()
-        emotions._store = None
+        _reset_modules()
         self.__dict__.pop("_event_tiles", None)
         with self._movements_lock:
             self._pending_movements = []
@@ -510,6 +570,7 @@ class ReverieServer:
                     "budget_usd": claude_structure.BUDGET_USD,
                     "budget_max_usd": budget_max_usd(),
                     "base": self._base_key(),
+                    "llm": claude_structure.llm_stats(),
                 }
             )
 
@@ -565,21 +626,30 @@ class ReverieServer:
             budget = data.get("budget_usd")
             if budget is not None and not valid_budget(budget):
                 return _bad_budget()
+            fresh = data.get("fresh", False)
+            if type(fresh) is not bool:
+                return jsonify({"error": "fresh must be true or false", "message": "Geçersiz istek."}), 400
 
             reload = False
-            if base is not None and base != self._base_key():
-                # Only an untouched run is replaced: a stepped one has memory
-                # and money that a switch would orphan.
+            if fresh or (base is not None and base != self._base_key()):
+                # An untouched run is replaced freely; a stepped one only on
+                # purpose (fresh): its memory and money stay in the old folder.
                 if self.started:
                     return _conflict("Simülasyon çalışıyor; sakin setini değiştirmek için önce durdur.")
                 if not self._step_lock.acquire(blocking=False):
                     return _conflict("Bir adım sürüyor; biraz sonra tekrar dene.")
                 try:
-                    if self.step != 0:
+                    if self.step != 0 and not fresh:
                         return _conflict(
-                            "Bu koşu ilerledi. Yeni sakin seti için sunucuyu yeniden başlat."
+                            "Bu koşu ilerledi. Yeni sakin seti için 'Yeni kasaba'yı seç ya da "
+                            "sunucuyu yeniden başlat."
                         )
-                    self._switch_base(START_BASES[base])
+                    if self.step != 0:
+                        try:
+                            self._save_unlocked()  # the old town is kept whole
+                        except Exception as e:
+                            cli.print_error(f"Save before the new town failed: {e}")
+                    self._switch_base(START_BASES[base] if base is not None else self.fork_sim_code)
                 finally:
                     self._step_lock.release()
                 reload = True
@@ -619,6 +689,14 @@ class ReverieServer:
                 return _locked()
             self.started = False
             self.start_id = None
+            # A batch still running saves itself when it ends (SERVE) or at the next hour
+            if self._step_lock.acquire(blocking=False):
+                try:
+                    self._save_unlocked()
+                except Exception as e:
+                    cli.print_error(f"Save on stop failed: {e}")
+                finally:
+                    self._step_lock.release()
             return jsonify({"status": "ok", "started": False})
 
         @self.flask_app.route("/outside", methods=["POST"])
@@ -1070,6 +1148,7 @@ class ReverieServer:
 
         # Advance simulation state
         self.step += 1
+        before = self.curr_time
         self.curr_time += datetime.timedelta(seconds=self.sec_per_step)
 
         # Update temp storage for recovery (can be removed later)
@@ -1079,6 +1158,16 @@ class ReverieServer:
         # Queue movements for frontend to poll
         with self._movements_lock:
             self._pending_movements.append(movements)
+
+        # Every sim hour and day change: a full save, so a restart loses < 1 sim hour
+        if getattr(self, "sim_code", None) and (before.date(), before.hour) != (
+            self.curr_time.date(),
+            self.curr_time.hour,
+        ):
+            try:
+                self._save_unlocked()
+            except Exception as e:  # the step is done; a failed save retries next hour
+                cli.print_error(f"Autosave failed: {e}")
 
         return movements
 
@@ -2383,9 +2472,8 @@ class ReverieServer:
             save_folder = f"{sim_folder}/personas/{persona_name}/bootstrap_memory"
             persona.save(save_folder)
 
-        reverie_meta_f = f"{sim_folder}/reverie/meta.json"
-        with open(reverie_meta_f, "w") as outfile:
-            outfile.write(json.dumps(reverie_meta, indent=2))
+        persist.save_world(sim_folder, money)
+        atomic_write_json(f"{sim_folder}/reverie/meta.json", reverie_meta, indent=2)
 
     def start_path_tester_server(self):
         """
@@ -2703,8 +2791,7 @@ def load_local_config():
 
 def save_local_config(config, config_path):
     """Save local config to project root."""
-    with open(config_path, "w") as f:
-        json.dump(config, f, indent=2)
+    atomic_write_json(config_path, config, indent=2)
 
 
 def forget_last_simulation(sim_code):
@@ -2789,10 +2876,14 @@ if __name__ == "__main__":
     default_fork = config.get("default_fork", "the_ville_isabella_maria_klaus")
     # A run deleted outside `discard` must not be offered as "continue"
     last_sim = existing_last_simulation(config.get("last_simulation"))
-    origin, target = pick_simulation(default_fork, last_sim)
+    if SERVE:
+        rs = open_serve_server(default_fork)
+    else:
+        origin, target = pick_simulation(default_fork, last_sim)
+        rs = ReverieServer(origin, target)
 
     # Save the simulation name to local config
-    config["last_simulation"] = target
+    config["last_simulation"] = rs.sim_code
     save_local_config(config, config_path)
 
-    run_server(ReverieServer(origin, target))
+    run_server(rs)
