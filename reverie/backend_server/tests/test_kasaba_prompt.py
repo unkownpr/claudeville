@@ -27,9 +27,10 @@ BAKER = {"title": "fırıncı", "owns": ["Has Fırın"],
                      "wage": 0}],
          "daily_income": 100, "rent_per_day": 60}
 LOCS = {"Has Fırın": {"ana oda": ["tezgâh"]}}
-# sha256 of the prompts of the unmodified code (registry off, fixed resident)
+# sha256 of the prompts of the unmodified code (registry off, fixed resident); the step's moved
+# once on purpose: its TIME line is Turkish (W8c madde 12)
 BASELINE = {
-    "step": "4ad94a6c7fe7abf49d2fb78c51b273eeb09f7ca81f9d5628836b1ee994dd79dc",
+    "step": "35fcabab2c7c0dad0f3330d995e8852de10b8fba32d5546ac45320e6cd6c412c",
     "plan": "d26420ba63e754a6670281dd667aa666a33c3f92ae171bd9f1d7954898ecfde3",
     "init": "04cb819f781abfc5624d14ecdfbc160a3133e3d6f310126fb9dd4e98d04dc51d",
     "init_compact": "709c87e2d9ca0d066902a60f3e24f80c1a23df8a77c3fdd8fa203a06f306084e",

@@ -39,7 +39,7 @@ from utils import (
 )
 from utils.file_utils import atomic_write_json
 
-from persona import belief, emotions, goals, money, needs, persist, places
+from persona import belief, emotions, goals, money, needs, persist, places, turkce
 from persona.cognitive_modules import perceive
 from persona.persona import CONVERSATION_INIT_RANGE, LINE_KEEPS_TALK, Persona
 
@@ -1296,7 +1296,7 @@ class ReverieServer:
                     name,
                     self.personas_tile[name],
                     persona.scratch.act_pronunciatio or "💭",
-                    persona.scratch.act_description or f"{name} is idle",
+                    persona.scratch.act_description or turkce.idle_text(name),
                     persona.scratch.chat,
                     False,
                 )
@@ -1658,7 +1658,7 @@ class ReverieServer:
                             self.personas_tile[second],  # Stay in place
                             persona_second.scratch.act_pronunciatio or "💭",
                             persona_second.scratch.act_description
-                            or f"{second} is idle",
+                            or turkce.idle_text(second),
                             persona_second.scratch.chat,
                             False,  # No LLM call
                         )
@@ -1719,7 +1719,7 @@ class ReverieServer:
                     name,
                     self.personas_tile[name],
                     persona.scratch.act_pronunciatio or "💭",
-                    persona.scratch.act_description or f"{name} is idle",
+                    persona.scratch.act_description or turkce.idle_text(name),
                     persona.scratch.chat,
                     False,
                 )

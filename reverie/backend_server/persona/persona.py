@@ -631,6 +631,7 @@ from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
 from persona import belief, character, diary, emotions, goals, money, needs, reflect, visitor
 from persona import places as town_places
+from persona import turkce
 from persona.turkce import fold as _fold
 from persona import recall
 from persona.needs import is_travel  # an action that is itself a walk
@@ -3113,7 +3114,7 @@ class Persona:
         """The execution tuple of the current action going on (no model asked)."""
         s = self.scratch
         result = self._continue_current_action(
-            s.act_pronunciatio or "💭", s.act_description or f"{self.name} is idle",
+            s.act_pronunciatio or "💭", s.act_description or turkce.idle_text(self.name),
             s.act_address or "")
         return self._walking_label(result, curr_tile, maze)
 
@@ -3148,7 +3149,7 @@ class Persona:
         Uses LLM to generate personalized schedule based on persona's
         lifestyle, traits, and current focus.
         """
-        date_str = self.scratch.curr_time.strftime("%A, %B %d, %Y")
+        date_str = turkce.date_text(self.scratch.curr_time, year=True)
 
         # Call LLM to generate personalized daily plan
         day_plan = await self.unified_client.plan_day(date_str)
@@ -3182,7 +3183,7 @@ class Persona:
                 self.scratch.daily_req = goals + [errand]
 
         # Add plan to memory
-        thought = f"This is {self.scratch.name}'s plan for {date_str}"
+        thought = f"Bugünkü planım ({date_str})"
         if self.scratch.daily_req:
             goals_summary = ", ".join(self.scratch.daily_req[:3])
             thought += f": {goals_summary}"
@@ -3192,7 +3193,7 @@ class Persona:
         s, p, o = (
             self.scratch.name,
             "plan",
-            self.scratch.curr_time.strftime("%A %B %d"),
+            turkce.date_text(self.scratch.curr_time),
         )
         keywords = set(["plan", "daily", "schedule"])
         self.a_mem.add_thought(
@@ -3258,7 +3259,7 @@ class Persona:
 
             # Return current position with current action
             curr_emoji = self.scratch.act_pronunciatio or "💭"
-            curr_desc = self.scratch.act_description or f"{self.name} is idle"
+            curr_desc = self.scratch.act_description or turkce.idle_text(self.name)
             curr_address = self.scratch.act_address or ""
             return (next_tile or self.scratch.curr_tile, curr_emoji,
                     f"{curr_desc} @ {curr_address}")
@@ -4462,6 +4463,8 @@ class Persona:
         for thought in thoughts:
             if not thought.content:
                 continue
+            if recall.refresh_near_copy(self, thought.content, thought.importance):
+                continue
 
             created = self.scratch.curr_time
             expiration = self.scratch.curr_time + datetime.timedelta(days=30)
@@ -4559,6 +4562,11 @@ class Persona:
 
     def _create_idle_execution(self):
         """
-        Create a default idle execution when we can't get a proper response.
+        An answer with no action goes on with the action before (what the page shows stays
+        true); only a resident with none yet stands thinking.
         """
-        return (self.scratch.curr_tile, "💭", f"{self.name} is idle")
+        s = self.scratch
+        if s.act_description:
+            return (s.curr_tile, s.act_pronunciatio or "💭",
+                    f"{s.act_description} @ {s.act_address or ''}")
+        return (s.curr_tile, "💭", turkce.idle_text(self.name))

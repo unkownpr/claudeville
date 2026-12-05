@@ -35,7 +35,8 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
-from persona import belief, character, emotions, money, needs, places, recall, visitor
+from persona import (belief, character, emotions, forgetting, money, needs, places, recall,
+                     turkce, visitor)
 from persona import goals as long_goals  # (build_step_prompt has a local `goals`)
 from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
@@ -519,7 +520,7 @@ DIARY_MAX_CHARS = 400  # yesterday's diary in a fresh session's memory
 # 14 February was "not tomorrow" (the TIME line is English and has no "tomorrow").
 TR_MONTHS = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos",
              "Eylül", "Ekim", "Kasım", "Aralık")
-TR_WEEKDAYS = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
+TR_WEEKDAYS = turkce.TR_WEEKDAYS
 EN_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august",
              "september", "october", "november", "december")
 _TR_DATE_RE = re.compile(r"\b(\d{1,2})\s+(" + "|".join(TR_MONTHS) + ")", re.I)
@@ -1345,7 +1346,7 @@ def build_step_prompt(
     # Current time
     time_str = "unknown"
     if scratch.curr_time:
-        time_str = scratch.curr_time.strftime("%A %B %d, %H:%M")
+        time_str = turkce.clock_line(scratch.curr_time)
     date_str = date_line(scratch)
 
     # Current location - extract sector and arena for clarity
@@ -4145,9 +4146,14 @@ def _promise_lines(scratch) -> list[str]:
         if (not now or promise["done"] or promise["reminded"] or at.date() != now.date()
                 or now - at < PROMISE_REMIND):
             continue
+        slipped = forgetting.forgets(getattr(scratch, "name", ""), promise)
+        if slipped and now - at < forgetting.LATE_RECALL:
+            continue  # out of mind for now (forgetting.py); it comes back late
         promise["reminded"] = True
         out.append(f"Söz vermiştin ({_first(promise['to'])}, {at:%H:%M}): "
-                   f"\"{_short(promise['what'], 60)}\" — henüz yapmadın.")
+                   f"\"{_short(promise['what'], 60)}\" — "
+                   + ("aklından çıkmıştı, şimdi hatırladın: yapabilirsen yap, yapamazsan "
+                      "özür dileyip mazeretini söyle." if slipped else "henüz yapmadın."))
     return out
 
 
@@ -5164,9 +5170,7 @@ def dates_in(text: str, year: int) -> list[datetime.date]:
     return out
 
 
-def _tr_date(day: datetime.date, year: bool = False) -> str:
-    return (f"{day.day} {TR_MONTHS[day.month - 1]}" + (f" {day.year}" if year else "")
-            + f" {TR_WEEKDAYS[day.weekday()]}")
+_tr_date = turkce.date_text
 
 
 def date_line(scratch) -> str:
@@ -5290,7 +5294,7 @@ def _get_recent_memories(persona: Persona) -> str:
         for n in all_nodes
         if hasattr(n, "poignancy")
         and hasattr(n, "description")
-        and "is idle" not in getattr(n, "description", "")
+        and not turkce.is_idle(getattr(n, "description", ""))
     ]
 
     # Separate today's events from older events
@@ -5338,7 +5342,7 @@ def _get_recent_memories(persona: Persona) -> str:
             desc = local_prompt._heard(node) + node.description  # hearsay: label first
             created = getattr(node, "created", None)
             if created and hasattr(created, "strftime"):
-                time_str = created.strftime("%B %d")
+                time_str = turkce.date_text(created)
                 lines.append(f"  [{time_str}] {desc}")
             else:
                 lines.append(f"  {desc}")

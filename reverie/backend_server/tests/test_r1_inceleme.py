@@ -90,7 +90,7 @@ class CantSleepTest(unittest.TestCase):
 
 class PlanTheDayTest(Loop):
     def plan_thoughts(self, p):
-        return [c for c in p.a_mem.add_thought.call_args_list if "plan for" in c.args[5]]
+        return [c for c in p.a_mem.add_thought.call_args_list if "planım" in c.args[5]]
 
     def test_failed_plans_write_no_memory_and_set_the_default_once(self):
         p = self.resident()

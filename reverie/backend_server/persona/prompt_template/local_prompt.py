@@ -12,6 +12,7 @@ import datetime
 from typing import Any
 
 from persona import belief, diary, needs, recall
+from persona.turkce import is_idle
 
 RULES_MAX_CHARS = 3000
 MEMORY_MAX_CHARS = 3000
@@ -133,7 +134,7 @@ def _nodes(persona, attr: str) -> list:
 def _moment_nodes(persona) -> list:
     """Events and thoughts that are not idle noise, newest first."""
     nodes = [n for n in _nodes(persona, "seq_event") + _nodes(persona, "seq_thought")
-             if getattr(n, "description", None) and "is idle" not in n.description]
+             if getattr(n, "description", None) and not is_idle(n.description)]
     nodes.sort(key=lambda n: getattr(n, "created", None) or datetime.datetime.min,
                reverse=True)
     return nodes
