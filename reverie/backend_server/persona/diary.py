@@ -10,6 +10,7 @@ import datetime
 import json
 import re
 
+from persona import character
 from persona.turkce import low
 from utils.file_utils import atomic_write_json
 
@@ -55,7 +56,7 @@ def clean(text):
 
 def usable(raw, prompt=""):
     """The entry text of a model answer, or None when it is unusable: empty, JSON instead of
-    prose, mostly not Turkish, or a copy of the prompt."""
+    prose, mostly not Turkish, in assistant mode (character.breaks) or a copy of the prompt."""
     if not isinstance(raw, str):
         return None
     text = raw.strip()
@@ -73,6 +74,8 @@ def usable(raw, prompt=""):
     tr = sum(1 for w in words if low(w) in _TR_WORDS)
     en = sum(1 for w in words if w.lower() in _EN_WORDS)
     if en > tr or (tr == 0 and len(words) >= 5 and not _TR_LETTERS & set(text)):
+        return None
+    if character.breaks(text):
         return None
     return clean(text) or None
 

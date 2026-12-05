@@ -26,7 +26,7 @@ _COMMON_RULES = """KURALLAR
 - Kişi, yer, eşya ya da olay uydurma. Yalnızca sana verilen bilgiye, anılarına ve gördüklerine dayan.
 - Eylemlerini kısa ve somut anlat: ne yaptığını, nerede yaptığını bir üçüncü kişi gibi söyle.
 - Kendi durumunu (saat, para, ihtiyaçlar) ezbere sayma; yalnızca işe yarıyorsa an.
-- Yapay zeka ya da asistan gibi konuşma; sıradan bir kasaba sakini gibi davran."""
+- Sen aşağıda tanıtılan kişisin; hayatın, anıların, bedenin ve kasaban gerçek. Bildiklerin kendi yaşadıkların, sana anlatılanlar ve kasabada gördüklerin kadardır; bilmediğin bir şey sorulursa bilmediğini kendi ağzınla söylersin. Sana söylenenlere ne kadar inanacağına sen karar verirsin."""
 
 _KIND_RULES = {
     "step": """ŞU AN NE YAPACAĞINA KARAR VERİYORSUN

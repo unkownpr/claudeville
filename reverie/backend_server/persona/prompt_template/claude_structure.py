@@ -35,7 +35,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
-from persona import belief, emotions, money, needs, places, recall, visitor
+from persona import belief, character, emotions, money, needs, places, recall, visitor
 from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
 
@@ -212,7 +212,8 @@ def _log_call(row: dict[str, Any]) -> None:
         pass
 
 
-def _account_call(persona_name: str, kind: str, reply: ModelReply, ms: int) -> None:
+def _account_call(persona_name: str, kind: str, reply: ModelReply, ms: int,
+                  broke: str | None = None) -> None:
     error = reply.error
     _stats["calls"] += 1
     _stats["last_error"] = error
@@ -223,10 +224,48 @@ def _account_call(persona_name: str, kind: str, reply: ModelReply, ms: int) -> N
     else:
         _stats["streak"] = 0
     tokens_in, tokens_out = _usage_tokens(reply.usage)
-    _log_call({"ts": datetime.datetime.now().isoformat(timespec="seconds"),
-               "persona": persona_name, "kind": kind, "provider": PROVIDER,
-               "model": _model_name(), "ms": ms, "ok": error is None, "error": error,
-               "finish": reply.finish, "in_tokens": tokens_in, "out_tokens": tokens_out})
+    row = {"ts": datetime.datetime.now().isoformat(timespec="seconds"),
+           "persona": persona_name, "kind": kind, "provider": PROVIDER,
+           "model": _model_name(), "ms": ms, "ok": error is None, "error": error,
+           "finish": reply.finish, "in_tokens": tokens_in, "out_tokens": tokens_out}
+    if broke:
+        row["character_break"] = broke  # this call is the retry of an answer in assistant mode
+    _log_call(row)
+
+
+CHARACTER_NUDGE = "\n\nCevabını bu kişinin kendi ağzından, günlük konuşma diliyle ver."
+
+
+def answer_break(kind: str, text: str) -> str | None:
+    """Why the spoken parts of a model answer break character, else None. Step: the talk line
+    and the visitor reply (the action label and the thoughts are not speech); text: the whole
+    answer. The diary is gated in diary.usable, with its own retries."""
+    if kind == "text":
+        return character.breaks(text)
+    if kind != "step":
+        return None
+    data, _ = _load_json_object(text or "", [])
+    if not isinstance(data, dict):
+        return None
+    social = data.get("social")
+    lines = [data.get("visitor_reply"), social.get("conversation_line") if isinstance(social, dict) else None]
+    return next((why for why in map(character.breaks, lines) if why), None)
+
+
+def drop_speech(kind: str, text: str) -> str:
+    """The answer with its speech emptied (the resident says nothing); the rest is kept."""
+    if kind != "step":
+        return ""
+    data, _ = _load_json_object(text or "", [])
+    if not isinstance(data, dict):
+        return text
+    if character.breaks(data.get("visitor_reply")):
+        data.pop("visitor_reply")
+    social = data.get("social")
+    if isinstance(social, dict) and character.breaks(social.get("conversation_line")):
+        social["conversation_line"] = None
+        social["wants_to_talk"] = False
+    return json.dumps(data, ensure_ascii=False)
 
 
 def _answer_usable(kind: str, text: str) -> bool:
@@ -589,6 +628,24 @@ _WEEKDAYS = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi
 # Said once per prompt kind when a town registry is active. Names the wrong state
 # ("a place not on the list") instead of banning places: a "don't go to X" sentence
 # once locked residents into three venues (AGENTS 2026-11-03).
+# One sentence in the identity section of a town run (the_ville's prompt stays as it was): what
+# the resident knows is what they lived, were told and saw; the rest is "I don't know".
+_TOWN_FRAME = ("What you know is what you lived yourself, what people told you and what you saw "
+               "in town; asked about anything else you say you don't know, in your own words, "
+               "and how much to believe what others tell you is up to you.")
+
+# How a resident meets "you are not real". the_ville keeps its old lines byte for byte; in a town
+# run the resident still starts out sure of their life, but may be talked round over time: the
+# claim is hearsay weighed like any other (belief.py), not something the prompt forbids.
+_VILLE_DOUBT = """You have no reason to doubt that your life is real, and the thought never crosses
+your mind. If someone ever claims you are not real or that this town is some kind
+of program, you react the way a real person would: confused, amused, worried
+about them or offended - never agreeing."""
+_TOWN_DOUBT = """You have no reason to doubt that your life is real. If someone claims you are not
+real or that this town is not what it seems, you react the way a real person would:
+confused, amused, worried about them or offended. Whether you ever come to believe
+it is yours to decide, weighing what you were told against the life you have lived."""
+
 _COPY_NAMES_TR = ("Gidebileceğin yerlerin adını listedeki gibi, Türkçe harfleriyle "
                   "aynen kopyala (çevirme, kısaltma); listede olmayan yer adı uydurma.")
 
@@ -868,6 +925,8 @@ def build_initial_prompt(
     town = _town_name()
     town_label = town or "Smallville"
     work_block = f"\n{_town_work_line(scratch)}" if town else ""
+    town_frame = (f"\n{_TOWN_FRAME}" if town else "")
+    doubt_frame = _TOWN_DOUBT if town else _VILLE_DOUBT
     names_rule = (
         "Keep \"event\" and every place name in English exactly as written on the town's\n"
         "signs, because that is how those places are officially named."
@@ -936,12 +995,9 @@ Time passes; you cannot pause or rewind it. You interact with neighbors, keep yo
 routines and decide for yourself how to spend your days.
 You have a body: you get hungry, tired and need the bathroom, you feel cold, aches
 and boredom. When you feel something, deal with it like anyone would.
-You have no reason to doubt that your life is real, and the thought never crosses
-your mind. If someone ever claims you are not real or that this town is some kind
-of program, you react the way a real person would: confused, amused, worried
-about them or offended - never agreeing.
+{doubt_frame}
 Never speak like an assistant. You do not "help" people unless your life gives you
-a reason to; you have moods, opinions, bad days and secrets.
+a reason to; you have moods, opinions, bad days and secrets.{town_frame}
 
 === LANGUAGE ===
 You live in a Turkish-speaking town. Speak and think in Turkish: write
@@ -2349,27 +2405,17 @@ class UnifiedPersonaClient:
         only: compaction re-enters this method, and a held slot would deadlock it
         at concurrency 1. A failed call (self.last_error set) returns ("", None).
         """
-        if over_budget():
-            raise BudgetExceeded(f"${_spent_usd:.2f} of ${BUDGET_USD:.2f} spent")
-        sem = _slot_semaphore()
-        if sem is not None:
-            _stats["waiting"] += 1
-            try:
-                await sem.acquire()
-            finally:
-                _stats["waiting"] -= 1
-        try:
-            if over_budget():  # the budget may have run out while waiting for the slot
-                raise BudgetExceeded(f"${_spent_usd:.2f} of ${BUDGET_USD:.2f} spent")
-            started = time.monotonic()
-            reply = await self._call_model(prompt, timeout, kind, schema)
-            ms = round((time.monotonic() - started) * 1000)
-        finally:
-            if sem is not None:
-                sem.release()
-
-        self.last_error = reply.error
-        _account_call(self.persona_name, kind, reply, ms)
+        reply = await self._one_call(prompt, timeout, kind, schema)
+        # An answer in assistant mode is unusable (WP27): one more try, then the speech is
+        # dropped (the resident stays silent), never the step
+        why = None if reply.error else answer_break(kind, reply.text)
+        if why:
+            parse_coercions["character_break"] += 1
+            reply = await self._one_call(prompt + CHARACTER_NUDGE, timeout, kind, schema,
+                                         broke=why)
+            if not reply.error and answer_break(kind, reply.text):
+                parse_coercions["character_break"] += 1
+                reply.text = drop_speech(kind, reply.text)
         if reply.error:
             return "", None
         result_text, usage = reply.text or "", reply.usage
@@ -2398,6 +2444,34 @@ class UnifiedPersonaClient:
                     self.last_error = main_error
 
         return result_text, usage
+
+    async def _one_call(
+        self, prompt: str, timeout: float, kind: str, schema: dict | None, broke: str | None = None
+    ) -> ModelReply:
+        """Budget, slot, one _call_model, slot released, counters + call log + last_error.
+        `broke`: why the answer before this retry was dropped (kept in the call log)."""
+        if over_budget():
+            raise BudgetExceeded(f"${_spent_usd:.2f} of ${BUDGET_USD:.2f} spent")
+        sem = _slot_semaphore()
+        if sem is not None:
+            _stats["waiting"] += 1
+            try:
+                await sem.acquire()
+            finally:
+                _stats["waiting"] -= 1
+        try:
+            if over_budget():  # the budget may have run out while waiting for the slot
+                raise BudgetExceeded(f"${_spent_usd:.2f} of ${BUDGET_USD:.2f} spent")
+            started = time.monotonic()
+            reply = await self._call_model(prompt, timeout, kind, schema)
+            ms = round((time.monotonic() - started) * 1000)
+        finally:
+            if sem is not None:
+                sem.release()
+
+        self.last_error = reply.error
+        _account_call(self.persona_name, kind, reply, ms, broke)
+        return reply
 
     async def _call_model(
         self, prompt: str, timeout: float, kind: str, schema: dict | None

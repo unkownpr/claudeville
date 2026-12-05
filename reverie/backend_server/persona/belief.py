@@ -22,6 +22,8 @@ HEARD_MAX_CHARS = 160
 HEARD_KEEP_DAYS = 30
 HEARD_POIGNANCY = 4
 MAX_HEARD_PER_TALK = 2
+REPEAT_STEP = 0.05  # the visitor says the same thing again: belief rises a little ...
+REPEAT_CAP = 0.9    # ... but never past this on the visitor's word alone
 
 # What may follow a first name: Turkish case/possessive endings, folded (ı->i, ü->u).
 _SUFFIXES = {"", "in", "un", "nin", "nun", "e", "a", "ye", "ya", "i", "u", "yi", "yu", "de", "da",
@@ -147,6 +149,11 @@ def hear(persona, teller, text, about, trust, personas):
     same = [n for n in recall.all_nodes(persona)
             if fold(getattr(n, "subject", "") or "") == fold(about) and recall.content_key(n) == key]
     if same:
+        again = [n for n in same if n.source == teller] if teller == VISITOR else []
+        if again:  # the visitor insisting: no new node, a small step (never lowers belief)
+            c = float(again[0].certainty)
+            again[0].certainty = max(c, min(c + REPEAT_STEP, REPEAT_CAP))
+            return None
         if all(n.source and n.source != teller for n in same):
             same[0].certainty = confirm(same[0].certainty, new)
         return None  # known first hand, or already told by this teller
@@ -181,3 +188,24 @@ def gossip(persona, lines, participants, personas, trust_of, cap=MAX_HEARD_PER_T
             if node is not None:
                 made.append(node)
     return made
+
+
+MIN_CLAIM_WORDS = 3  # "Sen yapay zekasın" is a claim; "Merhaba Recep" is not
+
+
+def visitor_word(persona, text, personas, trust):
+    """Everything the visitor says to a resident is something the resident was told: the new
+    sourced nodes (at most MAX_HEARD_PER_TALK). A line naming other residents is hearsay about
+    them (gossip); a line naming nobody is about the listener, who hears what the visitor says
+    of them. trust(): belief in the visitor (certainty_from_trust), asked lazily;
+    a persona without a memory hears nothing."""
+    if getattr(persona, "a_mem", None) is None:
+        return []
+    me = getattr(getattr(persona, "scratch", None), "name", None) or getattr(persona, "name", "")
+    made = gossip(persona, [[VISITOR, text]], {me, VISITOR}, personas, lambda _: trust())
+    if made or mentions(text, [n for n in personas if n != me]):
+        return made  # about others (a repeat of it raised the belief inside hear)
+    if text.rstrip().endswith("?") or len(text.split()) < MIN_CLAIM_WORDS:
+        return []  # a question or a greeting tells the listener nothing to believe
+    node = hear(persona, VISITOR, text, me, trust(), personas)
+    return [node] if node is not None else []

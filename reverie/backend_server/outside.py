@@ -100,10 +100,13 @@ def _say_apply(desk, reverie, cmd):
         return
     _leave_previous(desk, reverie, name)
     inbox.append([desk.visitor["name"], text])
-    # A resident named in the visitor's word is hearsay for the one addressed (WP23)
-    belief.gossip(persona, [[belief.VISITOR, text]], {name, belief.VISITOR}, reverie.personas,
-                  lambda _: belief.certainty_from_trust(
-                      (emotions.relation(persona, belief.VISITOR) or {}).get("trust")))
+    # What the visitor says is hearsay for the one addressed, about the residents it names or,
+    # naming nobody, about the listener (WP23, WP27)
+    try:
+        belief.visitor_word(persona, text, reverie.personas, lambda: belief.certainty_from_trust(
+            (emotions.relation(persona, belief.VISITOR) or {}).get("trust")))
+    except (TypeError, AttributeError):
+        pass  # a memory that cannot take a sourced node (a stand-in): the line is still delivered
     desk.feed_add({"type": "say", "name": name, "text": text})
 
 

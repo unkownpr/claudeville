@@ -244,12 +244,12 @@ class VisitorTest(Town):
         self.assertAlmostEqual(self.heard(B)[0].certainty, belief.certainty_from_trust(0.8))
 
     def test_no_name_no_node(self):
-        self.say(B, "Merhaba, bugün hava güzel")
+        self.say(B, "Kolay gelsin")  # WP27: a greeting is not a claim
         self.assertEqual(self.heard(B), [])
-        self.assertEqual(self.p[B].scratch.player_inbox[0][1], "Merhaba, bugün hava güzel")
+        self.assertEqual(self.p[B].scratch.player_inbox[0][1], "Kolay gelsin")
 
     def test_the_resident_addressed_is_not_the_subject(self):
-        self.say(B, "Recep sen nasılsın")
+        self.say(B, "Recep sen nasılsın?")  # WP27: a question is not a claim
         self.assertEqual(self.heard(B), [])
 
     def test_the_visitor_path_still_answers_as_before(self):
