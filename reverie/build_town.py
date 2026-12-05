@@ -1,23 +1,30 @@
 """Build a town's matrix from the_ville's geometry and a Turkish name source.
 
-Usage: python reverie/build_town.py cinarli
+Usage: python reverie/build_town.py cinarli [--bases]
 
 Reads the_ville's special_blocks, maze CSVs and maze_meta_info.json plus
 reverie/towns/<town>.json, and writes environment/.../assets/<town>/matrix
-(the same files Maze() reads, plus places.json). Pure stdlib and
-deterministic: the same inputs give the same bytes. the_ville is only read.
+(the same files Maze() reads, plus places.json). With --bases it also writes
+the start bases of the town's cast (storage/base/<set>/, shaped like
+the_ville_n10) and copies each resident's sprite sheet to
+assets/characters/<Ad_Soyad>.png. Pure stdlib and deterministic: the same
+inputs give the same bytes. the_ville and its bases are only read.
 """
 
 import csv
 import io
 import json
 import os
+import shutil
 import sys
 
 REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 ASSETS = os.path.join(REPO, "environment/frontend_server/static_dirs/assets")
 SOURCE = os.path.join(ASSETS, "the_ville/matrix")
 TOWNS = os.path.join(REPO, "reverie/towns")
+STORAGE = os.path.join(REPO, "environment/frontend_server/storage/base")
+CHARACTERS = os.path.join(ASSETS, "characters")
+TEMPLATE = os.path.join(STORAGE, "the_ville_n10")  # meta.json, scratch keys, empty memory files
 
 MAZES = ("arena", "collision", "game_object", "sector", "spawning_location")
 BLOCKS = ("arena", "game_object", "sector", "spawning_location", "world")
@@ -177,13 +184,152 @@ def write(town):
     return root
 
 
+def _json(doc):
+    # ASCII escapes: Scratch and MemoryTree open their files without an encoding
+    return json.dumps(doc, ensure_ascii=True, indent=2) + "\n"
+
+
+def _template(rel):
+    with open(os.path.join(TEMPLATE, rel), encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def _map(files):
+    """The rendered maze as {sector: {arena: [objects]}} plus the grids, all by final name."""
+    width = json.loads(files["maze_meta_info.json"])["maze_width"]
+    names = {}
+    for kind in ("sector", "arena", "game_object"):
+        names[kind] = {r[0]: r[-1] for r in _rows(files[f"special_blocks/{kind}_blocks.csv"])}
+    grid = {k: _grid(files[f"maze/{k}_maze.csv"]) for k in MAZES}
+    tree = {}
+    for s, a, o in zip(grid["sector"], grid["arena"], grid["game_object"]):
+        s, a, o = s.strip(), a.strip(), o.strip()
+        if s == "0" or a == "0":
+            continue
+        objs = tree.setdefault(names["sector"][s], {}).setdefault(names["arena"][a], [])
+        if o != "0" and names["game_object"][o] not in objs:
+            objs.append(names["game_object"][o])
+    return width, names, grid, tree
+
+
+def _start_tile(width, names, grid, sector, arena):
+    """First walkable spawning tile (row by row) inside the resident's own room."""
+    for i, (s, a, sp, c) in enumerate(
+        zip(grid["sector"], grid["arena"], grid["spawning_location"], grid["collision"])
+    ):
+        s, a, sp, c = s.strip(), a.strip(), sp.strip(), c.strip()
+        if sp != "0" and c == "0" and names["sector"].get(s) == sector and names["arena"].get(a) == arena:
+            return {"x": i % width, "y": i // width}
+    raise ValueError(f"no walkable spawning tile in {sector}:{arena}")
+
+
+def _known(tree, places, home_sector, home_arena):
+    """Spatial memory: every public place, the own home, and only the own bedroom."""
+    out = {}
+    for sector, arenas in tree.items():
+        if places["sectors"][sector]["private"] and sector != home_sector:
+            continue
+        keep = {}
+        for arena, objs in arenas.items():
+            own = (sector, arena) == (home_sector, home_arena)
+            if places["arenas"][f"{sector}:{arena}"]["bedroom"] and not own:
+                continue
+            keep[arena] = list(objs)
+        out[sector] = keep
+    return out
+
+
+def _scratch(person, extra, src):
+    s = json.loads(_template("personas/Klaus Mueller/bootstrap_memory/scratch.json"))
+    first, last = person["name"].split(" ", 1)
+    job = person["job"]
+    errand = person["errand"]
+    s.update(
+        daily_plan_req=f"{person['plan']}. Bugünkü iş: {errand}.",
+        name=person["name"], first_name=first, last_name=last, age=person["age"],
+        innate=person["innate"],
+        learned=(person["learned"] + " " + person["learned_more"]).strip() if extra else person["learned"],
+        currently=person["currently"],
+        lifestyle=person["lifestyle"],
+        living_area=f"{src['world']}:{person['home']}",
+        daily_req=[errand],
+        act_event=[person["name"], None, None],
+        soul=person["soul"], temperament=person["temperament"],
+        job=job, money=person["money"],
+        wake_up_hour=person["temperament"]["sleep_hours"][1],
+    )
+    return s
+
+
+def render_bases(town):
+    """Return {<set>/<path>: text} for each start base of the town's cast (sprites excluded)."""
+    with open(os.path.join(TOWNS, f"{town}.json"), encoding="utf-8") as f:
+        src = json.load(f)
+    files = render(town)
+    places = json.loads(files["places.json"])
+    width, names, grid, tree = _map(files)
+    cast = {c["name"]: c for c in src["cast"]}
+    start = src["start"]
+    out = {}
+    for base, members in src["sets"].items():
+        meta = json.loads(_template("reverie/meta.json"))
+        meta.update(
+            fork_sim_code=f"base_{base}", start_date=start["date"],
+            curr_time=f"{start['date']}, {start['time']}", sec_per_step=start["sec_per_step"],
+            maze_name=town, persona_names=list(members), step=0,
+        )
+        out[f"{base}/reverie/meta.json"] = _json(meta)
+        env = {}
+        for name in members:
+            person = cast[name]
+            home_sector, home_arena = person["home"].split(":")
+            env[name] = {"maze": town, **_start_tile(width, names, grid, home_sector, home_arena)}
+            root = f"{base}/personas/{name}/bootstrap_memory"
+            extra = len(members) == len(cast)  # ties to people outside a smaller set are left out
+            out[f"{root}/scratch.json"] = _json(_scratch(person, extra, src))
+            out[f"{root}/spatial_memory.json"] = _json(
+                {src["world"]: _known(tree, places, home_sector, home_arena)}
+            )
+            for rel in ("kw_strength.json", "nodes.json"):
+                out[f"{root}/associative_memory/{rel}"] = _template(
+                    f"personas/Klaus Mueller/bootstrap_memory/associative_memory/{rel}"
+                )
+        out[f"{base}/environment/0.json"] = _json(env)
+    return out
+
+
+def write_bases(town):
+    """Write the bases (replacing earlier output) and copy the sprite sheets."""
+    with open(os.path.join(TOWNS, f"{town}.json"), encoding="utf-8") as f:
+        src = json.load(f)
+    for base in src["sets"]:
+        if not base.startswith(f"{town}_"):
+            raise ValueError(f"base {base!r} must start with {town}_")
+        shutil.rmtree(os.path.join(STORAGE, base), ignore_errors=True)
+    for rel, text in render_bases(town).items():
+        dest = os.path.join(STORAGE, rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+    for person in src["cast"]:
+        shutil.copyfile(
+            os.path.join(CHARACTERS, person["sprite"] + ".png"),
+            os.path.join(CHARACTERS, person["name"].replace(" ", "_") + ".png"),
+        )
+    return STORAGE
+
+
 def main(argv):
-    if len(argv) != 1:
-        sys.exit("usage: python reverie/build_town.py <town>")
-    town = argv[0]
+    flags = [a for a in argv if a.startswith("--")]
+    args = [a for a in argv if not a.startswith("--")]
+    if len(args) != 1 or set(flags) - {"--bases"}:
+        sys.exit("usage: python reverie/build_town.py <town> [--bases]")
+    town = args[0]
     if town == "the_ville" or not os.path.isfile(os.path.join(TOWNS, f"{town}.json")):
         sys.exit(f"no town source reverie/towns/{town}.json")
     print(f"wrote {write(town)}")
+    if flags:
+        print(f"wrote bases under {write_bases(town)}")
     return 0
 
 

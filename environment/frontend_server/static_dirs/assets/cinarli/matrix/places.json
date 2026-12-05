@@ -79,24 +79,6 @@
         "Aydınların evine"
       ]
     },
-    "Demirlerin dairesi": {
-      "private": true,
-      "shop": false,
-      "food": false,
-      "service": null,
-      "prices": {
-        "meal": 60,
-        "snack": 20,
-        "drink": 25,
-        "purchase": 150
-      },
-      "aliases": [
-        "Demirlerin dairesi"
-      ],
-      "travel": [
-        "Demirlerin dairesine"
-      ]
-    },
     "Doğanların evi": {
       "private": true,
       "shop": false,
@@ -383,6 +365,24 @@
         "bakkala",
         "Şen Bakkal'a"
       ]
+    },
+    "Şenlerin dairesi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Şenlerin dairesi"
+      ],
+      "travel": [
+        "Şenlerin dairesine"
+      ]
     }
   },
   "arenas": {
@@ -410,19 +410,11 @@
       "bedroom": false,
       "wc": true
     },
-    "Demirlerin dairesi:ana oda": {
+    "Doğanların evi:Müzeyyen'in odası": {
       "bedroom": true,
       "wc": false
     },
-    "Demirlerin dairesi:banyo": {
-      "bedroom": false,
-      "wc": true
-    },
-    "Doğanların evi:Gamze'nin odası": {
-      "bedroom": true,
-      "wc": false
-    },
-    "Doğanların evi:Merve'nin odası": {
+    "Doğanların evi:Sinan'ın odası": {
       "bedroom": true,
       "wc": false
     },
@@ -442,7 +434,7 @@
       "bedroom": false,
       "wc": false
     },
-    "Erdemlerin evi:Can'ın odası": {
+    "Erdemlerin evi:Zehra'nın odası": {
       "bedroom": true,
       "wc": false
     },
@@ -466,43 +458,35 @@
       "bedroom": false,
       "wc": false
     },
-    "Gül Lokanta:Ayşe'nin banyosu": {
+    "Gül Lokanta:beşinci banyo": {
       "bedroom": false,
       "wc": true
     },
-    "Gül Lokanta:Ayşe'nin odası": {
+    "Gül Lokanta:beşinci oda": {
       "bedroom": true,
       "wc": false
     },
-    "Gül Lokanta:Elif'in banyosu": {
+    "Gül Lokanta:birinci banyo": {
       "bedroom": false,
       "wc": true
     },
-    "Gül Lokanta:Elif'in odası": {
+    "Gül Lokanta:birinci oda": {
       "bedroom": true,
       "wc": false
     },
-    "Gül Lokanta:Hasan'ın banyosu": {
+    "Gül Lokanta:dördüncü banyo": {
       "bedroom": false,
       "wc": true
     },
-    "Gül Lokanta:Hasan'ın odası": {
+    "Gül Lokanta:dördüncü oda": {
       "bedroom": true,
       "wc": false
     },
-    "Gül Lokanta:Mehmet'in banyosu": {
+    "Gül Lokanta:ikinci banyo": {
       "bedroom": false,
       "wc": true
     },
-    "Gül Lokanta:Mehmet'in odası": {
-      "bedroom": true,
-      "wc": false
-    },
-    "Gül Lokanta:Zeynep'in banyosu": {
-      "bedroom": false,
-      "wc": true
-    },
-    "Gül Lokanta:Zeynep'in odası": {
+    "Gül Lokanta:ikinci oda": {
       "bedroom": true,
       "wc": false
     },
@@ -512,6 +496,14 @@
     },
     "Gül Lokanta:lokanta salonu": {
       "bedroom": false,
+      "wc": false
+    },
+    "Gül Lokanta:üçüncü banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Gül Lokanta:üçüncü oda": {
+      "bedroom": true,
       "wc": false
     },
     "Has Fırın:fırın salonu": {
@@ -530,6 +522,10 @@
       "bedroom": false,
       "wc": true
     },
+    "Korkmazların evi:Yusuf'un odası": {
+      "bedroom": true,
+      "wc": false
+    },
     "Korkmazların evi:ana yatak odası": {
       "bedroom": true,
       "wc": false
@@ -541,10 +537,6 @@
     "Korkmazların evi:banyo": {
       "bedroom": false,
       "wc": true
-    },
-    "Korkmazların evi:boş yatak odası": {
-      "bedroom": true,
-      "wc": false
     },
     "Korkmazların evi:mutfak": {
       "bedroom": false,
@@ -602,20 +594,16 @@
       "bedroom": true,
       "wc": false
     },
-    "Öğrenci Yurdu:Derya'nın odası": {
-      "bedroom": true,
-      "wc": false
-    },
-    "Öğrenci Yurdu:Emre'nin odası": {
-      "bedroom": true,
-      "wc": false
-    },
     "Öğrenci Yurdu:Selin'in odası": {
       "bedroom": true,
       "wc": false
     },
     "Öğrenci Yurdu:bahçe": {
       "bedroom": false,
+      "wc": false
+    },
+    "Öğrenci Yurdu:boş oda": {
+      "bedroom": true,
       "wc": false
     },
     "Öğrenci Yurdu:doğu tuvaleti": {
@@ -625,6 +613,10 @@
     "Öğrenci Yurdu:erkek tuvaleti": {
       "bedroom": false,
       "wc": true
+    },
+    "Öğrenci Yurdu:ikinci boş oda": {
+      "bedroom": true,
+      "wc": false
     },
     "Öğrenci Yurdu:kadın tuvaleti": {
       "bedroom": false,
@@ -649,6 +641,14 @@
     "Şen Bakkal:bakkal dükkânı": {
       "bedroom": false,
       "wc": false
+    },
+    "Şenlerin dairesi:ana oda": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Şenlerin dairesi:banyo": {
+      "bedroom": false,
+      "wc": true
     }
   },
   "objects": {

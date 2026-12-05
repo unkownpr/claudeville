@@ -1,11 +1,11 @@
-32285, Çınarlı, Gül Lokanta, Ayşe'nin odası, sp-A
-32295, Çınarlı, Gül Lokanta, Mehmet'in odası, sp-A
-32305, Çınarlı, Gül Lokanta, Mehmet'in odası, sp-B
-32315, Çınarlı, Gül Lokanta, Elif'in odası, sp-A
-32286, Çınarlı, Gül Lokanta, Hasan'ın odası, sp-A
-32296, Çınarlı, Gül Lokanta, Zeynep'in odası, sp-A
-32306, Çınarlı, Demirlerin dairesi, ana oda, sp-A
-32316, Çınarlı, Demirlerin dairesi, ana oda, sp-B
+32285, Çınarlı, Gül Lokanta, birinci oda, sp-A
+32295, Çınarlı, Gül Lokanta, ikinci oda, sp-A
+32305, Çınarlı, Gül Lokanta, ikinci oda, sp-B
+32315, Çınarlı, Gül Lokanta, üçüncü oda, sp-A
+32286, Çınarlı, Gül Lokanta, dördüncü oda, sp-A
+32296, Çınarlı, Gül Lokanta, beşinci oda, sp-A
+32306, Çınarlı, Şenlerin dairesi, ana oda, sp-A
+32316, Çınarlı, Şenlerin dairesi, ana oda, sp-B
 32287, Çınarlı, Kayaların dairesi, ana oda, sp-A
 32297, Çınarlı, Kayaların dairesi, ana oda, sp-B
 32307, Çınarlı, Arslanların dairesi, ana oda, sp-A
@@ -20,21 +20,21 @@
 32319, Çınarlı, Öztürklerin evi, ana oda, sp-B
 32290, Çınarlı, Aydınların evi, ana oda, sp-A
 32300, Çınarlı, Aydınların evi, ana oda, sp-B
-32310, Çınarlı, Doğanların evi, Gamze'nin odası, sp-A
-32320, Çınarlı, Doğanların evi, Gamze'nin odası, sp-B
-32291, Çınarlı, Doğanların evi, Merve'nin odası, sp-A
-32301, Çınarlı, Doğanların evi, Merve'nin odası, sp-B
+32310, Çınarlı, Doğanların evi, Sinan'ın odası, sp-A
+32320, Çınarlı, Doğanların evi, Sinan'ın odası, sp-B
+32291, Çınarlı, Doğanların evi, Müzeyyen'in odası, sp-A
+32301, Çınarlı, Doğanların evi, Müzeyyen'in odası, sp-B
 32311, Çınarlı, Korkmazların evi, ana yatak odası, sp-A
 32321, Çınarlı, Korkmazların evi, ana yatak odası, sp-B
-32292, Çınarlı, Korkmazların evi, boş yatak odası, sp-A
-32302, Çınarlı, Korkmazların evi, boş yatak odası, sp-B
+32292, Çınarlı, Korkmazların evi, Yusuf'un odası, sp-A
+32302, Çınarlı, Korkmazların evi, Yusuf'un odası, sp-B
 32312, Çınarlı, Erdemlerin evi, ana yatak odası, sp-A
 32322, Çınarlı, Erdemlerin evi, ana yatak odası, sp-B
-32293, Çınarlı, Erdemlerin evi, Can'ın odası, sp-A
-32303, Çınarlı, Erdemlerin evi, Can'ın odası, sp-B
+32293, Çınarlı, Erdemlerin evi, Zehra'nın odası, sp-A
+32303, Çınarlı, Erdemlerin evi, Zehra'nın odası, sp-B
 32313, Çınarlı, Öğrenci Yurdu, Burak'ın odası, sp-A
 32323, Çınarlı, Öğrenci Yurdu, Burak'ın odası, sp-B
 32294, Çınarlı, Öğrenci Yurdu, Selin'in odası, sp-A
-32304, Çınarlı, Öğrenci Yurdu, Derya'nın odası, sp-A
-32314, Çınarlı, Öğrenci Yurdu, Derya'nın odası, sp-B
-32324, Çınarlı, Öğrenci Yurdu, Emre'nin odası, sp-A
+32304, Çınarlı, Öğrenci Yurdu, boş oda, sp-A
+32314, Çınarlı, Öğrenci Yurdu, boş oda, sp-B
+32324, Çınarlı, Öğrenci Yurdu, ikinci boş oda, sp-A
