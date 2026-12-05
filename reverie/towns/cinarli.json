@@ -1,0 +1,520 @@
+{
+  "_not": "Source of reverie/build_town.py. Person names in room and house names are placeholders; WP12 may rename. 'places' becomes matrix/places.json (sectors); arenas and objects are derived from the maze.",
+  "town": "Çınarlı",
+  "world": "Çınarlı",
+  "split": {
+    "sector": "The Willows Market and Pharmacy",
+    "arena": "store",
+    "max_x": 79,
+    "new_sector": "Ak Eczane",
+    "new_arena": "eczane dükkânı",
+    "new_sector_id": "32330",
+    "new_arena_id": "32331",
+    "untag": {
+      "y": 42,
+      "x_from": 74,
+      "x_to": 79
+    }
+  },
+  "sectors": {
+    "artist's co-living space": "Gül Lokanta",
+    "Arthur Burton's apartment": "Demirlerin dairesi",
+    "Ryan Park's apartment": "Kayaların dairesi",
+    "Isabella Rodriguez's apartment": "Arslanların dairesi",
+    "Giorgio Rossi's apartment": "Şahinlerin dairesi",
+    "Carlos Gomez's apartment": "Koçların dairesi",
+    "The Rose and Crown Pub": "Çınaraltı Kıraathane",
+    "Hobbs Cafe": "Has Fırın",
+    "Oak Hill College": "Çınarlı Okulu",
+    "Johnson Park": "Arasta",
+    "Harvey Oak Supply Store": "Öz Nalbur",
+    "The Willows Market and Pharmacy": "Şen Bakkal",
+    "Adam Smith's house": "Yılmazların evi",
+    "Yuriko Yamamoto's house": "Öztürklerin evi",
+    "Moore family's house": "Aydınların evi",
+    "Tamara Taylor and Carmen Ortiz's house": "Doğanların evi",
+    "Moreno family's house": "Korkmazların evi",
+    "Lin family's house": "Erdemlerin evi",
+    "Dorm for Oak Hill College": "Öğrenci Yurdu"
+  },
+  "arenas": {
+    "Latoya Williams's room": "Ayşe'nin odası",
+    "Latoya Williams's bathroom": "Ayşe'nin banyosu",
+    "Rajiv Patel's room": "Mehmet'in odası",
+    "Rajiv Patel's bathroom": "Mehmet'in banyosu",
+    "Abigail Chen's room": "Elif'in odası",
+    "Abigail Chen's bathroom": "Elif'in banyosu",
+    "Francisco Lopez's room": "Hasan'ın odası",
+    "Francisco Lopez's bathroom": "Hasan'ın banyosu",
+    "Hailey Johnson's room": "Zeynep'in odası",
+    "Hailey Johnson's bathroom": "Zeynep'in banyosu",
+    "common room": "oturma odası",
+    "kitchen": "mutfak",
+    "main room": "ana oda",
+    "bathroom": "banyo",
+    "pub": "kıraathane salonu",
+    "cafe": "fırın salonu",
+    "cafe bathroom": "fırın tuvaleti",
+    "classroom": "sınıf",
+    "library": "kütüphane",
+    "hallway": "koridor",
+    "park": "meydan",
+    "supply store": "nalbur dükkânı",
+    "store": "bakkal dükkânı",
+    "garden": "bahçe",
+    "Klaus Mueller's room": "Burak'ın odası",
+    "Maria Lopez's room": "Selin'in odası",
+    "Ayesha Khan's room": "Derya'nın odası",
+    "Wolfgang Schulz's room": "Emre'nin odası",
+    "man's bathroom": "erkek tuvaleti",
+    "woman's bathroom": "kadın tuvaleti",
+    "east bathroom": "doğu tuvaleti",
+    "Tamara Taylor's room": "Gamze'nin odası",
+    "Carmen Ortiz's room": "Merve'nin odası",
+    "Tom and Jane Moreno's bedroom": "ana yatak odası",
+    "empty bedroom": "boş yatak odası",
+    "Mei and John Lin's bedroom": "ana yatak odası",
+    "Eddy Lin's bedroom": "Can'ın odası"
+  },
+  "arena_overrides": {
+    "artist's co-living space": {
+      "common room": "lokanta salonu",
+      "kitchen": "lokanta mutfağı"
+    }
+  },
+  "objects": {
+    "bed": "yatak",
+    "desk": "çalışma masası",
+    "closet": "dolap",
+    "shelf": "raf",
+    "easel": "şövale",
+    "bathroom sink": "lavabo",
+    "shower": "duş",
+    "toilet": "tuvalet",
+    "kitchen sink": "evye",
+    "refrigerator": "buzdolabı",
+    "toaster": "ekmek kızartma makinesi",
+    "cooking area": "ocak",
+    "common room table": "salon masası",
+    "common room sofa": "koltuk",
+    "guitar": "gitar",
+    "microphone": "mikrofon",
+    "bar customer seating": "kıraathane oturma yeri",
+    "behind the bar counter": "kıraathane tezgâhının arkası",
+    "behind the cafe counter": "fırın tezgâhının arkası",
+    "cafe customer seating": "fırın oturma yeri",
+    "piano": "piyano",
+    "blackboard": "kara tahta",
+    "game console": "oyun konsolu",
+    "computer desk": "bilgisayar masası",
+    "computer": "bilgisayar",
+    "library sofa": "kütüphane koltuğu",
+    "bookshelf": "kitaplık",
+    "library table": "kütüphane masası",
+    "classroom student seating": "öğrenci sırası",
+    "classroom podium": "kürsü",
+    "behind the pharmacy counter": "eczane tezgâhının arkası",
+    "behind the grocery counter": "bakkal tezgâhının arkası",
+    "pharmacy store shelf": "eczane rafı",
+    "grocery store shelf": "bakkal rafı",
+    "pharmacy store counter": "eczane tezgâhı",
+    "grocery store counter": "bakkal tezgâhı",
+    "supply store product shelf": "nalbur rafı",
+    "behind the supply store counter": "nalbur tezgâhının arkası",
+    "supply store counter": "nalbur tezgâhı",
+    "dorm garden": "yurt bahçesi",
+    "house garden": "ev bahçesi",
+    "garden chair": "bahçe sandalyesi",
+    "park garden": "meydan bahçesi",
+    "harp": "arp",
+    "lifting weight": "halter",
+    "pool table": "bilardo masası"
+  },
+  "bed_object": "bed",
+  "toilet_object": "toilet",
+  "places": {
+    "Has Fırın": {
+      "private": false,
+      "shop": true,
+      "food": true,
+      "service": "counter",
+      "prices": {
+        "meal": 60,
+        "snack": 15,
+        "drink": 20,
+        "purchase": 40
+      },
+      "aliases": [
+        "Has Fırın",
+        "fırın",
+        "ekmek"
+      ],
+      "travel": [
+        "fırına",
+        "Has Fırın'a"
+      ]
+    },
+    "Şen Bakkal": {
+      "private": false,
+      "shop": true,
+      "food": false,
+      "service": "counter",
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Şen Bakkal",
+        "bakkal",
+        "market"
+      ],
+      "travel": [
+        "bakkala",
+        "Şen Bakkal'a"
+      ]
+    },
+    "Ak Eczane": {
+      "private": false,
+      "shop": true,
+      "food": false,
+      "service": "counter",
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 120
+      },
+      "aliases": [
+        "Ak Eczane",
+        "eczane"
+      ],
+      "travel": [
+        "eczaneye",
+        "Ak Eczane'ye"
+      ]
+    },
+    "Öz Nalbur": {
+      "private": false,
+      "shop": true,
+      "food": false,
+      "service": "counter",
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 200
+      },
+      "aliases": [
+        "Öz Nalbur",
+        "nalbur"
+      ],
+      "travel": [
+        "nalbura",
+        "Öz Nalbur'a"
+      ]
+    },
+    "Gül Lokanta": {
+      "private": false,
+      "shop": false,
+      "food": true,
+      "service": "table",
+      "prices": {
+        "meal": 90,
+        "snack": 25,
+        "drink": 20,
+        "purchase": 150
+      },
+      "aliases": [
+        "Gül Lokanta",
+        "lokanta"
+      ],
+      "travel": [
+        "lokantaya",
+        "Gül Lokanta'ya"
+      ]
+    },
+    "Çınaraltı Kıraathane": {
+      "private": false,
+      "shop": false,
+      "food": true,
+      "service": "counter",
+      "prices": {
+        "meal": 50,
+        "snack": 20,
+        "drink": 15,
+        "purchase": 150
+      },
+      "aliases": [
+        "Çınaraltı Kıraathane",
+        "kıraathane",
+        "çay ocağı"
+      ],
+      "travel": [
+        "kıraathaneye",
+        "Çınaraltı Kıraathane'ye"
+      ]
+    },
+    "Arasta": {
+      "private": false,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Arasta",
+        "meydan",
+        "park"
+      ],
+      "travel": [
+        "arastaya",
+        "meydana",
+        "parka"
+      ]
+    },
+    "Çınarlı Okulu": {
+      "private": false,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Çınarlı Okulu",
+        "okul",
+        "kütüphane"
+      ],
+      "travel": [
+        "okula",
+        "kütüphaneye"
+      ]
+    },
+    "Öğrenci Yurdu": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Öğrenci Yurdu",
+        "yurt"
+      ],
+      "travel": [
+        "yurda"
+      ]
+    },
+    "Demirlerin dairesi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Demirlerin dairesi"
+      ],
+      "travel": [
+        "Demirlerin dairesine"
+      ]
+    },
+    "Kayaların dairesi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Kayaların dairesi"
+      ],
+      "travel": [
+        "Kayaların dairesine"
+      ]
+    },
+    "Arslanların dairesi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Arslanların dairesi"
+      ],
+      "travel": [
+        "Arslanların dairesine"
+      ]
+    },
+    "Şahinlerin dairesi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Şahinlerin dairesi"
+      ],
+      "travel": [
+        "Şahinlerin dairesine"
+      ]
+    },
+    "Koçların dairesi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Koçların dairesi"
+      ],
+      "travel": [
+        "Koçların dairesine"
+      ]
+    },
+    "Yılmazların evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Yılmazların evi"
+      ],
+      "travel": [
+        "Yılmazların evine"
+      ]
+    },
+    "Öztürklerin evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Öztürklerin evi"
+      ],
+      "travel": [
+        "Öztürklerin evine"
+      ]
+    },
+    "Aydınların evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Aydınların evi"
+      ],
+      "travel": [
+        "Aydınların evine"
+      ]
+    },
+    "Doğanların evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Doğanların evi"
+      ],
+      "travel": [
+        "Doğanların evine"
+      ]
+    },
+    "Korkmazların evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Korkmazların evi"
+      ],
+      "travel": [
+        "Korkmazların evine"
+      ]
+    },
+    "Erdemlerin evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Erdemlerin evi"
+      ],
+      "travel": [
+        "Erdemlerin evine"
+      ]
+    }
+  }
+}

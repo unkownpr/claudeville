@@ -1,0 +1,658 @@
+{
+  "town": "Çınarlı",
+  "sectors": {
+    "Ak Eczane": {
+      "private": false,
+      "shop": true,
+      "food": false,
+      "service": "counter",
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 120
+      },
+      "aliases": [
+        "Ak Eczane",
+        "eczane"
+      ],
+      "travel": [
+        "eczaneye",
+        "Ak Eczane'ye"
+      ]
+    },
+    "Arasta": {
+      "private": false,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Arasta",
+        "meydan",
+        "park"
+      ],
+      "travel": [
+        "arastaya",
+        "meydana",
+        "parka"
+      ]
+    },
+    "Arslanların dairesi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Arslanların dairesi"
+      ],
+      "travel": [
+        "Arslanların dairesine"
+      ]
+    },
+    "Aydınların evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Aydınların evi"
+      ],
+      "travel": [
+        "Aydınların evine"
+      ]
+    },
+    "Demirlerin dairesi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Demirlerin dairesi"
+      ],
+      "travel": [
+        "Demirlerin dairesine"
+      ]
+    },
+    "Doğanların evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Doğanların evi"
+      ],
+      "travel": [
+        "Doğanların evine"
+      ]
+    },
+    "Erdemlerin evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Erdemlerin evi"
+      ],
+      "travel": [
+        "Erdemlerin evine"
+      ]
+    },
+    "Gül Lokanta": {
+      "private": false,
+      "shop": false,
+      "food": true,
+      "service": "table",
+      "prices": {
+        "meal": 90,
+        "snack": 25,
+        "drink": 20,
+        "purchase": 150
+      },
+      "aliases": [
+        "Gül Lokanta",
+        "lokanta"
+      ],
+      "travel": [
+        "lokantaya",
+        "Gül Lokanta'ya"
+      ]
+    },
+    "Has Fırın": {
+      "private": false,
+      "shop": true,
+      "food": true,
+      "service": "counter",
+      "prices": {
+        "meal": 60,
+        "snack": 15,
+        "drink": 20,
+        "purchase": 40
+      },
+      "aliases": [
+        "Has Fırın",
+        "fırın",
+        "ekmek"
+      ],
+      "travel": [
+        "fırına",
+        "Has Fırın'a"
+      ]
+    },
+    "Kayaların dairesi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Kayaların dairesi"
+      ],
+      "travel": [
+        "Kayaların dairesine"
+      ]
+    },
+    "Korkmazların evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Korkmazların evi"
+      ],
+      "travel": [
+        "Korkmazların evine"
+      ]
+    },
+    "Koçların dairesi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Koçların dairesi"
+      ],
+      "travel": [
+        "Koçların dairesine"
+      ]
+    },
+    "Yılmazların evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Yılmazların evi"
+      ],
+      "travel": [
+        "Yılmazların evine"
+      ]
+    },
+    "Çınaraltı Kıraathane": {
+      "private": false,
+      "shop": false,
+      "food": true,
+      "service": "counter",
+      "prices": {
+        "meal": 50,
+        "snack": 20,
+        "drink": 15,
+        "purchase": 150
+      },
+      "aliases": [
+        "Çınaraltı Kıraathane",
+        "kıraathane",
+        "çay ocağı"
+      ],
+      "travel": [
+        "kıraathaneye",
+        "Çınaraltı Kıraathane'ye"
+      ]
+    },
+    "Çınarlı Okulu": {
+      "private": false,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Çınarlı Okulu",
+        "okul",
+        "kütüphane"
+      ],
+      "travel": [
+        "okula",
+        "kütüphaneye"
+      ]
+    },
+    "Öz Nalbur": {
+      "private": false,
+      "shop": true,
+      "food": false,
+      "service": "counter",
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 200
+      },
+      "aliases": [
+        "Öz Nalbur",
+        "nalbur"
+      ],
+      "travel": [
+        "nalbura",
+        "Öz Nalbur'a"
+      ]
+    },
+    "Öztürklerin evi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Öztürklerin evi"
+      ],
+      "travel": [
+        "Öztürklerin evine"
+      ]
+    },
+    "Öğrenci Yurdu": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Öğrenci Yurdu",
+        "yurt"
+      ],
+      "travel": [
+        "yurda"
+      ]
+    },
+    "Şahinlerin dairesi": {
+      "private": true,
+      "shop": false,
+      "food": false,
+      "service": null,
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Şahinlerin dairesi"
+      ],
+      "travel": [
+        "Şahinlerin dairesine"
+      ]
+    },
+    "Şen Bakkal": {
+      "private": false,
+      "shop": true,
+      "food": false,
+      "service": "counter",
+      "prices": {
+        "meal": 60,
+        "snack": 20,
+        "drink": 25,
+        "purchase": 150
+      },
+      "aliases": [
+        "Şen Bakkal",
+        "bakkal",
+        "market"
+      ],
+      "travel": [
+        "bakkala",
+        "Şen Bakkal'a"
+      ]
+    }
+  },
+  "arenas": {
+    "Ak Eczane:eczane dükkânı": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Arasta:meydan": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Arslanların dairesi:ana oda": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Arslanların dairesi:banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Aydınların evi:ana oda": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Aydınların evi:banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Demirlerin dairesi:ana oda": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Demirlerin dairesi:banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Doğanların evi:Gamze'nin odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Doğanların evi:Merve'nin odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Doğanların evi:bahçe": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Doğanların evi:banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Doğanların evi:mutfak": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Doğanların evi:oturma odası": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Erdemlerin evi:Can'ın odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Erdemlerin evi:ana yatak odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Erdemlerin evi:bahçe": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Erdemlerin evi:banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Erdemlerin evi:mutfak": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Erdemlerin evi:oturma odası": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Gül Lokanta:Ayşe'nin banyosu": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Gül Lokanta:Ayşe'nin odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Gül Lokanta:Elif'in banyosu": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Gül Lokanta:Elif'in odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Gül Lokanta:Hasan'ın banyosu": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Gül Lokanta:Hasan'ın odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Gül Lokanta:Mehmet'in banyosu": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Gül Lokanta:Mehmet'in odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Gül Lokanta:Zeynep'in banyosu": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Gül Lokanta:Zeynep'in odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Gül Lokanta:lokanta mutfağı": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Gül Lokanta:lokanta salonu": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Has Fırın:fırın salonu": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Has Fırın:fırın tuvaleti": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Kayaların dairesi:ana oda": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Kayaların dairesi:banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Korkmazların evi:ana yatak odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Korkmazların evi:bahçe": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Korkmazların evi:banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Korkmazların evi:boş yatak odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Korkmazların evi:mutfak": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Korkmazların evi:oturma odası": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Koçların dairesi:ana oda": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Koçların dairesi:banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Yılmazların evi:ana oda": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Yılmazların evi:banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Çınaraltı Kıraathane:kıraathane salonu": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Çınarlı Okulu:koridor": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Çınarlı Okulu:kütüphane": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Çınarlı Okulu:sınıf": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Öz Nalbur:nalbur dükkânı": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Öztürklerin evi:ana oda": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Öztürklerin evi:banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Öğrenci Yurdu:Burak'ın odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Öğrenci Yurdu:Derya'nın odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Öğrenci Yurdu:Emre'nin odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Öğrenci Yurdu:Selin'in odası": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Öğrenci Yurdu:bahçe": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Öğrenci Yurdu:doğu tuvaleti": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Öğrenci Yurdu:erkek tuvaleti": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Öğrenci Yurdu:kadın tuvaleti": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Öğrenci Yurdu:mutfak": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Öğrenci Yurdu:oturma odası": {
+      "bedroom": false,
+      "wc": false
+    },
+    "Şahinlerin dairesi:ana oda": {
+      "bedroom": true,
+      "wc": false
+    },
+    "Şahinlerin dairesi:banyo": {
+      "bedroom": false,
+      "wc": true
+    },
+    "Şen Bakkal:bakkal dükkânı": {
+      "bedroom": false,
+      "wc": false
+    }
+  },
+  "objects": {
+    "bed": "yatak",
+    "toilet": "tuvalet"
+  }
+}
