@@ -80,36 +80,137 @@
   </div>
 </div>
 
-<!-- Owner panel: start gate, and the outside desk (say to a resident, town feed) -->
-<div id="player-panel" class="ui-overlay" style="position:fixed;left:16px;top:96px;width:280px;max-width:calc(100vw - 32px);background:rgba(20,20,35,.92);color:#eee;border-radius:8px;padding:10px;font-size:13px;z-index:20">
-  <!-- Start gate: nothing is simulated (no Claude call) before Başlat -->
-  <form id="start-form" style="margin-bottom:4px">
-    <div id="start-choices">
-      <label style="display:block;margin-bottom:4px">Sakinler
-        <select id="start-base" style="width:100%">
-          {% if not base %}<option value="" selected>Bu koşu</option>{% endif %}
-          <option value="6"{% if base == "6" %} selected{% endif %}>6 kişi: Çınarlı</option>
-          <option value="16"{% if base == "16" %} selected{% endif %}>16 kişi: tam kasaba, yavaş</option>
-          <option value="3"{% if base == "3" %} selected{% endif %}>3 kişi: Isabella, Maria, Klaus — Smallville (eski)</option>
-          <option value="10"{% if base == "10" %} selected{% endif %}>10 kişi — Smallville (eski)</option>
-        </select>
-      </label>
-      <label style="display:block;margin-bottom:4px"><input id="start-fresh" type="checkbox"> Yeni kasaba</label>
-      <label style="display:block;margin-bottom:4px">Harcama limiti ($)
-        <input id="start-budget" type="number" min="0.1" max="{{ budget_max_usd }}" step="0.1" value="3" style="width:100%;box-sizing:border-box">
-      </label>
-    </div>
-    <button id="start-button" type="submit" style="width:100%">Başlat</button>
-  </form>
-  <div id="budget-panel" hidden style="margin-bottom:4px">
-    <div id="budget-spent">Harcanan: -</div>
-    <form id="budget-form" style="display:flex;gap:4px">
-      <input id="budget-input" type="number" min="0.1" max="{{ budget_max_usd }}" step="0.1" placeholder="Yeni limit ($)" style="flex:1;min-width:0">
-      <button id="budget-button" type="submit">Limiti güncelle</button>
-    </form>
+<!-- Owner panel: start gate, and the outside desk (say to a resident, town feed).
+     Same design language as the Sakinler panel and the top bar (style.css). -->
+<style>
+#player-panel{position:fixed;left:16px;top:96px;width:340px;max-width:calc(100vw - 32px);
+  max-height:calc(100vh - 96px - 76px);z-index:20;display:flex;flex-direction:column;
+  border-radius:16px;font-size:13px;line-height:1.4;box-sizing:border-box;overflow:hidden}
+#player-panel [hidden]{display:none !important}
+#player-panel *{box-sizing:border-box}
+#player-panel .pp-header{display:flex;justify-content:space-between;align-items:center;
+  padding:12px 14px 12px 18px;border-bottom:1px solid rgba(255,255,255,.1);
+  font-size:1.1em;font-weight:600;flex-shrink:0;gap:16px}
+#player-panel .pp-toggle{background:rgba(255,255,255,.1);border:none;color:#fff;font-size:14px;
+  cursor:pointer;padding:8px 12px;border-radius:6px;opacity:.8;transition:all .2s}
+#player-panel .pp-toggle:hover{opacity:1;background:rgba(255,255,255,.2)}
+#player-panel.collapsed{width:auto}
+#player-panel.collapsed .pp-header{border-bottom:none}
+#player-panel.collapsed .pp-body{display:none}
+#player-panel .pp-body{overflow-y:auto;flex:1;min-height:0;padding:12px}
+#player-panel .pp-body::-webkit-scrollbar,#player-panel .pp-scroll::-webkit-scrollbar{width:8px}
+#player-panel .pp-body::-webkit-scrollbar-track,#player-panel .pp-scroll::-webkit-scrollbar-track{background:rgba(0,0,0,.2);border-radius:4px}
+#player-panel .pp-body::-webkit-scrollbar-thumb,#player-panel .pp-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.25);border-radius:4px}
+#player-panel .pp-body::-webkit-scrollbar-thumb:hover,#player-panel .pp-scroll::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.4)}
+#player-panel .pp-card{background:rgba(255,255,255,.05);border:1px solid transparent;border-radius:12px;
+  padding:14px;margin-bottom:10px}
+#player-panel .pp-card:last-child{margin-bottom:0}
+#player-panel .pp-card:empty{display:none}
+#player-panel .pp-title{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-weight:600;font-size:1.05em;color:#7dd87d;margin-bottom:10px}
+#player-panel .pp-label{display:block;font-size:.7em;opacity:.5;text-transform:uppercase;
+  letter-spacing:.5px;margin-bottom:4px}
+#player-panel .pp-field{display:block;margin-bottom:10px}
+#player-panel select,#player-panel input[type=number],#player-panel input[type=time],#player-panel input:not([type]),#player-panel input[type=text]{
+  display:block;width:100%;padding:8px 10px;color:#fff;font:inherit;background-color:rgba(255,255,255,.08);
+  border:1px solid rgba(255,255,255,.15);border-radius:8px}
+#player-panel select{appearance:none;-webkit-appearance:none;padding-right:28px;cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23aaa'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 10px center}
+#player-panel option{background:#1e1e2e;color:#fff}
+#player-panel input::placeholder{color:rgba(255,255,255,.4)}
+#player-panel input[type=time]{color-scheme:dark}
+#player-panel select:focus-visible,#player-panel input:focus-visible,#player-panel button:focus-visible{
+  outline:2px solid #7dd87d;outline-offset:2px}
+#player-panel .pp-check{display:flex;align-items:center;gap:8px;margin-bottom:10px;cursor:pointer}
+#player-panel .pp-check input{width:16px;height:16px;margin:0;accent-color:#4CAF50}
+#player-panel .pp-btn{display:block;width:100%;padding:9px 14px;border:none;border-radius:8px;
+  background:rgba(255,255,255,.1);color:#fff;font:inherit;font-weight:600;cursor:pointer;transition:all .2s}
+#player-panel .pp-btn:hover:not(:disabled){background:rgba(255,255,255,.2)}
+#player-panel .pp-btn:disabled{opacity:.4;cursor:not-allowed}
+#player-panel .pp-btn.primary{background:#4CAF50}
+#player-panel .pp-btn.primary:hover:not(:disabled){background:#5cbf60}
+#player-panel .pp-btn.stop{background:rgba(229,115,115,.25);color:#f0b37e}
+#player-panel .pp-btn.small{display:inline-block;width:auto;padding:4px 10px;font-size:.9em}
+#player-panel .pp-msg-line{min-height:1em;margin-top:8px;color:#f0b37e}
+#player-panel .pp-msg-line:empty{display:none}
+#player-panel .pp-budget-spent{margin-bottom:8px;font-variant-numeric:tabular-nums}
+#player-panel .pp-row{display:flex;gap:6px}
+#player-panel .pp-row input{flex:1;min-width:0}
+#player-panel .pp-row .pp-btn{width:auto;white-space:nowrap}
+#player-panel .pp-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+#player-panel .pp-wallet{margin-left:auto;font-size:.85em;font-weight:600;color:#fff;
+  background:rgba(76,175,80,.25);border-radius:999px;padding:3px 10px;font-variant-numeric:tabular-nums}
+#player-panel .pp-pill{display:flex;align-items:center;gap:6px;font-size:.8em;font-weight:400;color:#fff;
+  background:rgba(0,0,0,.3);border-radius:999px;padding:3px 10px;margin-bottom:10px}
+#player-panel .pp-pill:empty{display:none}
+#player-panel .pp-pill::before{content:"";width:8px;height:8px;border-radius:50%;background:#4CAF50;flex-shrink:0}
+#player-panel .pp-pill.warn::before{background:#ffd54f}
+#player-panel .pp-pill.bad::before{background:#e57373}
+#player-panel .pp-scroll{overflow-y:auto;overflow-x:hidden}
+#player-panel #player-log{display:flex;flex-direction:column;gap:6px;height:220px;padding-right:4px}
+#player-panel #player-log:empty::before{content:"Henüz akış yok.";opacity:.5;font-style:italic;margin:auto}
+#player-panel .pp-bubble-row{display:flex;flex-direction:column;max-width:85%}
+#player-panel .pp-bubble-row.mine{align-self:flex-end;align-items:flex-end}
+#player-panel .pp-bubble-row.theirs{align-self:flex-start;align-items:flex-start}
+#player-panel .pp-who{font-size:.7em;opacity:.5;text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px}
+#player-panel .pp-bubble{padding:7px 11px;border-radius:12px;word-wrap:break-word;overflow-wrap:anywhere}
+#player-panel .mine .pp-bubble{background:rgba(76,175,80,.3);border-bottom-right-radius:4px}
+#player-panel .theirs .pp-bubble{background:rgba(255,255,255,.1);border-bottom-left-radius:4px}
+#player-panel .pp-sys{align-self:center;max-width:95%;text-align:center;font-size:.8em;opacity:.7;
+  background:rgba(0,0,0,.25);border-radius:999px;padding:3px 10px;overflow-wrap:anywhere}
+#player-panel .pp-event-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+#player-panel .pp-event-row:last-child{margin-bottom:0}
+#player-panel .pp-event-row span{flex:1;min-width:0;overflow-wrap:anywhere}
+#player-panel #outside-error{min-height:0;margin-top:0;color:#f0b37e}
+#player-panel #outside-error:not(:empty){margin-top:8px}
+#player-panel #diary-log{max-height:220px;line-height:1.5;padding-right:4px}
+#player-panel .pp-entry{margin-bottom:10px}
+#player-panel .pp-date{display:block;font-size:.7em;font-weight:400;opacity:.5;letter-spacing:.5px;margin-bottom:2px}
+#player-panel .pp-note{color:#f0b37e}
+#player-panel .pp-note:empty{display:none}
+@media (max-width:900px){#player-panel{width:300px}}
+</style>
+<div id="player-panel" class="ui-overlay">
+  <div class="pp-header">
+    <span>Kasaba</span>
+    <button id="pp-toggle" type="button" class="pp-toggle" title="Paneli daralt / aç" aria-expanded="true" aria-controls="pp-body">◀</button>
   </div>
-  <div id="start-message" style="min-height:1em;margin-bottom:6px;color:#f0b37e"></div>
+  <div id="pp-body" class="pp-body">
+  <!-- Start gate: nothing is simulated (no Claude call) before Başlat -->
+  <div class="pp-card" id="start-card">
+    <div class="pp-title">Başlat</div>
+    <form id="start-form">
+      <div id="start-choices">
+        <div class="pp-field">
+          <label class="pp-label" for="start-base">Sakinler</label>
+          <select id="start-base">
+            {% if not base %}<option value="" selected>Bu koşu</option>{% endif %}
+            <option value="6"{% if base == "6" %} selected{% endif %}>6 kişi: Çınarlı</option>
+            <option value="16"{% if base == "16" %} selected{% endif %}>16 kişi: tam kasaba, yavaş</option>
+            <option value="3"{% if base == "3" %} selected{% endif %}>3 kişi: Isabella, Maria, Klaus — Smallville (eski)</option>
+            <option value="10"{% if base == "10" %} selected{% endif %}>10 kişi — Smallville (eski)</option>
+          </select>
+        </div>
+        <label class="pp-check" for="start-fresh"><input id="start-fresh" type="checkbox"> Yeni kasaba</label>
+        <label class="pp-field" for="start-budget"><span class="pp-label">Harcama limiti ($)</span>
+          <input id="start-budget" type="number" min="0.1" max="{{ budget_max_usd }}" step="0.1" value="3">
+        </label>
+      </div>
+      <button id="start-button" type="submit" class="pp-btn primary">Başlat</button>
+    </form>
+    <div id="budget-panel" hidden style="margin-top:10px">
+      <div id="budget-spent" class="pp-budget-spent">Harcanan: -</div>
+      <form id="budget-form" class="pp-row">
+        <label class="pp-label" for="budget-input" style="position:absolute;left:-9999px">Yeni limit ($)</label>
+        <input id="budget-input" type="number" min="0.1" max="{{ budget_max_usd }}" step="0.1" placeholder="Yeni limit ($)">
+        <button id="budget-button" type="submit" class="pp-btn">Limiti güncelle</button>
+      </form>
+    </div>
+    <div id="start-message" class="pp-msg-line"></div>
+  </div>
   {% include 'home/outside_panel.html' %}
+  </div>
 </div>
 
 <!-- Simulation Status Indicator -->

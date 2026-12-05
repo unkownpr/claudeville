@@ -32,19 +32,38 @@
 		event_cancel: it => ["Olay iptal edildi", it.text || ("#" + it.id)]
 	};
 
-	function line(who, text) {
-		const el = document.createElement("div");
-		const b = document.createElement("b");
-		b.textContent = who + ": ";
-		el.appendChild(b);
-		el.appendChild(document.createTextNode(text));
+	// Conversation lines are chat bubbles (visitor right, resident left); money,
+	// orders and events are small centred system lines.
+	const BUBBLE_SIDE = { say: "mine", reply: "theirs" };
+
+	function line(who, text, side) {
+		let el;
+		if (side) {
+			el = document.createElement("div");
+			el.className = "pp-bubble-row " + side;
+			const w = document.createElement("span");
+			w.className = "pp-who";
+			w.textContent = who;
+			const bubble = document.createElement("div");
+			bubble.className = "pp-bubble";
+			bubble.textContent = text;
+			el.appendChild(w);
+			el.appendChild(bubble);
+		} else {
+			el = document.createElement("div");
+			el.className = "pp-sys";
+			const b = document.createElement("b");
+			b.textContent = who + ": ";
+			el.appendChild(b);
+			el.appendChild(document.createTextNode(text));
+		}
 		log.appendChild(el);
 		log.scrollTop = log.scrollHeight;
 	}
 
 	function show(item) {
 		const f = FEED_LINES[item.type];
-		if (f) line(...f(item));
+		if (f) line(...f(item), BUBBLE_SIDE[item.type]);
 	}
 
 	function fillSelect(sel, options) {
@@ -65,7 +84,9 @@
 	function updateFields() {
 		const need = FIELDS[$("outside-action").value] || [];
 		for (const f of ["name", "place", "item", "event", "amount", "at", "text"]) {
-			$("outside-" + f).style.display = need.includes(f) ? "" : "none";
+			const el = $("outside-" + f);
+			// the whole labelled field goes, not just the control
+			(el.closest(".pp-field") || el).style.display = need.includes(f) ? "" : "none";
 		}
 		$("outside-place").dataset.kind = $("outside-action").value;
 	}
@@ -73,14 +94,20 @@
 	function renderEvents() {
 		const box = $("outside-events");
 		box.textContent = "";
+		if (openEvents.length) {
+			const title = document.createElement("div");
+			title.className = "pp-title";
+			title.textContent = "Açık olaylar";
+			box.appendChild(title);
+		}
 		for (const ev of openEvents) {
 			const row = document.createElement("div");
-			row.style.cssText = "display:flex;gap:4px;align-items:center;margin-bottom:2px";
+			row.className = "pp-event-row";
 			const t = document.createElement("span");
-			t.style.flex = "1";
 			t.textContent = "Olay: " + ev.text + (ev.place ? " · " + ev.place : "") + (ev.at ? " · " + ev.at : "");
 			const b = document.createElement("button");
 			b.type = "button";
+			b.className = "pp-btn small";
 			b.textContent = "İptal";
 			b.addEventListener("click", () => send({ type: "event_cancel", id: ev.id }));
 			row.appendChild(t);
@@ -92,8 +119,11 @@
 
 	function renderStats(stats) {
 		const el = $("outside-stats");
+		el.className = "pp-pill";
 		if (!stats || !stats.provider) { el.textContent = ""; return; }
 		const local = stats.provider === "openai";
+		// green = live, yellow = requests waiting, red = paused
+		if (local) el.classList.add(stats.down ? "bad" : (stats.waiting > 0 ? "warn" : "ok"));
 		el.textContent = local
 			? (stats.down
 				? "Duraklatıldı: model sunucusu yanıt vermiyor"
@@ -129,7 +159,7 @@
 				for (const item of data.items || []) show(item);
 				if (typeof data.last === "number") after = data.last;
 				const visitor = data.visitor || {};
-				$("outside-wallet").textContent = "Cüzdan: " +
+				$("outside-wallet").textContent =
 					(typeof visitor.money === "number" ? visitor.money + " TL" : "-");
 				openEvents = data.events || [];
 				renderEvents();
@@ -189,8 +219,9 @@
 		msg.textContent = note;
 		for (const e of entries) {
 			const d = document.createElement("div");
-			d.style.setProperty("margin-bottom", "6px");
+			d.className = "pp-entry";
 			const h = document.createElement("b");
+			h.className = "pp-date";
 			h.textContent = (e.date || "") + (e.time ? " " + e.time : "");
 			const t = document.createElement("div");
 			t.textContent = e.text || "";
@@ -227,6 +258,14 @@
 			cmd.id = isNaN(Number(id)) ? id : Number(id);
 		}
 		send(cmd);
+	});
+
+	// Collapse / open the whole panel (the map stays visible while recording)
+	$("pp-toggle").addEventListener("click", function () {
+		const panel = $("player-panel");
+		const collapsed = panel.classList.toggle("collapsed");
+		this.textContent = collapsed ? "▶" : "◀";
+		this.setAttribute("aria-expanded", String(!collapsed));
 	});
 
 	updateFields();

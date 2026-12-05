@@ -1,42 +1,75 @@
 <!-- Outside desk: the owner talks, gives money, orders, announces or cancels a town event;
-     wallet, open events, local model status and the town feed; below it each resident's diary. -->
-<div style="font-weight:600;margin-bottom:6px">Kasabaya gir</div>
-<div id="outside-wallet" style="margin-bottom:4px">Cüzdan: -</div>
-<div id="outside-stats" style="margin-bottom:4px;color:#9ad"></div>
-<form id="outside-form">
-  <select id="outside-action" style="width:100%;margin-bottom:4px">
-    <option value="say">Konuş</option>
-    <option value="give">Para ver</option>
-    <option value="order">Sipariş</option>
-    <option value="event">Olay duyur</option>
-    <option value="event_cancel">Olay iptal</option>
-  </select>
-  <select id="outside-name" style="width:100%;margin-bottom:4px">
-    {% for p_name, p_name_os in persona_names %}<option value="{{ p_name }}">{{ p_name }}</option>{% endfor %}
-  </select>
-  <select id="outside-place" style="width:100%;margin-bottom:4px"></select>
-  <select id="outside-item" style="width:100%;margin-bottom:4px">
-    <option value="meal">Yemek</option>
-    <option value="snack">Atıştırmalık</option>
-    <option value="drink">İçecek</option>
-    <option value="purchase">Alışveriş</option>
-  </select>
-  <select id="outside-event" style="width:100%;margin-bottom:4px"></select>
-  <input id="outside-amount" type="number" min="1" step="1" placeholder="Tutar (TL)" style="width:100%;box-sizing:border-box;margin-bottom:4px">
-  <input id="outside-at" type="time" title="Başlangıç saati" style="width:100%;box-sizing:border-box;margin-bottom:4px">
-  <div style="display:flex;gap:4px">
-    <input id="outside-text" maxlength="200" placeholder="Ne söylemek istersin?" style="flex:1;min-width:0">
-    <button type="submit">Gönder</button>
+     wallet, open events, local model status and the town feed; below it each resident's diary.
+     Cards share the look of the Sakinler panel (styles live in home.html, #player-panel). -->
+<div class="pp-card" id="visitor-card">
+  <div class="pp-title">
+    <span>Ziyaretçi</span>
+    <span id="outside-wallet" class="pp-wallet" title="Cüzdan">-</span>
   </div>
-</form>
-<div id="outside-error" style="min-height:1em;margin-top:4px;color:#f0b37e"></div>
-<div id="outside-events" style="margin-top:4px"></div>
-<div id="player-log" style="max-height:180px;overflow:auto;margin-top:6px;line-height:1.4"></div>
-<div style="margin-top:8px;border-top:1px solid #345;padding-top:6px">
-  <div style="font-weight:600;margin-bottom:4px">Günlük</div>
-  <select id="diary-name" style="width:100%;margin-bottom:4px">
-    {% for p_name, p_name_os in persona_names %}<option value="{{ p_name }}">{{ p_name }}</option>{% endfor %}
-  </select>
-  <div id="diary-msg" style="min-height:1em;color:#f0b37e"></div>
-  <div id="diary-log" style="max-height:220px;overflow:auto;line-height:1.4"></div>
+  <div id="outside-stats" class="pp-pill"></div>
+  <form id="outside-form">
+    <div class="pp-field">
+      <label class="pp-label" for="outside-action">Eylem</label>
+      <select id="outside-action">
+        <option value="say">Konuş</option>
+        <option value="give">Para ver</option>
+        <option value="order">Sipariş</option>
+        <option value="event">Olay duyur</option>
+        <option value="event_cancel">Olay iptal</option>
+      </select>
+    </div>
+    <div class="pp-field">
+      <label class="pp-label" for="outside-name">Sakin</label>
+      <select id="outside-name">
+        {% for p_name, p_name_os in persona_names %}<option value="{{ p_name }}">{{ p_name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="pp-field">
+      <label class="pp-label" for="outside-place">Mekân</label>
+      <select id="outside-place"></select>
+    </div>
+    <div class="pp-field">
+      <label class="pp-label" for="outside-item">Sipariş</label>
+      <select id="outside-item">
+        <option value="meal">Yemek</option>
+        <option value="snack">Atıştırmalık</option>
+        <option value="drink">İçecek</option>
+        <option value="purchase">Alışveriş</option>
+      </select>
+    </div>
+    <div class="pp-field">
+      <label class="pp-label" for="outside-event">Olay</label>
+      <select id="outside-event"></select>
+    </div>
+    <div class="pp-field">
+      <label class="pp-label" for="outside-amount">Tutar (TL)</label>
+      <input id="outside-amount" type="number" min="1" step="1" placeholder="Tutar (TL)">
+    </div>
+    <div class="pp-field">
+      <label class="pp-label" for="outside-at">Başlangıç saati</label>
+      <input id="outside-at" type="time" title="Başlangıç saati">
+    </div>
+    <div class="pp-field">
+      <label class="pp-label" for="outside-text">Mesaj</label>
+      <input id="outside-text" maxlength="200" placeholder="Ne söylemek istersin?">
+    </div>
+    <button type="submit" class="pp-btn primary">Gönder</button>
+  </form>
+  <div id="outside-error" role="alert"></div>
+</div>
+<div class="pp-card" id="outside-events"></div>
+<div class="pp-card" id="feed-card">
+  <div class="pp-title">Kasaba akışı</div>
+  <div id="player-log" class="pp-scroll" aria-live="polite"></div>
+</div>
+<div class="pp-card" id="diary-card">
+  <div class="pp-title">Günlük</div>
+  <div class="pp-field">
+    <label class="pp-label" for="diary-name">Sakin</label>
+    <select id="diary-name">
+      {% for p_name, p_name_os in persona_names %}<option value="{{ p_name }}">{{ p_name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div id="diary-msg" class="pp-note"></div>
+  <div id="diary-log" class="pp-scroll"></div>
 </div>

@@ -316,6 +316,8 @@
 		document.getElementById("start-choices").hidden = on;
 		document.getElementById("budget-panel").hidden = !on;
 		document.getElementById("start-button").textContent = on ? "Durdur" : "Başlat";
+		document.getElementById("start-button").classList.toggle("stop", on);
+		document.getElementById("start-button").classList.toggle("primary", !on);
 		if (on) refreshBudget();
 	}
 
@@ -434,6 +436,7 @@
 	function addPlayerLog(who, text) {
 		const log = document.getElementById("player-log");
 		const line = document.createElement("div");
+		line.className = "pp-sys";
 		const b = document.createElement("b");
 		b.textContent = who + ": ";
 		line.appendChild(b);
