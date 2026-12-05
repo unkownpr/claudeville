@@ -18,6 +18,10 @@ What this fork adds:
 - **Visitor mode**: from the "Kasabaya gir" panel you can talk to a resident, give money, order at a
   counter and announce or cancel a town event.
 - **Diaries**: every resident writes one diary entry each night, readable on the page.
+- **Memory, hearsay and doubt**: residents recall what matters to the moment, know who told them what,
+  and believe it only as far as they trust the teller. See "Memory, hearsay and doubt" below.
+- **Experiment desk**: show something to chosen residents only and watch how the news travels.
+- **Weather and holidays**: each day has a season, a weather and sometimes a public holiday.
 - **Local model**: the residents can run on a local OpenAI-compatible model instead of Claude.
 - **Night skip**: when everyone is asleep, the simulation jumps ahead to just before the first wake-up.
 
@@ -91,6 +95,10 @@ the run: the panel says the model is not answering, the clock stops, and the ser
 where it stopped. Nothing is lost: a failed call leaves the resident's action, the visitor's lines and
 their notes as they were.
 
+On Claude the same five failures in a row (a wrong key or a lost connection included) also pause the
+run, so simulated hours are not spent on failed calls. There is no free probe for Claude: fix the key
+or the connection and press Başlat again.
+
 ## Çınarlı
 
 The default town. Pick **6 kişi: Çınarlı** (fast, a good first run) or **16 kişi: tam kasaba, yavaş**
@@ -120,6 +128,12 @@ The **Kasabaya gir** panel talks to the town from outside the map. You carry a w
   time, at most two open at once). Every resident hears about it and the ones awake notice it within
   about ten simulated minutes; cancelling takes it back.
 
+- **Yalnız seçtiklerim görsün** (in the Olay tab, next to **Herkese duyur**): the experiment desk.
+  Write a thing, an event or a note (3 to 200 characters) and choose who sees it: up to six residents by
+  name, or everyone standing in one place at that moment. The chosen residents take it as something
+  they saw with their own eyes. Nobody else knows; if they hear it from a witness it reaches them as
+  hearsay. The panel tells you who saw it.
+
 Everything you do is listed in the feed, and your wallet and open events are restored after a restart.
 
 ## Diaries
@@ -130,6 +144,38 @@ fallback line is stored; the night is not skipped while an entry is owed. The ne
 remembers yesterday's entry. Entries live in `<run>/personas/<name>/bootstrap_memory/diary.json`,
 the panel's **Günlük** section shows them, and `/api/diary/?name=<resident>&limit=<n>` returns them
 (newest first, `limit` optional, `404` for an unknown name).
+
+## Memory, hearsay and doubt
+
+These parts make a resident act less like a script. None of them adds a model call: each one is either
+plain code or an extra field in a call the resident already makes.
+
+- **Recall.** What comes to a resident's mind depends on how recent a memory is, how much it mattered
+  and whether it is about the people in front of them. A week-old memory still counts for about half.
+- **Who said it.** A thing a resident heard is stored with its teller and a belief between 0 and 1.
+  The belief starts from the trust the resident has in the teller, is lower when the teller only
+  passed it on, and rises when a second, independent person says the same. The code never decides
+  whether a claim is true. It labels the source and the belief; the model, playing the resident,
+  decides how to react.
+- **The visitor's word.** What you say in Konuş is hearsay too. Repeating it raises the belief a
+  little each time, but never past 0.9 on your word alone.
+- **Night weighing.** The diary call also carries up to three things the resident heard and is not
+  sure of. The resident weighs each against the day they lived (`doğru`, `yanlış` or `bilemiyorum`,
+  with a short reason) and may note up to two things the day taught them. The belief moves with the
+  verdict. These marked lines are stripped from the diary entry.
+- **Staying a person.** If a spoken line or a diary entry presents the resident as a model or an
+  assistant ("as an AI...", an assistant's refusal or offer of help), the answer is asked for once
+  more; if it breaks again the resident says nothing that step. The topic is not forbidden: a resident may say "Ben mi yapay zekayım? Kırk yıldır
+  bu fırındayım." You can try to talk a resident into believing they are a machine. That goes
+  through belief like any other claim.
+- **A voice each.** Every Çınarlı resident has a voice card: a few sample lines in their own way of talking.
+  `python reverie/robotik_olc.py <run>` reads a finished run's talks and prints how many lines sound
+  like a service assistant, echo the other speaker or repeat word for word.
+- **The day.** Season, weather and fixed-date public holidays come from the date alone, so the same
+  date gives the same day after a restart. Weather stays for two to four days.
+
+Known limits: a first name that is also a common word (Ramazan, Kadir) can be taken for a person in
+a heard sentence. How well a small local model keeps the night format has not been measured yet.
 
 ## Trying a real model
 
@@ -204,7 +250,13 @@ Bu fork'un eklediği büyük parçalar: Çınarlı kasabası (6 ya da 16 sakin; 
 lokanta, kıraathane, okul, yurt; meslekler, vardiyalar ve tezgâhlar), "Kasabaya gir" paneli (konuş, para
 ver, sipariş ver, olay duyur ya da iptal et; her koşuda 1000 TL cüzdan), her gece her sakinin yazdığı
 günlük (panelde "Günlük" bölümü, `/api/diary/`) ve Claude yerine yerel model (`make yerel`, `make llm-olc`,
-`.env` içinde `CLAUDEVILLE_LLM_PROVIDER=openai`). Yerel model kapalıysa Başlat reddedilir; koşu
+`.env` içinde `CLAUDEVILLE_LLM_PROVIDER=openai`). Sakinler duyduklarını kimden duyduklarıyla birlikte
+hatırlar ve anlatana güvendikleri kadar inanır; gece günlük yazarken emin olmadıkları söylentileri
+o gün yaşadıklarına göre tartar. Ziyaretçinin sözü de söylentidir: tekrar etmek inancı biraz artırır
+ama tek başına tam inandırmaz. Olay sekmesindeki **Yalnız seçtiklerim görsün** ile bir şeyi yalnız
+seçtiğin sakinlere (ya da bir mekândakilere) gösterebilirsin; onlar kendi gözleriyle görmüş sayılır,
+diğerleri ancak onlardan duyar. Sakin kendini model ya da asistan olarak sunarsa o cevap reddedilir;
+"yapay zeka" konusunu konuşmak serbesttir. Bunların hiçbiri ek model çağrısı yapmaz. Yerel model kapalıysa Başlat reddedilir; koşu
 ortasında kapanırsa simülasyon duraklar, model dönünce kaldığı yerden sürer. Konteyner yeniden
 başlayınca kasaba kaldığı yerden devam eder; sıfırdan başlamak için Başlat'tan önce **Yeni kasaba**'yı
 işaretle. Gerçek modeli denemek için yukarıdaki "Trying a real model" adımlarını izle: önce 6 sakinle
