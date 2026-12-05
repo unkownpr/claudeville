@@ -626,7 +626,7 @@ def _goes_to(name, description):
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
-from persona import emotions, money, needs, visitor
+from persona import diary, emotions, money, needs, visitor
 from persona import places as town_places
 from persona.turkce import fold as _fold
 from persona.needs import is_travel  # an action that is itself a walk
@@ -638,6 +638,7 @@ from persona.prompt_template.claude_structure import (
     INVITE_EARLIER,
     WAIT_CHECK_MIN,
     WAITING_RE,
+    BudgetExceeded,
     SocialDecision,
     StepResponse,
     UnifiedPersonaClient,
@@ -866,6 +867,11 @@ class Persona:
         # <scratch> is the persona's scratch (short term memory) space.
         scratch_saved = f"{folder_mem_saved}/bootstrap_memory/scratch.json"
         self.scratch = Scratch(scratch_saved)
+        # <diary_entries>: one first-person entry per simulated day (persona/diary.py);
+        # an old save without diary.json starts an empty diary
+        self.diary_entries = diary.load(f"{folder_mem_saved}/bootstrap_memory/diary.json")
+        self.scratch.diary_yesterday = diary.yesterday_text(
+            self.diary_entries, self.scratch.curr_time)
 
         # Claudeville: Unified persona client (one LLM call per step)
         self.unified_client = UnifiedPersonaClient(self)
@@ -902,6 +908,8 @@ class Persona:
         # to Python variables.
         f_scratch = f"{save_folder}/scratch.json"
         self.scratch.save(f_scratch)
+
+        diary.save(self._entries(), f"{save_folder}/diary.json")
 
     def perceive(self, maze):
         """
@@ -967,11 +975,17 @@ class Persona:
             # Set before the plan call: a midnight step that raises or whose call fails
             # must not lose the day's plan (_plan_the_day clears it)
             self.scratch.day_plan_pending = {"kind": new_day, "tries": 0}
+            # Yesterday's diary entry is what this day remembers (older ones are not carried)
+            self.scratch.diary_yesterday = diary.yesterday_text(self._entries(), curr_time)
         pending = getattr(self.scratch, "day_plan_pending", None)
         # Streak cooldown: this step asks no model (see FAIL_STREAK)
         cooling = getattr(self, "_llm_cooldown", 0) > 0
         if cooling:
             self._llm_cooldown -= 1
+        # A night's diary entry that failed is tried again, a step later (not at midnight:
+        # that step's bedtime hook asks)
+        if not new_day and not cooling and getattr(self.scratch, "diary_pending", None):
+            await self._write_diary(bedtime=False)
 
         # Perceive environment (always needed for spatial memory updates)
         perceived_nodes = self.perceive(maze)
@@ -1045,6 +1059,7 @@ class Persona:
                 # (inceleme-b29 #1); _dream is once a night, compaction has its floor.
                 # Not the first midnight of a run: no day was lived (inceleme-b30 #7)
                 if new_day == "New day" and not cooling:
+                    await self._write_diary()
                     await self.unified_client.compact_for_sleep()
                 self._night_from = self.scratch.act_start_time  # (_night_goes_on)
                 return (*sleep, False)  # no step call: sleeping on was not asked
@@ -1166,6 +1181,7 @@ class Persona:
         if act and needs.is_night_sleep(
             self.scratch, act.description, getattr(act, "duration_minutes", 0)
         ):
+            await self._write_diary()  # before the dream and any compaction
             await self.unified_client.compact_for_sleep()
             self._sleep_the_night()
 
@@ -2053,6 +2069,53 @@ class Persona:
         s = self.scratch
         wake = s.curr_time.replace(hour=self._wake_hour(), minute=0, second=0, microsecond=0)
         return wake if wake > s.curr_time else wake + datetime.timedelta(days=1)
+
+    def _entries(self):
+        """persona.diary_entries (a persona built without __init__ starts an empty diary)."""
+        return self.__dict__.setdefault("diary_entries", [])
+
+    def _store_diary(self, night, text):
+        """Put the night's entry in the diary and save it; the entry is no longer owed."""
+        when = self.scratch.curr_time
+        diary.add(self._entries(), night, when, text)
+        self.scratch.diary_pending = None
+
+    async def _write_diary(self, bedtime=True):
+        """Tonight's diary entry, asked when the night's sleep begins (before the dream and
+        any compaction) through the client's plain-text call. scratch.diary_pending
+        {night, tries} is owed until a usable answer (or, after MAX_TRIES, the code-built
+        line) is stored: a failed call is asked again on a later step. Once a night."""
+        s = self.scratch
+        if not s.curr_time:
+            return
+        night = diary.night_key(s.curr_time)
+        owed = getattr(s, "diary_pending", None)
+        if isinstance(owed, dict) and owed.get("night") != night:
+            # A night that never got its entry (the model stayed down): no day is missing
+            self._store_diary(owed.get("night"), diary.FALLBACK)
+            owed = None
+        if not bedtime and not owed:
+            return  # a retry past the night asks nothing
+        if diary.entry_for(self._entries(), night):
+            s.diary_pending = None
+            return
+        if not isinstance(owed, dict):
+            owed = s.diary_pending = {"night": night, "tries": 0}
+        owed["tries"] = owed.get("tries", 0) + 1  # counted first: a raise is a try
+        text = None
+        try:
+            prompt = diary.build_diary_prompt(self)
+            raw, _ = await self.unified_client._send_prompt(prompt, kind="diary")
+            if not getattr(self.unified_client, "last_error", None):
+                text = diary.usable(raw, prompt)
+        except BudgetExceeded:
+            raise
+        except Exception:
+            text = None
+        if text is None and owed["tries"] >= diary.MAX_TRIES:
+            text = diary.FALLBACK
+        if text is not None:
+            self._store_diary(night, text)
 
     def _sleep_the_night(self):
         """The night just begun (dreamt) lasts to the wake-up hour, not the model's minute:

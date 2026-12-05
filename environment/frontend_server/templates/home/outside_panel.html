@@ -1,5 +1,5 @@
 <!-- Outside desk: the owner talks, gives money, orders, announces or cancels a town event;
-     wallet, open events, local model status and the town feed. -->
+     wallet, open events, local model status and the town feed; below it each resident's diary. -->
 <div style="font-weight:600;margin-bottom:6px">Kasabaya gir</div>
 <div id="outside-wallet" style="margin-bottom:4px">Cüzdan: -</div>
 <div id="outside-stats" style="margin-bottom:4px;color:#9ad"></div>
@@ -32,3 +32,11 @@
 <div id="outside-error" style="min-height:1em;margin-top:4px;color:#f0b37e"></div>
 <div id="outside-events" style="margin-top:4px"></div>
 <div id="player-log" style="max-height:180px;overflow:auto;margin-top:6px;line-height:1.4"></div>
+<div style="margin-top:8px;border-top:1px solid #345;padding-top:6px">
+  <div style="font-weight:600;margin-bottom:4px">Günlük</div>
+  <select id="diary-name" style="width:100%;margin-bottom:4px">
+    {% for p_name, p_name_os in persona_names %}<option value="{{ p_name }}">{{ p_name }}</option>{% endfor %}
+  </select>
+  <div id="diary-msg" style="min-height:1em;color:#f0b37e"></div>
+  <div id="diary-log" style="max-height:220px;overflow:auto;line-height:1.4"></div>
+</div>

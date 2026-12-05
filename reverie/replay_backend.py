@@ -159,6 +159,11 @@ def create_app(run_dir, start, loop=False, sim_delay=0.0):
              "events": [], "places": [], "shops": [], "stats": stats}
         )
 
+    # The page's diary section: no diaries in a replay, same body as the real /diary
+    @app.route("/diary", methods=["GET"])
+    def diary():
+        return jsonify({"name": request.args.get("name", ""), "entries": []})
+
     @app.route("/outside", methods=["POST"])
     def outside():
         return jsonify({"error": "replay", "message": "Tekrar oynatmada mesaj gönderilemez."}), 501

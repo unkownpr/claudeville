@@ -90,6 +90,25 @@ class PanelTest(unittest.TestCase):
         self.assertIn(" TL", js)
 
 
+class DiaryPanelTest(unittest.TestCase):
+    def test_panel_has_the_diary_section(self):
+        html = render("outside_panel.html")
+        self.assertIn("Günlük", html)
+        for ident in ("diary-name", "diary-log", "diary-msg"):
+            self.assertIn(f'id="{ident}"', html)
+        self.assertRegex(html, r'<select id="diary-name"[^>]*>\s*<option value="Ayşe Demir">')
+
+    def test_script_reads_the_diary_api_and_sets_text_only(self):
+        js = render("outside_script.html")
+        self.assertIn("/api/diary/", js)
+        self.assertIn("?name=", js)
+        self.assertIn("&limit=", js)
+        self.assertIn("t.textContent = e.text", js)
+        self.assertIn("Henüz günlük yazılmadı.", js)
+        self.assertIn("Bu sakin için günlük bulunamadı.", js)
+        self.assertEqual(js.count('method: "POST"'), 1)
+
+
 class ReplayStubTest(unittest.TestCase):
     def test_feed_has_stats_and_places(self):
         import tempfile
@@ -110,6 +129,18 @@ class ReplayStubTest(unittest.TestCase):
             self.assertIn(key, stats)
         self.assertFalse(stats["down"])
         self.assertTrue(re.match(r"^\w+$", stats["provider"]))
+
+    def test_diary_stub_has_the_real_body_with_no_entries(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "movement").mkdir()
+            (Path(tmp) / "movement" / "0.json").write_text(
+                '{"persona": {"A": {"movement": [1, 2]}}, "meta": {"curr_time": "x"}}'
+            )
+            response = replay_backend.create_app(tmp, 0).test_client().get("/diary?name=A&limit=5")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"name": "A", "entries": []})
 
 
 if __name__ == "__main__":

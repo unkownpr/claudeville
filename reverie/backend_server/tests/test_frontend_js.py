@@ -54,6 +54,13 @@ class HomeTemplatesTest(unittest.TestCase):
         for name in ("outside_panel.html", "outside_script.html"):
             self.assertNotIn("innerHTML", (self.TEMPLATES / name).read_text(), name)
 
+    def test_diary_entries_are_shown_with_text_content(self):
+        js = (self.TEMPLATES / "outside_script.html").read_text()
+        body = js.split("async function loadDiary()")[1].split('$("outside-action")')[0]
+        self.assertIn("t.textContent = e.text", body)
+        self.assertIn("h.textContent =", body)
+        self.assertNotIn("innerHTML", body)
+
     def test_seat_falls_back_to_own_tile_object(self):
         js = (self.TEMPLATES / "main_script.html").read_text()
         body = js.split("function seatFor(data)")[1].split("function seatFacing")[0]
