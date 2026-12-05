@@ -135,7 +135,8 @@ class BlockTest(unittest.TestCase):
         p.scratch.player_inbox = [list(VISITOR)]
         p.scratch.act_address = "the Ville:Bakery:kitchen:oven"
         for tight in (False, True):
-            with mock.patch.object(cs, "_to_int", cs._to_int):
+            # own limbic store: an earlier test may leave DB_PATH in a removed temp dir
+            with mock.patch.multiple(cs.emotions, DB_PATH=":memory:", _store=None, _minds={}):
                 if tight:
                     cs._persona_usage[NAME] = {"context_tokens": 10 ** 9}
                 p.scratch.player_inbox = [list(VISITOR)]
