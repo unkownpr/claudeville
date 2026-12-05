@@ -66,16 +66,16 @@ class DeskTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(third.status, 409)
         self.assertTrue(message)
-        self.assertTrue(self.say("B", "other resident")[0])
         self.desk.apply_pending(self.server)
         self.assertEqual([t for _, t in self.server.personas["A"].scratch.player_inbox], ["1", "2"])
+        self.assertTrue(self.say("B", "other resident")[0])
         self.assertEqual(self.say(text="4").status, 409)  # inbox itself is full now
 
-    def test_other_types_are_placeholders(self):
+    def test_other_types_are_validated_not_placeholders(self):
         for kind in ("give", "order", "event", "event_cancel"):
             reply = self.desk.submit({"type": kind, "name": "A"})
             self.assertFalse(reply[0])
-            self.assertEqual(reply.status, 501)
+            self.assertNotEqual(reply.status, 501)
 
     def test_feed_survives_a_new_desk_and_after_is_strict(self):
         for i in range(3):
@@ -171,8 +171,8 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 409)
         self.assertTrue(resp.get_json()["message"])
 
-    def test_unimplemented_type_is_501_and_bad_body_400(self):
-        self.assertEqual(self.post({"type": "give", "name": "A", "amount": 5}).status_code, 501)
+    def test_actions_are_validated_and_bad_body_400(self):
+        self.assertEqual(self.post({"type": "give", "name": "A", "amount": 0}).status_code, 400)
         self.assertEqual(self.post({"type": "say", "name": "Z", "text": "x"}).status_code, 400)
         self.assertEqual(self.client.post("/outside", data="nope").status_code, 400)
 

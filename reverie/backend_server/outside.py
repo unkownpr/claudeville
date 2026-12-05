@@ -6,15 +6,25 @@ runs, else at the start of the next step. The feed is <run>/feed.jsonl, append-o
 one JSON object per line: {"n": int, "t": sim_time_iso, "type": ..., ...}.
 """
 
+import datetime
 import json
 import os
 import threading
 import traceback
+import zlib
+
+from persona import money, needs, places
+from persona.turkce import fold
 
 SAY_MAX = 200  # characters; longer text is refused, never cut
 INBOX_MAX = 2  # waiting visitor lines per resident (scratch.player_inbox)
 
 FEED_FILE = "feed.jsonl"
+START_MONEY = 1000  # TL the owner carries per run
+EVENT_MAX = 200  # characters of an event text
+EVENTS_OPEN_MAX = 2
+DUE_SPREAD = 10  # sim minutes: residents notice a new event 0..N minutes after it starts
+ITEMS = {"meal": "yemek", "snack": "atıştırmalık", "drink": "içecek", "purchase": "alışveriş"}
 
 
 class Reply(tuple):
@@ -49,21 +59,199 @@ def _say_apply(desk, reverie, cmd):
     inbox = persona.scratch.player_inbox
     if len(inbox) >= INBOX_MAX:
         return  # the step loop filled it meanwhile: the owner sees no feed line
+    _leave_previous(desk, reverie, name)
     inbox.append([desk.visitor["name"], text])
     desk.feed_add({"type": "say", "name": name, "text": text})
 
 
-def _not_yet(desk, cmd):
-    return Reply(False, "Bu eylem henüz yok.", 501)
+def _leave_previous(desk, reverie, name):
+    """The owner turned to another resident: the one left behind gives up the lines still
+    waiting (WP08: one thought each) and the inbox is emptied."""
+    before, desk.last_talk = desk.last_talk, name
+    previous = reverie.personas.get(before) if before and before != name else None
+    if previous is None:
+        return
+    lines, previous.scratch.player_inbox = list(previous.scratch.player_inbox), []
+    for _, line in lines:
+        previous.note_visitor_unanswered(line)
 
 
-# type -> (check at submit, apply under the step lock). WP16 fills the placeholders.
+# -- give / order ------------------------------------------------------------
+def _amount(cmd):
+    amount = cmd.get("amount")
+    return amount if isinstance(amount, int) and not isinstance(amount, bool) else None
+
+
+def _give_check(desk, cmd):
+    if cmd.get("name") not in desk.roster():
+        return Reply(False, "Böyle bir sakin yok.")
+    amount = _amount(cmd)
+    if amount is None or amount < 1:
+        return Reply(False, "Miktar 1 TL ya da daha fazla, tam sayı olmalı.")
+    if amount > desk.spendable():
+        return Reply(False, f"Yeterli paran yok ({desk.spendable()} TL kaldı).", 409)
+    return Reply(True, "Para verildi.")
+
+
+def _give_apply(desk, reverie, cmd):
+    name, amount = cmd["name"], cmd["amount"]
+    persona = reverie.personas.get(name)
+    if persona is None or amount > desk.visitor["money"]:
+        return
+    desk.visitor["money"] -= amount
+    persona.scratch.money += amount
+    now = persona.scratch.curr_time
+    text = f"Bir ziyaretçi bana {amount} TL verdi"
+    persona.a_mem.add_thought(now, now + datetime.timedelta(days=30), name,
+                              "thought", text[:50], text, {"thought", "visitor"}, 4, text, None)
+    desk.feed_add({"type": "give", "name": name, "amount": amount})
+
+
+def _sector(place):
+    """The registry's own name of a counter/table place, or None."""
+    if not isinstance(place, str):
+        return None
+    name = next((n for n in places.active().sectors if fold(n) == fold(place)), None)
+    return name if name and places.active().service(name) in ("counter", "table") else None
+
+
+def _price(place, item):
+    price = places.active().price(place, item)
+    return money.PRICES[item] if price is None else price
+
+
+def _till_owner(place):
+    return next((o for n, o in money.TILLS.items() if fold(n) == fold(place)), None)
+
+
+def _order_check(desk, cmd):
+    place, item = _sector(cmd.get("place")), cmd.get("item")
+    if place is None:
+        return Reply(False, "Orada sipariş verilemez.")
+    if item not in ITEMS:
+        return Reply(False, "Sipariş türü yemek, atıştırmalık, içecek ya da alışveriş olmalı.")
+    price = _price(place, item)
+    if price < 1:
+        return Reply(False, "Bu ücretsiz; sipariş gerekmez.")
+    if price > desk.spendable():
+        return Reply(False, f"Yeterli paran yok ({desk.spendable()} TL kaldı).", 409)
+    return Reply(True, "Sipariş verildi.")
+
+
+def _order_apply(desk, reverie, cmd):
+    place, item = _sector(cmd["place"]), cmd["item"]
+    price = _price(place, item)
+    if price > desk.visitor["money"]:
+        return
+    desk.visitor["money"] -= price
+    owner = _till_owner(place)
+    if owner:
+        money._pending_income.setdefault(owner, []).append((desk.visitor["name"], price, place))
+        boss = reverie.personas.get(owner)
+        if boss is not None and place in (getattr(boss.scratch, "act_address", None) or ""):
+            boss._notes = (getattr(boss, "_notes", None) or []) + [
+                f"Ziyaretçi {ITEMS[item]} sipariş verdi ({price} TL)."]
+    desk.feed_add({"type": "order", "place": place, "item": item, "price": price, "owner": owner})
+
+
+# -- town events -------------------------------------------------------------
+def _hhmm(text):
+    try:
+        if len(text) != 5 or text[2] != ":":
+            return None
+        return datetime.time(int(text[:2]), int(text[3:]))
+    except (TypeError, ValueError):
+        return None
+
+
+def _event_start(created, at):
+    """When an event starts: today at <at>, but never before it was announced."""
+    start = datetime.datetime.combine(created.date(), _hhmm(at))
+    return max(start, created)
+
+
+def _event_check(desk, cmd):
+    text = cmd.get("text")
+    text = text.strip() if isinstance(text, str) else ""
+    if not 1 <= len(text) <= EVENT_MAX:
+        return Reply(False, f"Olay metni 1-{EVENT_MAX} karakter olmalı.")
+    place, at = cmd.get("place"), cmd.get("at")
+    if place is not None and _event_place(place) is None:
+        return Reply(False, "Böyle bir yer yok.")
+    if at is not None and (not isinstance(at, str) or _hhmm(at) is None):
+        return Reply(False, "Saat SS:DD biçiminde olmalı.")
+    if len(desk.events) + desk.queued("event") >= EVENTS_OPEN_MAX:
+        return Reply(False, f"En çok {EVENTS_OPEN_MAX} açık olay olabilir; birini iptal et.", 409)
+    return Reply(True, "Olay duyuruldu.")
+
+
+def _event_place(place):
+    if not isinstance(place, str) or not place.strip():
+        return None
+    sectors = places.active().sectors
+    if not sectors:
+        return place.strip()[:60]
+    return next((n for n in sectors if fold(n) == fold(place)), None)
+
+
+def _event_apply(desk, reverie, cmd):
+    if len(desk.events) >= EVENTS_OPEN_MAX:
+        return
+    now = reverie.curr_time
+    at = cmd.get("at") or now.strftime("%H:%M")
+    place = _event_place(cmd.get("place")) if cmd.get("place") is not None else None
+    event = {"id": desk.next_event_id(), "text": cmd["text"].strip(), "place": place, "at": at}
+    item = desk.feed_add({"type": "event", **event})
+    desk.events.append({**event, "start": _event_start(now, at), "woken": False})
+    return item
+
+
+def _cancel_check(desk, cmd):
+    found = any(e["id"] == cmd.get("id") for e in desk.events)
+    if not found or isinstance(cmd.get("id"), bool):
+        return Reply(False, "Böyle bir açık olay yok.")
+    return Reply(True, "Olay iptal edildi.")
+
+
+def _cancel_apply(desk, reverie, cmd):
+    kept = [e for e in desk.events if e["id"] != cmd["id"]]
+    if len(kept) != len(desk.events):
+        desk.events[:] = kept
+        desk.feed_add({"type": "event_cancel", "id": cmd["id"]})
+
+
+def _news_line(event):
+    where = f"{event['place']}, " if event.get("place") else ""
+    return f"{event['text']} ({where}saat {event['at']})"
+
+
+def _due_minutes(name):
+    return zlib.crc32(name.encode("utf-8")) % (DUE_SPREAD + 1)
+
+
+def _refresh_news(desk, reverie):
+    """Every step start: each resident's town_news is the open events (derived), and an
+    event that has just started wakes each awake, idle resident once."""
+    now = reverie.curr_time
+    lines = [_news_line(e) for e in desk.events][:EVENTS_OPEN_MAX]
+    starting = [e for e in desk.events if not e["woken"] and e["start"] <= now]
+    for persona in reverie.personas.values():
+        s = persona.scratch
+        s.town_news = list(lines)
+        if starting and not needs.is_asleep(s) and not getattr(s, "chatting_with", None):
+            s.town_due = max(e["start"] for e in starting) + datetime.timedelta(
+                minutes=_due_minutes(persona.name))
+    for event in starting:
+        event["woken"] = True
+
+
+# type -> (check at submit, apply under the step lock)
 HANDLERS = {
     "say": (_say_check, _say_apply),
-    "give": (_not_yet, None),
-    "order": (_not_yet, None),
-    "event": (_not_yet, None),
-    "event_cancel": (_not_yet, None),
+    "give": (_give_check, _give_apply),
+    "order": (_order_check, _order_apply),
+    "event": (_event_check, _event_apply),
+    "event_cancel": (_cancel_check, _cancel_apply),
 }
 
 
@@ -71,11 +259,54 @@ class Desk:
     def __init__(self, run_dir, reverie=None):
         self.run_dir = str(run_dir)
         self.reverie = reverie
-        self.visitor = {"name": "Ziyaretçi", "place": None, "near": None, "money": 1000}
-        self.events = []
+        self.visitor = {"name": "Ziyaretçi", "place": None, "near": None, "money": START_MONEY}
+        self.events = []  # open events: {id, text, place, at, start, woken}
+        self.last_talk = None  # the resident the owner spoke to last
         self._lock = threading.RLock()
         self._queue = []
         self._feed = self._read_feed()
+        self._rebuild()
+
+    def _rebuild(self):
+        """Wallet, open events and last talk again from the feed (a restart keeps them)."""
+        spent, open_events = 0, {}
+        for item in self._feed:
+            kind = item.get("type")
+            if kind == "give":
+                spent += item.get("amount", 0)
+            elif kind == "order":
+                spent += item.get("price", 0)
+            elif kind == "say":
+                self.last_talk = item.get("name")
+            elif kind == "event":
+                try:
+                    created = datetime.datetime.fromisoformat(item["t"])
+                    start = _event_start(created, item["at"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                open_events[item["id"]] = {
+                    "id": item["id"], "text": item["text"], "place": item.get("place"),
+                    "at": item["at"], "start": start, "woken": start <= created}
+            elif kind == "event_cancel":
+                open_events.pop(item.get("id"), None)
+        self.visitor["money"] = START_MONEY - spent
+        self.events = list(open_events.values())
+
+    def spendable(self):
+        """Money not yet promised to queued gives and orders."""
+        with self._lock:
+            queued = 0
+            for c in self._queue:
+                if c["type"] == "give":
+                    queued += c["amount"]
+                elif c["type"] == "order":
+                    queued += _price(_sector(c["place"]), c["item"])
+            return self.visitor["money"] - queued
+
+    def next_event_id(self):
+        with self._lock:
+            return 1 + max((i.get("id", 0) for i in self._feed if i.get("type") == "event"),
+                           default=0)
 
     # -- feed ---------------------------------------------------------------
     @property
@@ -113,6 +344,11 @@ class Desk:
             self._feed.append(stored)
             return stored
 
+    def public_events(self):
+        """Open events for JSON: without the datetime start and the woken flag."""
+        return [{k: v for k, v in e.items() if k not in ("start", "woken")}
+                for e in self.events]
+
     def feed_after(self, n):
         """Items with n strictly above <n>, oldest first."""
         with self._lock:
@@ -126,9 +362,10 @@ class Desk:
         persona = self.roster().get(name)
         return persona.scratch.player_inbox if persona else []
 
-    def queued(self, kind, name):
+    def queued(self, kind, name=None):
         with self._lock:
-            return sum(1 for c in self._queue if c["type"] == kind and c.get("name") == name)
+            return sum(1 for c in self._queue
+                       if c["type"] == kind and (name is None or c.get("name") == name))
 
     def submit(self, cmd):
         """Validate and queue a command: Reply(ok, message_tr) with a .status."""
@@ -152,3 +389,6 @@ class Desk:
                 apply(self, reverie, cmd)
             except Exception:  # one bad command must not stop the step
                 traceback.print_exc()
+        if reverie is not None and getattr(reverie, "curr_time", None):
+            with self._lock:
+                _refresh_news(self, reverie)
