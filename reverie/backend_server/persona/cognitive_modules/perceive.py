@@ -21,7 +21,7 @@ from persona.turkce import fold
 #   event = BASE_EVENT(2) | IDLE(1) | + PERSON(2) if the subject is another resident
 #           + KNOWN(1) if limbic holds a relationship with them
 #           + TOWARD_ME(2) if I am the object  + MONEY(2) if my ledger booked a payment now
-#           + VISITOR(3) if the subject is the visitor or the visitor talked this step
+#           + VISITOR(3) if the subject is the visitor (a waiting inbox lifts nothing else)
 #           + TOWN(1) if the description shares a long word with a town news line
 #           + MOOD(0-2): my mood label's distance from neutral // 2
 #   chat  = BASE_CHAT(4) + EXCHANGE(1) if the other side spoke at least twice
@@ -61,11 +61,6 @@ def _paid_now(persona):
         for t, _ in getattr(persona.scratch, "money_ledger", None) or [])
 
 
-def _visitor_talked(persona):
-    s = persona.scratch
-    return bool(getattr(s, "player_heard", None) or getattr(s, "player_inbox", None))
-
-
 def _town_hit(persona, description):
     news = getattr(persona.scratch, "town_news", None)
     words = {w for w in re.findall(r"\w+", fold(description)) if len(w) >= 5}
@@ -99,7 +94,7 @@ def generate_poig_score(persona, event_type, description, s=None, p=None, o=None
     score = BASE_EVENT
     subject = str(s or "")
     other = subject and ":" not in subject and subject != me
-    if _is_visitor(subject) or _visitor_talked(persona):
+    if _is_visitor(subject):
         score += VISITOR
     elif other:
         score += PERSON + (KNOWN if _knows(persona, subject) else 0)

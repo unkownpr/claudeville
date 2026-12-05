@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace as N
 
-from persona import diary, recall
+from persona import diary, places, recall
 from persona.cognitive_modules import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
 from persona.prompt_template import claude_structure as cs
@@ -249,6 +249,12 @@ class DiaryTraceTest(unittest.TestCase):
 
 
 class ClaudeStepPromptTest(Tmp):
+    def setUp(self):
+        super().setUp()
+        from tests.test_kasaba_prompt import DATA  # the lines are for a town run (R3)
+        self.addCleanup(places.set_active, None)
+        places.set_active(places.Registry(DATA))
+
     def prompt(self, mem):
         p = make_persona(ME)
         p.a_mem = mem

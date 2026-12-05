@@ -629,7 +629,7 @@ def _goes_to(name, description):
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
-from persona import belief, diary, emotions, money, needs, reflect, visitor
+from persona import belief, character, diary, emotions, money, needs, reflect, visitor
 from persona import places as town_places
 from persona.turkce import fold as _fold
 from persona import recall
@@ -2121,12 +2121,17 @@ class Persona:
                     | {e.lower() for e in extra if e}
                     | {e.split()[0].lower() for e in extra if e and e.split()})
 
+        me = self.scratch.name
         for text, sure in notes:
+            text = belief._cut(text)
+            if character.breaks(text):
+                continue  # a note in assistant mode is not what this person learned
             a_mem.add_thought(
-                created=now, expiration=expires, s=self.scratch.name, p="çıkardı", o="gün",
+                created=now, expiration=expires, s=me, p="çıkardı", o="gün",
                 description=text, keywords=keys(text), poignancy=reflect.NOTE_POIGNANCY,
                 embedding_key=text, filling=[], source=None,
-                certainty=reflect.SURE if sure else reflect.UNSURE)
+                certainty=reflect.SURE if sure and not reflect.rests_on_hearsay(
+                    text, me, doubted) else reflect.UNSURE)
         for number, (verdict, reason) in sorted(verdicts.items()):
             if not 1 <= number <= len(doubted):
                 continue
@@ -2135,6 +2140,7 @@ class Persona:
             said = {"dogru": "doğru görünüyor", "yanlis": "yanlış görünüyor",
                     "bilemiyorum": "bilemiyorsun"}[verdict]
             who = belief.label(node.source, 1.0).split(",")[0]
+            reason = belief._cut(reason) if reason else ""
             text = (f"{who}; bugün yaşadıklarına bakıp tarttın: {said}"
                     + (f" — {reason}" if reason else ""))
             a_mem.add_thought(

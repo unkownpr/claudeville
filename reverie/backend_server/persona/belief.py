@@ -126,37 +126,73 @@ def _cut(text):
     return text if len(text) <= HEARD_MAX_CHARS else text[:HEARD_MAX_CHARS - 3].rstrip() + "..."
 
 
-def _heard_about(persona, about):
+MIN_CLAIM_WORDS = 3  # "Sen yapay zekasın" is a claim; "Merhaba Recep" is not
+_SEP = "\x1f"  # between the text and the names of those who confirmed it, in embedding_key
+
+
+def _is_claim(text):
+    """A question or a very short line tells the listener nothing to believe."""
+    return not text.rstrip().endswith("?") and len(text.split()) >= MIN_CLAIM_WORDS
+
+
+def confirmers(node):
+    """Who confirmed this heard node besides its source. They live in the node's embedding_key
+    (text, then the names after a separator): the one saved, loaded and otherwise unused string
+    of a node. keywords feed the matching, `filling` of a thought must hold node ids, and a new
+    ConceptNode field would break the WP22 contract of two fields."""
+    key = getattr(node, "embedding_key", None)
+    return key.split(_SEP)[1:] if isinstance(key, str) else []
+
+
+def _add_confirmer(node, name):
+    key = getattr(node, "embedding_key", None)
+    key = key if isinstance(key, str) else str(getattr(node, "description", ""))
+    node.embedding_key = key + _SEP + name
+
+
+def _teller_nodes(persona, about, key):
+    """What `persona` heard about `about` and that is the same thing as `key` (recall.content_key)."""
     return [n for n in recall.all_nodes(persona)
-            if getattr(n, "source", None) and fold(getattr(n, "subject", "") or "") == fold(about)]
+            if getattr(n, "source", None) and recall.subject_key(n) == fold(about)
+            and recall.content_key(n) == key]
 
 
 def hear(persona, teller, text, about, trust, personas):
     """Take in one line a teller said about someone who was not there. A new sourced thought,
     or None: the same thing from the same teller, from oneself, or told back is nothing new;
-    from another source it only raises the belief in the node already there (confirm).
+    from another source it only raises the belief in the node already there (confirm), once for
+    each source. A question or a short line is no claim at all.
 
     trust: belief in the teller (certainty_from_trust). personas: name -> persona, to see
-    whether the teller had it second hand (then relay)."""
+    whether the teller had this very thing second hand (then relay): what the teller heard about
+    the same person but another thing is the teller's own news."""
+    if not _is_claim(str(text)):  # asked before the cut: a long question ends in "?" too
+        return None
     text = _cut(text)
     me = getattr(getattr(persona, "scratch", None), "name", None) or getattr(persona, "name", "")
-    told = _heard_about(personas.get(teller), about) if personas.get(teller) else []
+    probe = type("Probe", (), {"description": text, "filling": []})()
+    key = recall.content_key(probe)
+    told = _teller_nodes(personas.get(teller), about, key) if personas.get(teller) else []
     if told and told[0].source == me:
         return None  # my own tale coming back
     new = relay(told[0].certainty, trust) if told else trust
-    probe = type("Probe", (), {"description": text, "filling": []})()
-    key = recall.content_key(probe)
     same = [n for n in recall.all_nodes(persona)
-            if fold(getattr(n, "subject", "") or "") == fold(about) and recall.content_key(n) == key]
+            if recall.subject_key(n) == fold(about) and recall.content_key(n) == key]
     if same:
         again = [n for n in same if n.source == teller] if teller == VISITOR else []
         if again:  # the visitor insisting: no new node, a small step (never lowers belief)
             c = float(again[0].certainty)
             again[0].certainty = max(c, min(c + REPEAT_STEP, REPEAT_CAP))
             return None
-        if all(n.source and n.source != teller for n in same):
-            same[0].certainty = confirm(same[0].certainty, new)
-        return None  # known first hand, or already told by this teller
+        node = same[0]
+        counted = teller not in {n.source for n in same} and teller not in confirmers(node)
+        if all(n.source for n in same) and counted:
+            _add_confirmer(node, teller)
+            old = float(node.certainty)
+            node.certainty = confirm(old, new)
+            if teller == VISITOR:  # the visitor alone never carries a belief past the cap
+                node.certainty = max(old, min(node.certainty, REPEAT_CAP))
+        return None  # known first hand, or already told by this source
     now = persona.scratch.curr_time
     first = str(about).split()[0] if str(about).split() else str(about)
     return persona.a_mem.add_thought(
@@ -190,9 +226,6 @@ def gossip(persona, lines, participants, personas, trust_of, cap=MAX_HEARD_PER_T
     return made
 
 
-MIN_CLAIM_WORDS = 3  # "Sen yapay zekasın" is a claim; "Merhaba Recep" is not
-
-
 def visitor_word(persona, text, personas, trust):
     """Everything the visitor says to a resident is something the resident was told: the new
     sourced nodes (at most MAX_HEARD_PER_TALK). A line naming other residents is hearsay about
@@ -205,7 +238,7 @@ def visitor_word(persona, text, personas, trust):
     made = gossip(persona, [[VISITOR, text]], {me, VISITOR}, personas, lambda _: trust())
     if made or mentions(text, [n for n in personas if n != me]):
         return made  # about others (a repeat of it raised the belief inside hear)
-    if text.rstrip().endswith("?") or len(text.split()) < MIN_CLAIM_WORDS:
+    if not _is_claim(text):
         return []  # a question or a greeting tells the listener nothing to believe
     node = hear(persona, VISITOR, text, me, trust(), personas)
     return [node] if node is not None else []

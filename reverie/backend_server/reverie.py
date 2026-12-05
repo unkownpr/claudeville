@@ -2145,7 +2145,8 @@ class ReverieServer:
         talk = getattr(persona, "_away_talk", None)
         if talk:
             persona._away_talk = None
-            self._remember_talk(persona, *talk, reason=None)
+            self._remember_talk(persona, *talk[:2], reason=None,
+                                members=talk[2] if len(talk) > 2 else ())
             emotions.scene_ended(persona, talk[1])
 
     def _steps_away(self, group, name) -> bool:
@@ -2440,15 +2441,17 @@ class ReverieServer:
             left_talk(group_id, list(group.chat if group else []) + list(chat_lines or []))
         if not partner or not chat_lines:
             return
+        # Everyone who sat in the talk was there, silent or not (gossip: who was absent)
+        members = set(getattr(group, "everyone", ()) or ()) | set(getattr(group, "participants", ()) or ())
         if not store:
-            persona._away_talk = (partner, chat_lines)
+            persona._away_talk = (partner, chat_lines, members)
             return
-        self._remember_talk(persona, partner, chat_lines, reason)
+        self._remember_talk(persona, partner, chat_lines, reason, members=members)
         # A scene that ends is felt by each side once, with its lines (run 15: Klaus
         # felt nothing for an hour of games and a toast); the step reply's feelings
         emotions.scene_ended(persona, chat_lines, started=group.started_at if group else None)
 
-    def _remember_talk(self, persona, partner, chat_lines, reason=None):
+    def _remember_talk(self, persona, partner, chat_lines, reason=None, members=()):
         """Associative memory, the moment and the talk's end for one persona."""
 
         # Build a description of the conversation: everyone in it, not only the
@@ -2495,7 +2498,7 @@ class ReverieServer:
 
         cli.print_info(f"  Stored conversation: {s} <-> {partner} ({num_lines} lines)")
         # What the others said about someone who was not in the talk is hearsay (WP23)
-        belief.gossip(persona, chat_lines, set(others) | {me}, self.personas,
+        belief.gossip(persona, chat_lines, set(others) | {me} | set(members), self.personas,
                       lambda who: belief.certainty_from_trust(
                           (emotions.relation(persona, who) or {}).get("trust")))
         # A talk that ends is a moment: if nothing is felt about it, ask once (emotions)

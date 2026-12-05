@@ -8,7 +8,7 @@ I/O, no memory access (persona.py turns the result into nodes).
 
 import re
 
-from persona import belief
+from persona import belief, recall
 from persona.turkce import fold
 
 MAX_NOTES = 2
@@ -18,16 +18,18 @@ NOTE_POIGNANCY = 8
 CONFIRM_WITH = 0.5  # what a "doğru" verdict counts as, through belief.confirm
 
 _DASH = "-‐‑‒–—−"
-_NOT = re.compile(rf"^\W{{0,3}}not(?:\s*\d+)?\s*[{_DASH}:]\s*(\S.*)$", re.IGNORECASE)
-_TARTI = re.compile(rf"^\W{{0,3}}tart[ıi](?:\s*(\d+))?\s*[{_DASH}:]\s*(\w+)[.!]?\s*(?:[{_DASH}:]\s*(.*))?$",
-                    re.IGNORECASE)
-_SURE = re.compile(r"\(\s*emin(\s+de[gğ]il)?\s*\.?\s*\)\s*[.!]?\s*$", re.IGNORECASE)
+_SEPARATORS = _DASH + ":."  # what may stand between the parts of a line (stripped from its front)
+# One \s* per gap, none next to another: a long run of blanks stays linear
+_NOT = re.compile(rf"^\W{{0,3}}not\s*(?:\d+\s*)?[{_DASH}:]\s*(\S.*)$", re.IGNORECASE)
+_TARTI = re.compile(rf"^\W{{0,3}}tart[ıi]\s*(?:(\d+)\s*)?[{_DASH}:]\s*(\w+)(.*)$", re.IGNORECASE)
+_SURE = re.compile(r"\([\s.]*emin(\s+de[gğ]il)?[\s.]*\)[.!]?$", re.IGNORECASE)
 _VERDICTS = {"dogru": "dogru", "yanlis": "yanlis", "bilemiyorum": "bilemiyorum"}
 
 
 def _note(body):
     """(text, sure) of a NOT line's body: the (emin) / (emin değil) mark is cut off; a note
     without a mark counts as unsure."""
+    body = body.rstrip()
     mark = _SURE.search(body)
     sure = bool(mark) and not mark.group(1)
     text = _SURE.sub("", body).strip().rstrip(".").strip()
@@ -51,7 +53,7 @@ def split(raw):
         if t and verdict:
             marked = True
             if t.group(1) and int(t.group(1)) not in verdicts:
-                reason = (t.group(3) or "").strip().rstrip(".").strip()
+                reason = t.group(3).lstrip(" \t" + _SEPARATORS).strip().rstrip(".").strip()
                 verdicts[int(t.group(1))] = (verdict, reason)
             continue
         n = _NOT.match(row)
@@ -76,3 +78,16 @@ def reweigh(certainty, verdict):
     if verdict == "yanlis":
         return c / 2
     return c
+
+
+def rests_on_hearsay(text, me, doubted):
+    """True when a note may carry a claim the night put in doubt: it is the same thing as a
+    doubted node, it names that node's subject, or a doubt about the resident themselves is on
+    the list (then no note is first hand beyond doubt: 'Sen yapay zekasın' becomes 'NOT: ben bir
+    programım'). Such a note is no surer than UNSURE; the shape of the words is not compared."""
+    doubted = [n for n in doubted or [] if getattr(n, "subject", None)]
+    if any(fold(str(n.subject)) == fold(str(me)) for n in doubted):
+        return True
+    key = recall.content_key(type("Probe", (), {"description": text, "filling": []})())
+    return any(recall.content_key(n) == key for n in doubted) \
+        or bool(belief.mentions(text, [str(n.subject) for n in doubted]))
