@@ -13,12 +13,20 @@ the tens of thousands, move the keyword match to a SQLite FTS5 table instead of 
 import datetime
 import re
 
-from persona.turkce import fold
+from persona.turkce import fold, is_idle
 
 HALF_LIFE_DAYS = 7.0
 BASE_RELEVANCE = 0.2
 MAX_MATCHES = 3
 MIN_TOKEN = 3
+# A thought that nearly repeats the resident's own thought of the last NEAR_WINDOW refreshes
+# that node (near_copy: same words by NEAR_JACCARD); a repeat never lifts the importance past
+# REPEAT_POIGNANCY_CAP, so a thought said twenty times does not crowd out the memory list.
+NEAR_WINDOW = datetime.timedelta(hours=2)
+NEAR_JACCARD = 0.6
+NEAR_SCAN = 40  # newest own thoughts looked at
+REPEAT_POIGNANCY_CAP = 3
+_NEGATIONS = {"degil", "yok", "hayir", "asla", "hic", "olmadi", "olmaz"}
 LONG_CUE_WORDS = 3  # a cue longer than this (a goal sentence) must share two longer words
 _WORD = re.compile(r"[^\W_]+")
 
@@ -164,7 +172,7 @@ def pick(persona, cues, k, relevant_only=False, skip=(), skip_date=None):
     for n in all_nodes(persona):
         text = getattr(n, "description", None)
         created = getattr(n, "created", None)
-        if id(n) in skipped or not text or "is idle" in text:
+        if id(n) in skipped or not text or is_idle(text):
             continue
         if skip_date is not None and isinstance(created, datetime.datetime) \
                 and created.date() == skip_date:
@@ -186,6 +194,41 @@ def pick(persona, cues, k, relevant_only=False, skip=(), skip_date=None):
         if len(out) >= max(k, 0):
             break
     return out
+
+
+def near_copy(a, b):
+    """Whether two thoughts say the same: their words overlap by NEAR_JACCARD and they agree
+    on being negated ("Baba odada" and "Baba odada değil" are opposites, not copies)."""
+    wa, wb = _words(" ".join(fold(a or "").split())), _words(" ".join(fold(b or "").split()))
+    if not wa or not wb or wa & _NEGATIONS != wb & _NEGATIONS:
+        return False
+    return len(wa & wb) / len(wa | wb) >= NEAR_JACCARD
+
+
+def refresh_near_copy(persona, text, poignancy):
+    """Refresh the resident's own recent thought that `text` repeats and say so: the node is
+    as new as now and lives as long as before, its importance rises no further than the cap.
+    False when there is none (the caller opens a node)."""
+    now = getattr(getattr(persona, "scratch", None), "curr_time", None)
+    seq = getattr(getattr(persona, "a_mem", None), "seq_thought", None)
+    if not isinstance(now, datetime.datetime) or not isinstance(seq, list):
+        return False
+    for node in seq[:NEAR_SCAN]:
+        created = getattr(node, "created", None)
+        if (getattr(node, "source", None) is not None or getattr(node, "predicate", "") != "thought"
+                or not isinstance(created, datetime.datetime) or not datetime.timedelta(0) <= now - created <= NEAR_WINDOW
+                or not near_copy(text, getattr(node, "description", ""))):
+            continue
+        expiration = getattr(node, "expiration", None)
+        if isinstance(expiration, datetime.datetime):
+            node.expiration = now + (expiration - created)
+        node.created = node.last_accessed = now
+        try:
+            node.poignancy = max(node.poignancy, min(poignancy, REPEAT_POIGNANCY_CAP))
+        except TypeError:
+            pass
+        return True
+    return False
 
 
 def when_phrase(created, now):

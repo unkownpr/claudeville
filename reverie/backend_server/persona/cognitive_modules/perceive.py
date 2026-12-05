@@ -14,7 +14,7 @@ import math
 import re
 from operator import itemgetter
 
-from persona.turkce import fold
+from persona.turkce import fold, is_idle
 
 
 # Poignancy (1-10) from the situation, no model call (WP22). Formula:
@@ -89,7 +89,7 @@ def generate_poig_score(persona, event_type, description, s=None, p=None, o=None
             score += PERSON - 1 + (KNOWN if _knows(persona, who) else 0)
         score += (MONEY if _paid_now(persona) else 0) + _mood_bonus(persona)
         return max(1, min(10, score))
-    if "is idle" in description:
+    if is_idle(description):
         return IDLE
     score = BASE_EVENT
     subject = str(s or "")
