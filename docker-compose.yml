@@ -1,7 +1,10 @@
 services:
   claudeville:
     build: .
-    env_file: .env
+    # Optional so the test gates run in a fresh checkout without credentials
+    env_file:
+      - path: .env
+        required: false
     environment:
       CLAUDEVILLE_MODEL: ${CLAUDEVILLE_MODEL:-sonnet}
       CLAUDEVILLE_BUDGET_USD: ${CLAUDEVILLE_BUDGET_USD:-1}
