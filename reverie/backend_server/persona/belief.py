@@ -1,0 +1,183 @@
+"""Belief (WP23): what a resident saw themselves, who told them the rest, and how much they
+believe it. Leaf module: depends only on recall and turkce, no model call, no I/O.
+
+A heard thing is a thought node whose `source` is the teller and whose `certainty` (0..1) is the
+resident's belief: trust in the teller, lowered when the teller only passed it on, raised when a
+second independent source says the same. Whether a heard thing is true is the model's business
+(it sees the label and the note); nothing here compares meanings.
+"""
+
+import datetime
+import re
+
+from persona import recall
+from persona.turkce import fold, low
+
+VISITOR = "Ziyaretçi"
+RELAY_FACTOR = 0.8
+TRUST_SLOPE = 0.85  # limbic trust -1..1 -> 0..1: trust 0.3 reads as "inanıyorsun", -0.1 as unsure
+BELIEVE_AT = 0.75
+MAYBE_AT = 0.45
+HEARD_MAX_CHARS = 160
+HEARD_KEEP_DAYS = 30
+HEARD_POIGNANCY = 4
+MAX_HEARD_PER_TALK = 2
+
+# What may follow a first name: Turkish case/possessive endings, folded (ı->i, ü->u).
+_SUFFIXES = {"", "in", "un", "nin", "nun", "e", "a", "ye", "ya", "i", "u", "yi", "yu", "de", "da",
+             "te", "ta", "den", "dan", "ten", "tan", "le", "la", "yle", "yla", "ler", "lar"}
+# Loanword names whose final "l" is palatal, so they take front-vowel endings (Kemal'den)
+_FRONT_NAMES = {"kemal", "cemal", "nihal", "kamal", "helal"}
+_WORD = re.compile(r"[^\W_]+")
+
+
+def _clamp01(x):
+    return min(max(float(x), 0.0), 1.0)
+
+
+def certainty_from_trust(trust):
+    """Belief in a teller from limbic trust (-1..1); 0.5 when there is no relationship."""
+    try:
+        return _clamp01(0.5 + TRUST_SLOPE * float(trust))
+    except (TypeError, ValueError):
+        return 0.5
+
+
+def relay(certainty_of_teller, trust_in_teller):
+    """Belief in news the teller only passed on: the smaller of the two, times 0.8."""
+    return _clamp01(min(float(certainty_of_teller), float(trust_in_teller)) * RELAY_FACTOR)
+
+
+def confirm(old, new):
+    """A second, independent source for the same thing: belief rises, never past 1."""
+    return _clamp01(1 - (1 - float(old)) * (1 - float(new)))
+
+
+def _ablative(name):
+    """'Kemal' -> "Kemal'den", 'Hasan' -> "Hasan'dan", 'Halit' -> "Halit'ten"."""
+    first = (name or "").split()[0] if (name or "").split() else ""
+    if not first:
+        return ""
+    word = low(first)
+    vowel = next((c for c in reversed(word) if c in "aeıioöuü"), "e")
+    hard = word[-1] in "çfhkpsşt"
+    back = vowel in "aıou" and word not in _FRONT_NAMES
+    return f"{first}'{'t' if hard else 'd'}{'a' if back else 'e'}n"
+
+
+def label(source, certainty):
+    """'Kemal'den duydun, pek emin değilsin'; '' for what the resident saw themselves."""
+    if not source:
+        return ""
+    try:
+        c = float(certainty)
+    except (TypeError, ValueError):
+        c = 0.5
+    how = "inanıyorsun" if c >= BELIEVE_AT else "doğru olabilir" if c >= MAYBE_AT \
+        else "pek emin değilsin"
+    return f"{_ablative(str(source))} duydun, {how}"
+
+
+def relation_phrase(affection, trust, resentment):
+    """The bond in words, no numbers ('yakınsın, sözüne güvenirsin'); '' when it is neutral.
+
+    Thresholds follow limbic's real range: affection 0..1 (a few warm talks give ~0.2), trust
+    -1..1 (a few give ~0.15), resentment 0..1 (one insult ~0.3)."""
+    try:
+        aff, tr, res = float(affection or 0), float(trust or 0), float(resentment or 0)
+    except (TypeError, ValueError):
+        return ""
+    parts = []
+    if aff >= 0.5:
+        parts.append("çok yakınsın")
+    elif aff >= 0.2:
+        parts.append("yakınsın")
+    elif aff < 0.1 and (tr <= -0.1 or res >= 0.2):
+        parts.append("aranız soğuk")
+    if tr >= 0.3:
+        parts.append("sözüne güvenirsin")
+    elif tr <= -0.1:
+        parts.append("sözüne pek güvenmezsin")
+    if res >= 0.2:
+        parts.append("ona kırgınsın")
+    return ", ".join(parts)
+
+
+def mentions(text, names):
+    """The names (full registry names) the text talks about, in order of appearance: the first
+    name, alone or with a case ending ("Cemal", "Cemal'in", "cemale"), compared with turkce.fold."""
+    words = _WORD.findall(fold(text or ""))
+    found = {}
+    for name in names:
+        first = fold(str(name).split()[0]) if str(name).split() else ""
+        if not first:
+            continue
+        for i, w in enumerate(words):
+            if w.startswith(first) and w[len(first):] in _SUFFIXES:
+                found.setdefault(name, i)
+                break
+    return sorted(found, key=found.get)
+
+
+def _cut(text):
+    text = " ".join(str(text).split())
+    return text if len(text) <= HEARD_MAX_CHARS else text[:HEARD_MAX_CHARS - 3].rstrip() + "..."
+
+
+def _heard_about(persona, about):
+    return [n for n in recall.all_nodes(persona)
+            if getattr(n, "source", None) and fold(getattr(n, "subject", "") or "") == fold(about)]
+
+
+def hear(persona, teller, text, about, trust, personas):
+    """Take in one line a teller said about someone who was not there. A new sourced thought,
+    or None: the same thing from the same teller, from oneself, or told back is nothing new;
+    from another source it only raises the belief in the node already there (confirm).
+
+    trust: belief in the teller (certainty_from_trust). personas: name -> persona, to see
+    whether the teller had it second hand (then relay)."""
+    text = _cut(text)
+    me = getattr(getattr(persona, "scratch", None), "name", None) or getattr(persona, "name", "")
+    told = _heard_about(personas.get(teller), about) if personas.get(teller) else []
+    if told and told[0].source == me:
+        return None  # my own tale coming back
+    new = relay(told[0].certainty, trust) if told else trust
+    probe = type("Probe", (), {"description": text, "filling": []})()
+    key = recall.content_key(probe)
+    same = [n for n in recall.all_nodes(persona)
+            if fold(getattr(n, "subject", "") or "") == fold(about) and recall.content_key(n) == key]
+    if same:
+        if all(n.source and n.source != teller for n in same):
+            same[0].certainty = confirm(same[0].certainty, new)
+        return None  # known first hand, or already told by this teller
+    now = persona.scratch.curr_time
+    first = str(about).split()[0] if str(about).split() else str(about)
+    return persona.a_mem.add_thought(
+        created=now, expiration=now + datetime.timedelta(days=HEARD_KEEP_DAYS),
+        s=about, p="hakkında duyuldu", o="söylenti", description=text,
+        keywords={str(about).lower(), first.lower()}, poignancy=HEARD_POIGNANCY,
+        embedding_key=text, filling=[], source=teller, certainty=new)
+
+
+def gossip(persona, lines, participants, personas, trust_of, cap=MAX_HEARD_PER_TALK):
+    """The new sourced nodes (at most `cap`) from what the others said in a talk about a
+    resident, or the visitor, who was not in it.
+
+    lines: [speaker, line, ...]; participants: everyone in the talk (and the persona);
+    personas: name -> persona (the roster); trust_of(name): belief in that teller."""
+    me = getattr(getattr(persona, "scratch", None), "name", None) or getattr(persona, "name", "")
+    absent = [n for n in list(personas) + [VISITOR] if n not in participants and n != me]
+    made, seen = [], set()
+    for entry in lines or []:
+        if not entry or len(entry) < 2 or entry[0] == me or not isinstance(entry[1], str):
+            continue
+        for about in mentions(entry[1], absent):
+            if len(made) >= cap:
+                return made
+            if (about, fold(_cut(entry[1]))) in seen:
+                continue
+            seen.add((about, fold(_cut(entry[1]))))
+            node = hear(persona, str(entry[0]), entry[1], about, trust_of(str(entry[0])), personas)
+            if node is not None:
+                made.append(node)
+    return made

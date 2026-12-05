@@ -35,7 +35,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
-from persona import emotions, money, needs, places, recall, visitor
+from persona import belief, emotions, money, needs, places, recall, visitor
 from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
 
@@ -1176,6 +1176,8 @@ def build_step_prompt(
                + tuple(_company_lines(persona, {n for n, *_ in nearby_personas or []}
                                       | set(getattr(persona, "_in_room", None) or [])
                                       | set(getattr(persona, "_in_sight", None) or [])))
+               + tuple(_relation_lines(persona, [n for n, *_ in nearby_personas or []]
+                                       + [e[0] for e in conversation_context or [] if e]))
                + tuple(_recall_lines(persona, [n for n, *_ in nearby_personas or []]
                                      + [e[0] for e in conversation_context or [] if e]))
                if x]
@@ -1729,8 +1731,34 @@ def _recall_lines(persona, names) -> list[str]:
         return []
     todays = [n for n in recall.all_nodes(persona)
               if getattr(getattr(n, "created", None), "date", lambda: None)() == now.date()]
-    return ["Aklına geldi: " + local_prompt._old_line(persona, n)[2:]
-            for n in recall.pick(persona, cues, RECALL_LINES, relevant_only=True, skip=todays)]
+    picked = recall.pick(persona, cues, RECALL_LINES, relevant_only=True, skip=todays)
+    lines = ["Aklına geldi: " + local_prompt._old_line(persona, n)[2:] for n in picked]
+    if any(getattr(n, "source", None) for n in picked):
+        lines.append(local_prompt.HEARSAY_NOTE)
+    return lines
+
+
+RELATION_PEOPLE = 3
+
+
+def _relation_lines(persona, names) -> list[str]:
+    """One line on how the resident stands with the people here and the open talk's partner
+    (at most RELATION_PEOPLE; the partner first), in words from limbic's affection, trust and
+    resentment: 'Hasan: yakınsın, sözüne güvenirsin / Kemal: aranız soğuk, …'. [] when they
+    have no relationship with anyone named, or only a neutral one."""
+    s = persona.scratch
+    me = getattr(persona, "name", None) or getattr(s, "name", None)
+    people = [n for n in dict.fromkeys([getattr(s, "chatting_with", None), *names])
+              if isinstance(n, str) and n and n != me]
+    out = []
+    for who in people:
+        rel = emotions.relation(persona, who)
+        phrase = belief.relation_phrase(**rel) if rel else ""
+        if phrase:
+            out.append(f"{who.split()[0]}: {phrase}")
+        if len(out) >= RELATION_PEOPLE:
+            break
+    return ["Aranızdaki durum — " + " / ".join(out)] if out else []
 
 
 def _town_news(scratch) -> list[str]:

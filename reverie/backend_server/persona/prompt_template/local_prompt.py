@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
-from persona import diary, needs, recall
+from persona import belief, diary, needs, recall
 
 RULES_MAX_CHARS = 3000
 MEMORY_MAX_CHARS = 3000
@@ -140,6 +140,10 @@ def _talks_section(persona, count: int = 3, lines: int = 4) -> str:
 VISITOR_CUE = "Ziyaretçi"
 OLD_MEMORIES = 5
 TALK_QUOTE_CHARS = 80
+# Named once, when at least one recalled line is hearsay (WP23): a state, not a prohibition
+HEARSAY_NOTE = ("Duyduğun bir şey kendi gördüğünle uyuşmuyorsa bunu fark edersin; ona inanmak "
+                "zorunda değilsin, sorabilir ya da kendin bakabilirsin. Emin olmadığın şeyi "
+                "kesin bilgi gibi aktarmazsın.")
 
 
 def recall_cues(persona) -> list[str]:
@@ -175,7 +179,9 @@ def _old_line(persona, node) -> str:
         text = f"{who} ile konuşmuştun{said}"
     else:
         text = _s(node.description)
-    return f"- {when}: {text}" if when else f"- {text}"
+    heard = belief.label(getattr(node, "source", None), getattr(node, "certainty", 1.0))
+    head = f"{when}, {heard}" if when and heard else when or heard
+    return f"- {head}: {text}" if head else f"- {text}"
 
 
 def memory_block(persona, budget_chars: int = MEMORY_MAX_CHARS, diary_line: str = "") -> str:
@@ -209,7 +215,10 @@ def memory_block(persona, budget_chars: int = MEMORY_MAX_CHARS, diary_line: str 
               if today and getattr(getattr(n, "created", None), "date", lambda: None)() == today]
     older = recall.pick(persona, recall_cues(persona), OLD_MEMORIES, skip=todays)
     if older:
-        sections.append("ESKİ ANILAR\n" + "\n".join(_old_line(persona, n) for n in older))
+        lines = [_old_line(persona, n) for n in older]
+        if any(getattr(n, "source", None) for n in older):
+            lines.append("Not: " + HEARSAY_NOTE)
+        sections.append("ESKİ ANILAR\n" + "\n".join(lines))
     text = "\n\n".join(sections)
     if len(text) <= budget_chars:
         return text

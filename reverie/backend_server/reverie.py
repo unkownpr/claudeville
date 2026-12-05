@@ -38,7 +38,7 @@ from utils import (
 )
 from utils.file_utils import atomic_write_json
 
-from persona import emotions, money, needs, persist, places
+from persona import belief, emotions, money, needs, persist, places
 from persona.cognitive_modules import perceive
 from persona.persona import CONVERSATION_INIT_RANGE, LINE_KEEPS_TALK, Persona
 
@@ -2494,6 +2494,10 @@ class ReverieServer:
         )
 
         cli.print_info(f"  Stored conversation: {s} <-> {partner} ({num_lines} lines)")
+        # What the others said about someone who was not in the talk is hearsay (WP23)
+        belief.gossip(persona, chat_lines, set(others) | {me}, self.personas,
+                      lambda who: belief.certainty_from_trust(
+                          (emotions.relation(persona, who) or {}).get("trust")))
         # A talk that ends is a moment: if nothing is felt about it, ask once (emotions)
         emotions.note_moment(persona, " ve ".join(n.split()[0] for n in others) + " ile konuştun")
 

@@ -72,6 +72,15 @@ def describe(persona, interlocutor=None):
     return "\n".join(keep).strip()
 
 
+def relation(persona, name):
+    """limbic's (affection, trust, resentment) towards one person, or None when the persona has
+    no relationship with them (nothing is created)."""
+    rel = mind(persona).state.relationships.get(name)
+    if not isinstance(rel, dict):
+        return None
+    return {k: float(rel.get(k) or 0.0) for k in ("affection", "trust", "resentment")}
+
+
 def feel(persona, feelings, present=(), visitors=(), unsaid=None, answered=()):
     """Feed the persona's own appraisals into limbic; malformed items are skipped.
 

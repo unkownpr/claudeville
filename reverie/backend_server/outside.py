@@ -13,7 +13,7 @@ import threading
 import traceback
 import zlib
 
-from persona import almanac, money, needs, places
+from persona import almanac, belief, emotions, money, needs, places
 from persona.turkce import fold
 
 SAY_MAX = 200  # characters; longer text is refused, never cut
@@ -100,6 +100,10 @@ def _say_apply(desk, reverie, cmd):
         return
     _leave_previous(desk, reverie, name)
     inbox.append([desk.visitor["name"], text])
+    # A resident named in the visitor's word is hearsay for the one addressed (WP23)
+    belief.gossip(persona, [[belief.VISITOR, text]], {name, belief.VISITOR}, reverie.personas,
+                  lambda _: belief.certainty_from_trust(
+                      (emotions.relation(persona, belief.VISITOR) or {}).get("trust")))
     desk.feed_add({"type": "say", "name": name, "text": text})
 
 
