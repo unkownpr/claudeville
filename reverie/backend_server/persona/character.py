@@ -51,3 +51,26 @@ def breaks(text):
         if pattern.search(flat):
             return reason
     return None
+
+
+# Length against the voice card (W8d): an answer far past what the resident's own example
+# sentences run to is the model's wordiness, not the person's.
+LONG_RATIO = 3.0
+LONG_MIN_WORDS = 10  # a short answer is never "long", whatever the card
+
+
+def voice_words(voice):
+    """Mean words of the voice card's example sentences; 0 without a usable card."""
+    if not isinstance(voice, (list, tuple)):
+        return 0.0
+    counts = [len(x.split()) for x in voice if isinstance(x, str) and x.split()]
+    return sum(counts) / len(counts) if counts else 0.0
+
+
+def too_long(text, voice):
+    """True when the spoken text runs LONG_RATIO times the card's mean words (and at least
+    LONG_MIN_WORDS): the one retry the answer gets asks for a shorter one."""
+    if not isinstance(text, str):
+        return False
+    avg, words = voice_words(voice), len(text.split())
+    return avg > 0 and words >= LONG_MIN_WORDS and words >= LONG_RATIO * avg

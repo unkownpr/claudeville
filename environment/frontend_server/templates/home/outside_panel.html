@@ -81,6 +81,15 @@
           <input id="outside-at" type="time" title="Başlangıç saati">
         </div>
         <div class="pp-field">
+          <label class="pp-label" for="outside-kind">Olay türü</label>
+          <select id="outside-kind">
+            <option value="">(belirtme)</option>
+            <option value="tehlike">Tehlike</option>
+            <option value="kutlama">Kutlama</option>
+            <option value="kötü haber">Kötü haber</option>
+          </select>
+        </div>
+        <div class="pp-field">
           <label class="pp-label" for="outside-text">Mesaj</label>
           <input id="outside-text" maxlength="200" placeholder="Ne söylemek istersin?" autocomplete="off">
         </div>

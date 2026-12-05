@@ -134,9 +134,12 @@ The **Kasabaya gir** panel talks to the town from outside the map. You carry a w
 - **Para ver**: give a whole number of TL to a resident; it leaves your wallet and goes into theirs.
 - **Sipariş**: order a meal, a snack, a drink or a purchase at a counter or table venue. You pay the
   venue's price; at a counter it goes to the owner.
-- **Olay duyur** / **Olay iptal**: announce a town event (up to 200 characters, an optional place and
-  time, at most two open at once). Every resident hears about it and the ones awake notice it within
-  about ten simulated minutes; cancelling takes it back.
+- **Olay duyur** / **Olay iptal**: announce a town event (up to 200 characters, an optional place,
+  time and kind: tehlike, kutlama or kötü haber; at most two open at once). Without a place it is
+  an announcement: everyone hears it and the ones awake notice it within about ten simulated
+  minutes. With a place it spreads like word of mouth: those standing there see it, the others hear
+  it later, nearest first and "from" someone, and a kind gives a feeling (weaker when only heard).
+  Cancelling takes it back.
 
 - **Yalnız seçtiklerim görsün** (in the Olay tab, next to **Herkese duyur**): the experiment desk.
   Write a thing, an event or a note (3 to 200 characters) and choose who sees it: up to six residents by
@@ -301,7 +304,7 @@ hatırlar ve anlatana güvendikleri kadar inanır; gece günlük yazarken emin o
 o gün yaşadıklarına göre tartar. Ziyaretçinin sözü de söylentidir: tekrar etmek inancı biraz artırır
 ama tek başına tam inandırmaz. Olay sekmesindeki **Yalnız seçtiklerim görsün** ile bir şeyi yalnız
 seçtiğin sakinlere (ya da bir mekândakilere) gösterebilirsin; onlar kendi gözleriyle görmüş sayılır,
-diğerleri ancak onlardan duyar. Sakin kendini model ya da asistan olarak sunarsa o cevap reddedilir;
+diğerleri ancak onlardan duyar. Yeri olan bir olayı oradakiler görür, diğerleri uzaklığa göre gecikmeyle ve "X'ten duydun" diye öğrenir; olay türü (tehlike, kutlama, kötü haber) bir duygu verir. Konuşmada her söz bir tavırla (kabul, ertele, hayır, şaka, soğuk) gelir; kırgın olunan kişiye sıcak kabul seyrektir ve cevap sakinin ses kartından çok uzunsa bir kez kısaltması istenir (`reverie/robotik_olc.py` bunları sayar). Gün akışı tohumludur: akşam ve öğle yeri, plansız boşluk ve pazar ayrı akar. Sakin kendini model ya da asistan olarak sunarsa o cevap reddedilir;
 "yapay zeka" konusunu konuşmak serbesttir. Sakinler ara sıra hafifçe hastalanır (üşütme, mide, baş ya da bel ağrısı); hastalığı kod başlatır ve ilerletir, gören kendi gözüyle görmüş sayılır, diğerleri söylenti olarak duyar. Her sakinin haftalara yayılan 1-2 hedefi vardır (para biriktirmek, bir kişiyle görüşmek, bir yerde
 vakit geçirmek; `reverie/towns/cinarli.json`); ilerlemeyi kod ölçer, hedef yalnız ilgili olduğunda
 bağlama girer ve kartta tek satırda görünür. Bozuk cevapta tek bir tekrar dışında bunların hiçbiri ek model çağrısı yapmaz. Yerel model kapalıysa Başlat reddedilir; koşu

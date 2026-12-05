@@ -15,6 +15,11 @@ Counts (texts compared with persona.turkce.fold):
   yankı     a line of >= ECHO_MIN_WORDS words whose word set overlaps the previous speaker's line
             (same talk, other speaker) by >= ECHO_OVERLAP: |this & previous| / |this|.
   tekrar    a line the same resident already said word for word earlier in the run.
+  uzun      a line far past the resident's voice card (persona.character.too_long); the card is
+            read from <run>/personas/<name>/bootstrap_memory/scratch.json ("voice"). kelime/kart =
+            the resident's mean words per line over the card's mean words per example.
+  tavır     the settled stance of a line (persona.stance), when the run recorded one: kabul, ertele,
+            hayır, şaka, soğuk; TAVIR line = counts and the share of lines that are not a plain kabul.
 Last line: ROBOTIK: <rate>%
 """
 
@@ -25,6 +30,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "backend_server"))
+from persona import character, stance  # noqa: E402
 from persona.turkce import fold  # noqa: E402
 
 # Folded regexes (no Turkish letters): phrases a service assistant says, not a townsperson.
@@ -48,19 +54,21 @@ def _words(folded):
 
 
 def _blank():
-    return {"lines": 0, "robotic_lines": 0, "hits": 0, "echo": 0, "repeat": 0}
+    return {"lines": 0, "robotic_lines": 0, "hits": 0, "echo": 0, "repeat": 0, "long": 0,
+            "words": 0, "stances": {}}
 
 
-def analyze(talks):
-    """talks: list of talks, each a list of (speaker, text). Returns {"per": {name: counts},
-    "total": counts}."""
-    per, total, said = {}, _blank(), {}
+def analyze(talks, voices=None):
+    """talks: list of talks, each a list of (speaker, text) or (speaker, text, stance). voices:
+    {name: voice card} for the length counts. Returns {"per": {name: counts}, "total": counts}."""
+    per, total, said, voices = {}, _blank(), {}, voices or {}
     for talk in talks:
         prev = None  # (speaker, word set) of the line before
-        for speaker, text in talk:
+        for speaker, text, *rest in talk:
             folded = fold(" ".join(str(text).split()))
             words = _words(folded)
             row = per.setdefault(speaker, _blank())
+            long_line = character.too_long(str(text), voices.get(speaker))
             hits = sum(len(re.findall(p, folded)) for p in ROBOTIC)
             echo = bool(prev and prev[0] != speaker and len(words) >= ECHO_MIN_WORDS
                         and len(words & prev[1]) / len(words) >= ECHO_OVERLAP)
@@ -72,6 +80,10 @@ def analyze(talks):
                 acc["robotic_lines"] += bool(hits)
                 acc["echo"] += echo
                 acc["repeat"] += repeat
+                acc["long"] += long_line
+                acc["words"] += len(str(text).split())
+                if rest and rest[0] in stance.STANCES:
+                    acc["stances"][rest[0]] = acc["stances"].get(rest[0], 0) + 1
             prev = (speaker, words)
     return {"per": per, "total": total}
 
@@ -94,24 +106,58 @@ def load_talks(path):
                     order.append(key)
                 for ln in rec.get("lines") or []:
                     if ln.get("speaker") and ln.get("text"):
-                        talks[key].append((ln["speaker"], ln["text"]))
+                        talks[key].append((ln["speaker"], ln["text"], ln.get("stance")))
     except OSError:
         return []
     return [talks[k] for k in order if talks[k]]
+
+
+def load_voices(path):
+    """{name: voice card} from the run's persona folders; {} when there are none."""
+    root = os.path.join(path if os.path.isdir(path) else os.path.dirname(path), "personas")
+    voices = {}
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return voices
+    for name in names:
+        try:
+            with open(os.path.join(root, name, "bootstrap_memory", "scratch.json"),
+                      encoding="utf-8") as f:
+                voice = json.load(f).get("voice")
+        except (OSError, ValueError):
+            continue
+        if voice:
+            voices[name] = voice
+    return voices
 
 
 def _rate(row):
     return 100.0 * row["robotic_lines"] / row["lines"] if row["lines"] else 0.0
 
 
-def render(result):
+def _ratio(row, voice):
+    """Mean words per line over the card's mean words per example; '-' without a card."""
+    avg = character.voice_words(voice)
+    return f"{row['words'] / row['lines'] / avg:.1f}" if avg and row["lines"] else "-"
+
+
+def render(result, voices=None):
+    voices = voices or {}
     rows = sorted(result["per"].items())
     width = max([len("sakin")] + [len(n) for n, _ in rows] + [len("TOPLAM")])
-    head = f"{'sakin':<{width}}  {'satır':>6} {'robotik':>8} {'kalıp':>6} {'oran%':>6} {'yankı':>6} {'tekrar':>7}"
+    head = (f"{'sakin':<{width}}  {'satır':>6} {'robotik':>8} {'kalıp':>6} {'oran%':>6} {'yankı':>6} "
+            f"{'tekrar':>7} {'uzun':>5} {'kelime/kart':>12}")
     out = [head]
     for name, r in rows + [("TOPLAM", result["total"])]:
         out.append(f"{name:<{width}}  {r['lines']:>6} {r['robotic_lines']:>8} {r['hits']:>6} "
-                   f"{_rate(r):>6.1f} {r['echo']:>6} {r['repeat']:>7}")
+                   f"{_rate(r):>6.1f} {r['echo']:>6} {r['repeat']:>7} {r['long']:>5} "
+                   f"{_ratio(r, voices.get(name)) if name != 'TOPLAM' else '-':>12}")
+    seen = result["total"]["stances"]
+    if seen:
+        plain = seen.get("kabul", 0)
+        out.append("TAVIR: " + ", ".join(f"{k} {seen[k]}" for k in stance.STANCES if k in seen)
+                   + f" (kabul dışı {100.0 * (sum(seen.values()) - plain) / sum(seen.values()):.0f}%)")
     out.append(f"ROBOTIK: {_rate(result['total']):.1f}%")
     return "\n".join(out)
 
@@ -124,7 +170,8 @@ def main(argv=None):
     if not talks:
         print(f"veri yok: {args.path} içinde konuşma satırı bulunamadı (conversations.jsonl)")
         return 1
-    print(render(analyze(talks)))
+    voices = load_voices(args.path)
+    print(render(analyze(talks, voices), voices))
     return 0
 
 

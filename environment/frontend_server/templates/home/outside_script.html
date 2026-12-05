@@ -24,7 +24,7 @@
 		say: ["name", "text"],
 		give: ["name", "amount"],
 		order: ["place", "item"],
-		event: ["text", "place", "at"],
+		event: ["text", "place", "at", "kind"],
 		event_cancel: ["event"]
 	};
 	// ...and its placeholder
@@ -183,7 +183,7 @@
 	function updateFields() {
 		const action = $("outside-action").value;
 		const need = FIELDS[action] || [];
-		for (const f of ["name", "place", "item", "event", "amount", "at", "text"]) {
+		for (const f of ["name", "place", "item", "event", "amount", "at", "kind", "text"]) {
 			const el = $("outside-" + f);
 			// the whole labelled field goes, not just the control
 			const box = el.closest(".pp-field") || el;
@@ -504,6 +504,7 @@
 			Object.assign(cmd, { text });
 			if ($("outside-place").value) cmd.place = $("outside-place").value;
 			if ($("outside-at").value) cmd.at = $("outside-at").value;
+			if ($("outside-kind").value) cmd.kind = $("outside-kind").value;
 		} else {
 			const id = $("outside-event").value;
 			if (!id) return;
