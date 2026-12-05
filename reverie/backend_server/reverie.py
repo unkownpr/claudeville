@@ -735,7 +735,7 @@ class ReverieServer:
                     "items": desk.feed_after(after),
                     "last": desk.last,
                     "visitor": desk.visitor,
-                    "events": desk.events,
+                    "events": desk.public_events(),
                     "places": sorted(sectors),
                     "shops": sorted(n for n, v in sectors.items() if v.get("shop")),
                     "stats": claude_structure.llm_stats(),
