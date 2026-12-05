@@ -123,3 +123,4 @@ ENV/
 # Docker
 .env
 dreams.log
+plans/
