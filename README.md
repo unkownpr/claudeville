@@ -53,6 +53,26 @@ Rough measurement, an estimate and not a guarantee: 3 residents for about 3 simu
 `haiku` cost about $1.1. 10 residents cost roughly 3-5 times that. Costs depend on the model and on
 how the day unfolds.
 
+## Yerel model (MLX-Serve)
+
+Instead of Claude, the residents can run on a local OpenAI-compatible model through
+MLX-Serve on Apple Silicon (install `MLX-Serve.app` into `/Applications`
+and download the model once). The server runs on the host, not in Docker.
+
+1. `make yerel` starts MLX-Serve on `127.0.0.1:11234` if it is not up (log:
+   `~/.cache/claudeville/mlx-serve.log`) and waits up to 60 s.
+2. Put these in `.env` (the default provider is `claude`; see `.env.example`):
+   ```
+   CLAUDEVILLE_LLM_PROVIDER=openai
+   CLAUDEVILLE_LLM_BASE_URL=http://host.docker.internal:11234/v1
+   CLAUDEVILLE_LLM_MODEL=mlx-community/Qwen3.5-9B-4bit
+   CLAUDEVILLE_LLM_CTX=16384
+   CLAUDEVILLE_LLM_CONCURRENCY=4
+   ```
+3. `make llm-olc` probes the server (model present, context length, one structured warm-up call).
+   Expect a single call to take about 2 s on the measured machine; much slower means the model is
+   swapping or the context is too large.
+
 ## CLI mode
 
 `CLAUDEVILLE_SERVE=0 docker compose run --rm --service-ports claudeville` starts the terminal menu
@@ -76,6 +96,11 @@ make qa     # full gate: syntax, ruff, tests
 
 The web UI binds to `127.0.0.1` only (`docker-compose.yml`). It has no authentication and spends
 your Claude budget, so do not expose it to the internet.
+
+## Attribution
+
+Tiles and characters come from the "Cute RPG World" pack by PixyMoon. Its license requires
+attribution to the author (PixyMoon) and the pack name.
 
 ## License
 

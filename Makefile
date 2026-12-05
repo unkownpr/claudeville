@@ -1,9 +1,26 @@
 # olc: hızlı ölçüm (≤30 sn). qa: tam kapı. Hepsi Docker içinde.
 SHELL := /bin/bash
 RUN := docker compose run --rm -T --no-deps claudeville
-PY_CHANGED = $(shell { git diff --name-only HEAD -- '*.py'; git ls-files -o --exclude-standard -- '*.py'; } | sort -u)
+PY_CHANGED = $(shell { git diff --name-only HEAD -- '*.py'; git ls-files -o --exclude-standard -- '*.py'; } | sort -u | while read -r f; do [ -f "$$f" ] && echo "$$f"; done)
 
-.PHONY: olc qa test replay
+.PHONY: olc qa test replay yerel llm-olc
+
+# yerel: host-side MLX-Serve (OpenAI-compatible, port 11234). Checks, else starts it
+# in the background (log: ~/.cache/claudeville/mlx-serve.log) and waits up to 60 s.
+MLX_BIN ?= /Applications/MLX-Serve.app/Contents/MacOS/mlx-serve
+MLX_URL ?= http://127.0.0.1:11234/v1/models
+yerel:
+	@if curl -fs --max-time 3 $(MLX_URL) >/dev/null 2>&1; then echo "MLX-Serve açık"; exit 0; fi; \
+	if [ ! -x "$(MLX_BIN)" ]; then echo "MLX-Serve bulunamadı: $(MLX_BIN) (uygulamayı /Applications'a kur)"; exit 1; fi; \
+	mkdir -p $$HOME/.cache/claudeville; \
+	nohup "$(MLX_BIN)" serve --host 127.0.0.1 --port 11234 >$$HOME/.cache/claudeville/mlx-serve.log 2>&1 & \
+	for i in $$(seq 1 60); do \
+	  if curl -fs --max-time 2 $(MLX_URL) >/dev/null 2>&1; then echo "MLX-Serve açık"; exit 0; fi; sleep 1; \
+	done; \
+	echo "MLX-Serve 60 sn içinde hazır olmadı; log: $$HOME/.cache/claudeville/mlx-serve.log"; exit 1
+
+llm-olc:
+	@$(RUN) python reverie/llm_olc.py probe
 
 # replay: Django + reverie/replay_backend.py (recorded steps, no Claude) in a
 # detached container. Run dir must be under environment/frontend_server/storage/runs.
@@ -16,6 +33,7 @@ REPLAY_START ?= 1170
 # Slow step production like real Claude steps: REPLAY_ARGS="--loop --sim-delay 0.6"
 REPLAY_ARGS ?= --loop
 replay:
+	@[ -d "environment/frontend_server/storage/runs/$(REPLAY_RUN)" ] || { echo "replay: kayıtlı koşu yok: environment/frontend_server/storage/runs/$(REPLAY_RUN) (REPLAY_RUN=<dizin> ver)"; exit 1; }
 	@docker compose -p $(REPLAY_PROJECT) run --rm -d --no-deps --name $(REPLAY_NAME) \
 	  --publish 127.0.0.1:$(REPLAY_PORT):8000 claudeville sh -c 'cd environment/frontend_server && \
 	  python manage.py migrate --run-syncdb >/dev/null 2>&1; \
@@ -36,5 +54,5 @@ test:
 qa:
 	@set -eo pipefail; \
 	$(RUN) sh -c 'python -m compileall -q reverie environment/frontend_server >/dev/null && ruff check --quiet reverie environment/frontend_server/translator && \
-	  cd reverie/backend_server && { python -m unittest discover -s tests -t . >/tmp/qa.log 2>&1; rc=$$?; tail -4 /tmp/qa.log; exit $$rc; }'; \
+	  cd reverie/backend_server && { python -m unittest discover -s tests -t . >/tmp/qa.log 2>&1; rc=$$?; tail -4 /tmp/qa.log; grep -E "^(FAIL|ERROR):" /tmp/qa.log || true; exit $$rc; }'; \
 	echo "QA: GEÇTİ"

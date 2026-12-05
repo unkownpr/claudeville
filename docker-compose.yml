@@ -7,7 +7,15 @@ services:
       CLAUDEVILLE_BUDGET_USD: ${CLAUDEVILLE_BUDGET_USD:-1}
       # Ceiling for the spend limit typed into the start panel
       CLAUDEVILLE_BUDGET_MAX_USD: ${CLAUDEVILLE_BUDGET_MAX_USD:-20}
+      # Local model (OpenAI-compatible, e.g. MLX-Serve). Default provider stays claude.
+      CLAUDEVILLE_LLM_PROVIDER: ${CLAUDEVILLE_LLM_PROVIDER:-claude}
+      CLAUDEVILLE_LLM_BASE_URL: ${CLAUDEVILLE_LLM_BASE_URL:-http://host.docker.internal:11234/v1}
+      CLAUDEVILLE_LLM_MODEL: ${CLAUDEVILLE_LLM_MODEL:-mlx-community/Qwen3.5-9B-4bit}
+      CLAUDEVILLE_LLM_CTX: ${CLAUDEVILLE_LLM_CTX:-16384}
+      CLAUDEVILLE_LLM_CONCURRENCY: ${CLAUDEVILLE_LLM_CONCURRENCY:-4}
       PYTHONUNBUFFERED: "1"
+    # Flow style on purpose: tests count block-style `- "` lines as ports.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     # Web mode by default: no CLI menu, no Claude call before Başlat on the
     # page. CLAUDEVILLE_SERVE=0 brings back the terminal CLI (needs a tty).
     command:
