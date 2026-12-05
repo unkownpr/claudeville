@@ -1,0 +1,16 @@
+{
+  "fork_sim_code": "base_cinarli_n6",
+  "start_date": "December 7, 2026",
+  "curr_time": "December 7, 2026, 05:00:00",
+  "sec_per_step": 10,
+  "maze_name": "cinarli",
+  "persona_names": [
+    "Hasan Y\u0131lmaz",
+    "Recep \u015een",
+    "Cemal Ayd\u0131n",
+    "Zehra Erdem",
+    "Halil Korkmaz",
+    "Burak Y\u0131ld\u0131r\u0131m"
+  ],
+  "step": 0
+}

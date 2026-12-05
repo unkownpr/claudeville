@@ -1,0 +1,119 @@
+{
+  "\u00c7\u0131narl\u0131": {
+    "Kayalar\u0131n dairesi": {
+      "banyo": [
+        "du\u015f",
+        "lavabo",
+        "tuvalet"
+      ],
+      "ana oda": [
+        "yatak",
+        "buzdolab\u0131",
+        "ocak",
+        "evye",
+        "bilgisayar masas\u0131",
+        "dolap"
+      ]
+    },
+    "G\u00fcl Lokanta": {
+      "birinci banyo": [
+        "du\u015f",
+        "tuvalet",
+        "lavabo"
+      ],
+      "ikinci banyo": [
+        "du\u015f",
+        "tuvalet",
+        "lavabo"
+      ],
+      "\u00fc\u00e7\u00fcnc\u00fc banyo": [
+        "lavabo",
+        "tuvalet",
+        "du\u015f"
+      ],
+      "lokanta mutfa\u011f\u0131": [
+        "buzdolab\u0131",
+        "ekmek k\u0131zartma makinesi",
+        "evye",
+        "ocak"
+      ],
+      "lokanta salonu": [
+        "salon masas\u0131",
+        "koltuk"
+      ],
+      "d\u00f6rd\u00fcnc\u00fc banyo": [
+        "tuvalet",
+        "lavabo",
+        "du\u015f"
+      ],
+      "be\u015finci banyo": [
+        "tuvalet",
+        "lavabo",
+        "du\u015f"
+      ]
+    },
+    "Has F\u0131r\u0131n": {
+      "f\u0131r\u0131n salonu": [
+        "buzdolab\u0131",
+        "ocak",
+        "evye",
+        "f\u0131r\u0131n tezg\u00e2h\u0131n\u0131n arkas\u0131",
+        "f\u0131r\u0131n oturma yeri",
+        "piyano"
+      ],
+      "f\u0131r\u0131n tuvaleti": [
+        "tuvalet"
+      ]
+    },
+    "\u00c7\u0131narl\u0131 Okulu": {
+      "s\u0131n\u0131f": [
+        "kara tahta",
+        "\u00f6\u011frenci s\u0131ras\u0131",
+        "k\u00fcrs\u00fc"
+      ],
+      "k\u00fct\u00fcphane": [
+        "k\u00fct\u00fcphane koltu\u011fu",
+        "kitapl\u0131k",
+        "k\u00fct\u00fcphane masas\u0131"
+      ],
+      "koridor": []
+    },
+    "\u00c7\u0131naralt\u0131 K\u0131raathane": {
+      "k\u0131raathane salonu": [
+        "buzdolab\u0131",
+        "k\u0131raathane tezg\u00e2h\u0131n\u0131n arkas\u0131",
+        "evye",
+        "ocak",
+        "k\u0131raathane oturma yeri",
+        "raf",
+        "mikrofon"
+      ]
+    },
+    "Arasta": {
+      "meydan": [
+        "meydan bah\u00e7esi"
+      ]
+    },
+    "\u00d6z Nalbur": {
+      "nalbur d\u00fckk\u00e2n\u0131": [
+        "nalbur raf\u0131",
+        "nalbur tezg\u00e2h\u0131n\u0131n arkas\u0131",
+        "nalbur tezg\u00e2h\u0131"
+      ]
+    },
+    "\u015een Bakkal": {
+      "bakkal d\u00fckk\u00e2n\u0131": [
+        "bakkal tezg\u00e2h\u0131n\u0131n arkas\u0131",
+        "bakkal tezg\u00e2h\u0131",
+        "bakkal raf\u0131"
+      ]
+    },
+    "Ak Eczane": {
+      "eczane d\u00fckk\u00e2n\u0131": [
+        "eczane raf\u0131",
+        "eczane tezg\u00e2h\u0131n\u0131n arkas\u0131",
+        "eczane tezg\u00e2h\u0131"
+      ]
+    }
+  }
+}
