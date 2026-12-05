@@ -35,8 +35,8 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
-from persona import (belief, character, emotions, forgetting, health, heart, money, needs,
-                     places, recall, turkce, visitor, work)
+from persona import (belief, character, dayflow, emotions, forgetting, health, heart, money, needs,
+                     places, recall, stance, turkce, visitor, work)
 from persona import goals as long_goals  # (build_step_prompt has a local `goals`)
 from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
@@ -331,6 +331,10 @@ def _account_call(persona_name: str, kind: str, reply: ModelReply, ms: int,
 
 
 CHARACTER_NUDGE = "\n\nCevabını bu kişinin kendi ağzından, günlük konuşma diliyle ver."
+_STANCE_RULE = ('"stance" (with a line, optional): how you take what was said or asked - one of '
+                'kabul, ertele, hayır, şaka, soğuk. A person does not take everything the same '
+                'way: it follows your mood and how things stand with them.')
+LENGTH_NUDGE = "\n\nCevabını bu kişinin konuşma tarzına uydur: çok daha kısa söyle."
 
 
 def answer_break(kind: str, text: str) -> str | None:
@@ -346,6 +350,19 @@ def answer_break(kind: str, text: str) -> str | None:
     social = data.get("social")
     lines = [data.get("visitor_reply"), social.get("conversation_line") if isinstance(social, dict) else None]
     return next((why for why in map(character.breaks, lines) if why), None)
+
+
+def answer_long(kind: str, text: str, voice) -> str | None:
+    """A reason when a spoken part of a step answer runs far past the resident's voice card
+    (character.too_long), else None. It shares the one retry that answer_break has."""
+    if kind != "step" or not voice:
+        return None
+    data, _ = _load_json_object(text or "", [])
+    if not isinstance(data, dict):
+        return None
+    social = data.get("social")
+    lines = [data.get("visitor_reply"), social.get("conversation_line") if isinstance(social, dict) else None]
+    return "ses kartına göre çok uzun" if any(character.too_long(x, voice) for x in lines) else None
 
 
 def drop_speech(kind: str, text: str) -> str:
@@ -580,6 +597,7 @@ class SocialDecision:
     wants_to_talk: bool = False
     target: str | list[str] | None = None  # Single person or list for group/broadcast
     conversation_line: str | None = None
+    stance: str | None = None  # kabul/ertele/hayır/şaka/soğuk (persona.stance); None unnamed
 
 
 @dataclass
@@ -1024,6 +1042,9 @@ def build_initial_prompt(
     work_block = f"\n{_town_work_line(scratch)}" if town else ""
     town_frame = (f"\n{_TOWN_FRAME}" if town else "")
     doubt_frame = _TOWN_DOUBT if town else _VILLE_DOUBT
+    # Only the town speaks with a stance (the_ville's prompt stays byte for byte)
+    stance_json = ',\n    "stance": null' if town else ""
+    stance_rule = _STANCE_RULE + "\n" if town else ""
     names_rule = (
         "Keep \"event\" and every place name in English exactly as written on the town's\n"
         "signs, because that is how those places are officially named."
@@ -1126,7 +1147,7 @@ do next, what you say and what goes through your mind:
   "social": {{
     "wants_to_talk": false,
     "target": null,
-    "conversation_line": null
+    "conversation_line": null{stance_json}
   }},
   "thoughts": [],
   "feelings": []
@@ -1190,7 +1211,7 @@ Examples:
 - Multiple people: "target": ["Alice", "Bob", "Charlie"], "conversation_line": "Good morning everyone! Let's get started."
 
 The conversation_line is ACTUAL DIALOGUE that will be shown as a speech bubble.
-
+{stance_rule}
 NATURAL CONVERSATION FLOW:
 - Speak when you have something to say, stay silent when you don't
 - If you're done talking, simply don't provide a conversation_line - no explicit "end" needed
@@ -2060,6 +2081,8 @@ def build_day_planning_prompt(persona: Persona, date_str: str) -> str:
     work_block = f"\n{_town_work_line(scratch)}" if town else ""
     aim = long_goals.plan_line(persona)
     aim = f"\n{aim}" if aim else ""
+    flow = dayflow.plan_line(scratch)
+    aim += f"\n{flow}" if flow else ""
     return f"""You are {name}, a {age}-year-old real person living in {town or "Smallville"}.
 
 === WHO YOU ARE ===
@@ -2488,7 +2511,10 @@ def parse_step_response(
         wants_to_talk=_as_bool(social_data.get("wants_to_talk"), co, "wants_to_talk"),
         target=social_data.get("target"),
         conversation_line=social_data.get("conversation_line"),
+        stance=stance.parse(social_data.get("stance")),
     )
+    if social_data.get("stance") is not None and result.social.stance is None:
+        _coerced(co, "stance_unknown")
 
     # The visitor's answer is its own field, never `social`; unusable (too long) is None
     if data.get("visitor_reply") is not None:
@@ -2620,17 +2646,22 @@ class UnifiedPersonaClient:
         # An answer in assistant mode is unusable (WP27): one more try, then the speech is
         # dropped (the resident stays silent), never the step
         why = None if reply.error else answer_break(kind, reply.text)
-        if why:
-            parse_coercions["character_break"] += 1
+        # ... and an answer far longer than the voice card is the same one retry, not a second
+        long_ = None if reply.error or why else answer_long(
+            kind, reply.text, getattr(getattr(self.persona, "scratch", None), "voice", None))
+        if why or long_:
+            parse_coercions["character_break" if why else "voice_long"] += 1
             first = reply
-            reply = await self._one_call(prompt + CHARACTER_NUDGE, timeout, kind, schema,
-                                         broke=why)
+            reply = await self._one_call(prompt + (CHARACTER_NUDGE if why else LENGTH_NUDGE),
+                                         timeout, kind, schema, broke=why or long_)
             if reply.error:
                 # The retry failed (timeout ...): the first answer is valid but for its speech,
-                # so the step is kept with the speech dropped; the failed retry is counted in
-                # the call log and the outage streak, but it does not lose the step
+                # so the step is kept with the speech dropped (too long: kept as it is); the
+                # failed retry is counted in the call log and the outage streak, but it does
+                # not lose the step
                 reply = first
-                reply.text = drop_speech(kind, reply.text)
+                if why:
+                    reply.text = drop_speech(kind, reply.text)
                 self.last_error = None
             elif answer_break(kind, reply.text):
                 parse_coercions["character_break"] += 1

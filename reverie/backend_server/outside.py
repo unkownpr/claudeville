@@ -15,7 +15,7 @@ import traceback
 import unicodedata
 import zlib
 
-from persona import almanac, belief, emotions, health, heart, money, needs, places
+from persona import almanac, belief, emotions, health, heart, money, needs, places, spread
 from persona.turkce import fold
 
 SAY_MAX = 200  # characters; longer text is refused, never cut
@@ -244,6 +244,8 @@ def _event_check(desk, cmd):
         return Reply(False, "Böyle bir yer yok.")
     if at is not None and (not isinstance(at, str) or _hhmm(at) is None):
         return Reply(False, "Saat SS:DD biçiminde olmalı.")
+    if cmd.get("kind") is not None and cmd["kind"] not in spread.KINDS:
+        return Reply(False, "Olay türü: " + ", ".join(spread.KINDS) + ".")
     if len(desk.events) + desk.queued("event") >= EVENTS_OPEN_MAX:
         return Reply(False, f"En çok {EVENTS_OPEN_MAX} açık olay olabilir; birini iptal et.", 409)
     return Reply(True, "Olay duyuruldu.")
@@ -265,8 +267,11 @@ def _event_apply(desk, reverie, cmd):
     at = cmd.get("at") or now.strftime("%H:%M")
     place = _event_place(cmd.get("place")) if cmd.get("place") is not None else None
     event = {"id": desk.next_event_id(), "text": cmd["text"].strip(), "place": place, "at": at}
+    if cmd.get("kind") is not None:
+        event["kind"] = cmd["kind"]
     item = desk.feed_add({"type": "event", **event})
-    desk.events.append({**event, "start": _event_start(now, at), "woken": False})
+    start = _event_start(now, at)
+    desk.events.append({**event, "start": start, "woken": False, "notice": now < start})
     return item
 
 
@@ -293,27 +298,118 @@ def _due_minutes(name):
     return zlib.crc32(name.encode("utf-8")) % (DUE_SPREAD + 1)
 
 
+def _place_tiles(reverie, place):
+    """The map tiles of a sector; empty without a map."""
+    keys = getattr(getattr(reverie, "maze", None), "address_tiles", None) or {}
+    return {t for k, tiles in keys.items() if k.count(":") == 1
+            and fold(k.split(":")[1]) == fold(place) for t in tiles}
+
+
+def _spread_plan(reverie, event):
+    """Who learns of an event at a place, when and from whom (persona.spread.plan); None when
+    the event has no place or the place or the residents are not on a map (all hear it at
+    once, as for an announcement to the whole town)."""
+    tiles = _place_tiles(reverie, event.get("place")) if event.get("place") else set()
+    roster = getattr(reverie, "personas", None) or {}
+    where = {n: tuple(t) for n, t in (getattr(reverie, "personas_tile", None) or {}).items()
+             if n in roster}
+    if not tiles or not where:
+        return None
+    here = [n for n, p in roster.items()
+            if fold(_sector_now(reverie, p) or "") == fold(event["place"])]
+    return spread.plan(event["start"], tiles, where, here)
+
+
+def _told(persona, line, seen, teller):
+    """The news line as this resident came by it: seen, or heard (from whom, how far believed)."""
+    if seen:
+        return f"Gördün: {line}"
+    if not teller:
+        return f"Duydun: {line}"
+    try:
+        trust = (emotions.relation(persona, teller) or {}).get("trust")
+    except (AttributeError, KeyError, TypeError):
+        trust = None
+    how = belief.label(teller, belief.relay(1.0, belief.certainty_from_trust(trust)))
+    return f"{how}: {line}"
+
+
+def _news_for(events, persona, now):
+    """The resident's town_news: an event with a plan reaches them at its time and with its
+    wording; before that only an advance notice (announced before it began) is known."""
+    out = []
+    for e in events[:EVENTS_OPEN_MAX]:
+        line = _news_line(e)
+        reach = (e.get("reach") or {}).get(persona.name)
+        if reach is None or e["start"] > now:
+            out.append(line)
+        elif reach[0] <= now:
+            out.append(_told(persona, line, reach[1], reach[2]))
+        elif e.get("notice"):
+            out.append(line)
+    return out
+
+
+def _seed_news(persona, event, seen):
+    """A feeling from the kind of event (tehlike, kutlama, kötü haber), weaker when only heard.
+    limbic scales it by the resident's temperament (heart.seed); a feeling never stops a step."""
+    kind = spread.KINDS.get(event.get("kind"))
+    if not kind or not places.active().sectors:
+        return
+    word, valence, intensity, summary = kind
+    try:
+        heart.seed(persona, f"news@{event['id']}", heart._item(
+            word, f"{summary}: {event['text']}"[:200], valence,
+            intensity * (1.0 if seen else spread.HEARD_FACTOR)))
+    except (AttributeError, TypeError, ValueError):
+        pass
+
+
 def _refresh_news(desk, reverie):
     """Every step start: each resident's town_news is the open events (derived), and an
-    event that has just started wakes each awake, idle resident once. Also each resident's
-    scratch.day_line: the date's almanac line while a town registry is active, else "". It is
-    derived, not saved (rebuilt at the first step after a load), and not an event: it never
-    wakes anyone and is not in town_news, desk.events or the feed."""
+    event that has just started wakes each awake, idle resident once. An event at a place
+    that is on the map spreads by distance (persona.spread): those in the place see it when it
+    starts, the others hear it later and nearest first, each woken when it reaches them. Also
+    each resident's scratch.day_line: the date's almanac line while a town registry is active,
+    else "". It is derived, not saved (rebuilt at the first step after a load), and not an
+    event: it never wakes anyone and is not in town_news, desk.events or the feed."""
     now = reverie.curr_time
-    lines = [_news_line(e) for e in desk.events][:EVENTS_OPEN_MAX]
     reg = places.active()
     day_line = almanac.day_line(now.date(), reg.town) if reg.sectors else ""
-    starting = [e for e in desk.events if not e["woken"] and e["start"] <= now]
+    for e in desk.events:
+        if not e["woken"] and e["start"] <= now and "reach" not in e:
+            e["reach"] = _spread_plan(reverie, e)
+            e["woke"] = set()
+    starting = [e for e in desk.events
+                if not e["woken"] and e["start"] <= now and not e["reach"]]
+    spreading = [e for e in desk.events if not e["woken"] and e.get("reach")]
     health.refresh(reverie)
     for persona in reverie.personas.values():
         s = persona.scratch
-        s.town_news = list(lines)
+        s.town_news = _news_for(desk.events, persona, now)
         s.day_line = day_line
-        if starting and not needs.is_asleep(s) and not getattr(s, "chatting_with", None):
+        awake = not needs.is_asleep(s)
+        free = awake and not getattr(s, "chatting_with", None)
+        if starting and free:
             s.town_due = max(e["start"] for e in starting) + datetime.timedelta(
                 minutes=_due_minutes(persona.name))
+        for e in starting:
+            if awake:
+                _seed_news(persona, e, False)
+        for e in spreading:
+            reach = e["reach"].get(persona.name)
+            if reach and reach[0] <= now and persona.name not in e["woke"]:
+                e["woke"].add(persona.name)
+                if awake:
+                    _seed_news(persona, e, reach[1])
+                if free:
+                    s.town_due = reach[0] + datetime.timedelta(
+                        minutes=_due_minutes(persona.name) % 3)
     for event in starting:
         event["woken"] = True
+    for event in spreading:
+        if set(event["reach"]) <= event["woke"]:
+            event["woken"] = True
 
 
 # -- show: something only the chosen residents see (WP28) ----------------------
@@ -410,7 +506,7 @@ class Desk:
         self.run_dir = str(run_dir)
         self.reverie = reverie
         self.visitor = {"name": "Ziyaretçi", "place": None, "near": None, "money": START_MONEY}
-        self.events = []  # open events: {id, text, place, at, start, woken}
+        self.events = []  # open events: {id, text, place, at, start, woken, kind, notice, reach, woke}
         self.last_talk = None  # the resident the owner spoke to last
         self._lock = threading.RLock()
         self._queue = []
@@ -437,8 +533,8 @@ class Desk:
                     continue
                 open_events[item["id"]] = {
                     "id": item["id"], "text": item["text"], "place": item.get("place"),
-                    "at": item["at"], "start": start,
-                    "woken": start <= (now or created)}
+                    "at": item["at"], "start": start, "kind": item.get("kind"),
+                    "woken": start <= (now or created), "notice": created < start}
             elif kind == "event_cancel":
                 open_events.pop(item.get("id"), None)
         self.visitor["money"] = START_MONEY - spent
@@ -494,9 +590,9 @@ class Desk:
             return stored
 
     def public_events(self):
-        """Open events for JSON: without the datetime start and the woken flag."""
-        return [{k: v for k, v in e.items() if k not in ("start", "woken")}
-                for e in self.events]
+        """Open events for JSON: what the owner announced (the rest is the Desk's own state)."""
+        return [{k: e[k] for k in ("id", "text", "place", "at", "kind") if e.get(k) is not None
+                 or k in ("place", "at")} for e in self.events]
 
     def feed_after(self, n):
         """Items with n strictly above <n>, oldest first."""

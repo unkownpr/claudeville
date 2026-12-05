@@ -1,0 +1,77 @@
+"""Day flow (W8d): small seeded departures from the fixed day, and a Sunday of its own.
+
+A leaf module (almanac and places only). No model call. Every draw is sha256(resident, date,
+key) (almanac._draw), so the same resident on the same date gets the same day in every process
+and in a test. The fallback day (persona.town_schedule) and the day-plan prompt both read it,
+so what the prompt suggests and what the code paints agree.
+
+What varies: the evening (tea house or home, a lean per resident that a day can overrule), the
+lunch place, a 20-40 minute gap with nothing planned, and on a Sunday (no shift) a later start,
+a long breakfast and a morning outside when the weather allows. Shifts, shop hours, an illness
+that keeps one home and the errand are the callers' business: this module only says what a free
+resident may do.
+"""
+
+from persona import almanac, places
+
+GAP_FROM = 14 * 60 + 30     # the plan-free gap starts between 14:30 ...
+GAP_TO = 16 * 60 + 30       # ... and 16:30, on the quarter hour
+GAP_LENGTHS = (20, 30, 40)
+TEA_LEAN = (0.7, 0.3)       # chance of the tea house this evening: even / odd sum of the name
+LUNCH_OUT = (0.75, 0.3)     # chance of eating out: work away from home / no work away
+SUNDAY_LATE_MIN = 60
+BAD_WEATHER = ("yağmurlu", "karlı")
+
+
+def _u(name, day, key):
+    return almanac._draw("flow", key, name, day.isoformat())
+
+
+def is_sunday(day) -> bool:
+    return day.weekday() == 6
+
+
+def tea_tonight(name, day) -> bool:
+    """The evening at the tea house (else at home): the name leans one way, the date decides."""
+    return _u(name, day, "tea") < TEA_LEAN[sum(map(ord, name or "")) % 2]
+
+
+def lunch_out(name, day, away) -> bool:
+    """Lunch at the diner (else at home) when the town has one open."""
+    return _u(name, day, "lunch") < LUNCH_OUT[0 if away else 1]
+
+
+def gap(name, day):
+    """(start minute, length) of the afternoon gap with nothing planned."""
+    slots = range(GAP_FROM, GAP_TO + 1, 15)
+    start = slots[int(_u(name, day, "gap-at") * len(slots))]
+    return start, GAP_LENGTHS[int(_u(name, day, "gap-len") * len(GAP_LENGTHS))]
+
+
+def walk_place(name, day, registry):
+    """The open-air sector of a Sunday morning walk; None in rain or snow or without one."""
+    if almanac.weather_of(day, registry.town)[0] in BAD_WEATHER:
+        return None
+    outdoors = sorted(s for s in registry.sectors
+                      if registry.is_outdoor(s) and not registry.is_private(s))
+    return outdoors[int(_u(name, day, "walk") * len(outdoors))] if outdoors else None
+
+
+def plan_line(scratch) -> str:
+    """One short Turkish line for the day-plan prompt; '' without a town or a date. A hint a
+    plan may follow or not: shifts, health and goals come first."""
+    now = getattr(scratch, "curr_time", None)
+    registry = places.active()
+    if not now or not registry.sectors:
+        return ""
+    day, name = now.date(), scratch.name or ""
+    start, length = gap(name, day)
+    parts = [f"{start // 60:02d}:{start % 60:02d} civarı {length} dk plansız vakit"]
+    if tea_tonight(name, day):
+        parts.append("akşam yemeğinden sonra kıraathanede çay")
+    if is_sunday(day):
+        parts.insert(0, "pazar: geç kalkıp ağır ağır kahvaltı")
+        out = walk_place(name, day, registry)
+        if out:
+            parts.append(f"sabah {out} civarında yürüyüş")
+    return "GÜNÜN AKIŞI (isteğe bağlı): " + "; ".join(parts) + "."

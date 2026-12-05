@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
-from persona import belief, diary, needs, recall
+from persona import belief, diary, needs, recall, stance
 from persona.turkce import is_idle
 
 RULES_MAX_CHARS = 3000
@@ -35,6 +35,7 @@ _KIND_RULES = {
 - Yaptığın iş sürüyorsa ve önemli bir şey değişmediyse "continuing": true yaz ve "action" alanını boş bırak.
 - Bir eylem yazıyorsan "description" üçüncü tekil kişiyle, şimdiki zamanda olur ("kahvaltı yapıyor"); asla "ben" deme.
 - Konuşmak istemiyorsan "wants_to_talk": false yaz. Yalnızca yakındaki kişilerle konuşabilirsin.
+- Bir söze nasıl karşılık verdiğini "stance" ile yaz: kabul, ertele, hayır, şaka ya da soğuk; ruh halin ve aranızdaki duruma göre.
 - Karşındaki ziyaretçiye "visitor_reply" alanıyla, en çok iki cümleyle cevap ver; ona "social" ile konuşma.""",
     "plan": """GÜNÜNÜ PLANLIYORSUN
 - Cevabın tek bir JSON nesnesi olur: uyanma saati, günün hedefleri ve süreleriyle program.
@@ -327,6 +328,7 @@ def step_schema(valid_sectors, nearby_names) -> dict:
                     "wants_to_talk": {"type": "boolean"},
                     "target": target,
                     "conversation_line": {"type": ["string", "null"]},
+                    "stance": {"type": ["string", "null"], "enum": [*stance.STANCES, None]},
                 },
                 "required": ["wants_to_talk"],
             },

@@ -2246,6 +2246,10 @@ class ReverieServer:
             with open(f"{fs_storage_runs}/{self.sim_code}/conversations.jsonl", "a",
                       encoding="utf-8") as f:
                 rec = group.record(self.curr_time if ended else None, start=group.stored)
+                for ln in rec["lines"]:  # the stance each resident settled on for their line
+                    kept = getattr(self.personas.get(ln["speaker"]), "_stances", None) or {}
+                    if kept.get(ln["text"]):
+                        ln["stance"] = kept[ln["text"]]
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             group.stored = len(group.chat)
         except OSError as e:  # side record only; never break the step

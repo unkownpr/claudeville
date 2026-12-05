@@ -118,6 +118,7 @@ UNHEARD_ASKS, UNHEARD_KEPT = 2, 100
 # Our own lines' times and addressees (Persona._said_times): a dropped held line is taken
 # back (_check_held), and "they ignored me" is weighed against the line before this step
 SAID_TIMES_KEPT = 20
+STANCES_KEPT = 40  # lines whose settled stance waits for the conversation record
 # Feeling ignored or brushed off. Run 28, 11:03:50 (hakem-kosu28 #8): Maria's "Klaus sorumu
 # duymazdan gelip kurabiyeye döndü" about a question his only line since was said with
 IGNORED_RE = re.compile(r"duymazdan gel|görmezden gel|kulak as(ma|madı)|umursama|geçiştir"
@@ -629,8 +630,8 @@ def _goes_to(name, description):
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
-from persona import (belief, character, diary, emotions, goals, heart, money, needs, reflect,
-                     visitor, work)
+from persona import (almanac, belief, character, dayflow, diary, emotions, goals, health, heart,
+                     money, needs, reflect, stance, visitor, work)
 from persona import places as town_places
 from persona import turkce
 from persona.turkce import fold as _fold
@@ -751,17 +752,22 @@ def town_schedule(scratch):
     """[[task, minutes], ...] for one day from midnight, for a resident of a town (a
     registry is active, or the job has shifts); None for anyone else (the old default).
 
-    Woken at home, shifts at the shift sector on their days, lunch, the errand at its shop,
-    an evening at the tea house or home, the night in bed."""
+    Woken at home, shifts at the shift sector on their days (none on a public holiday), lunch,
+    the errand at its shop, an evening at the tea house or home, the night in bed. Small seeded
+    departures (dayflow): the evening and the lunch place, an afternoon gap, a lazy Sunday."""
     registry = town_places.active()
     job = getattr(scratch, "job", None) or {}
     if not job.get("shifts") and not registry.sectors:
         return None
     when = scratch.curr_time or datetime.datetime(2000, 1, 3)
+    day_date, name = when.date(), scratch.name or ""
+    holiday = (when.month, when.day) in almanac.HOLIDAYS  # no shift on a public holiday (money)
     shifts = sorted(((_clock_min(s["from"]), _clock_min(s["to"]), s["at"])
                      for s in job.get("shifts") or []
-                     if when.weekday() in (s.get("days") or range(7))
+                     if when.weekday() in (s.get("days") or range(7)) and not holiday
                      and _clock_min(s["to"]) > _clock_min(s["from"])))
+    free = not shifts and (dayflow.is_sunday(day_date) or holiday)  # a day of rest
+    out = not health.stays_home(scratch)  # an ill resident stays in: no outing is painted
     home_sector = (scratch.living_area or "").split(":")[1:2]
     errand = town_errand(scratch)
     shop = _errand_place(errand) if errand else None
@@ -769,6 +775,8 @@ def town_schedule(scratch):
     wake = int(scratch.wake_up_hour if scratch.wake_up_hour is not None else 7) * 60
     if shifts:
         wake = max(0, min(wake, shifts[0][0] - 60))
+    elif free:
+        wake += dayflow.SUNDAY_LATE_MIN
     bed = 22 * 60 if wake <= 6 * 60 else 23 * 60
     if shifts:
         bed = min(max(bed, shifts[-1][1] + 60), 24 * 60 - 30)
@@ -789,7 +797,7 @@ def town_schedule(scratch):
     tea_house, diner = eating_place("kıraathane"), eating_place("lokanta")
     paint(wake, bed, "evde kendi işleri")
     paint(wake, wake + 30, "evde uyanıp hazırlanma")
-    paint(wake + 30, wake + 60, "evde kahvaltı")
+    paint(wake + 30, wake + (90 if free else 60), "evde kahvaltı")
     paint(bed - 30, bed, "evde yatmaya hazırlık")
 
     # Evening: dinner at home, then the tea house (by the name's parity) or home
@@ -797,9 +805,19 @@ def town_schedule(scratch):
     dinner = max(last_end, 19 * 60)
     paint(last_end, bed - 30, "eve dönüp dinlenme")
     paint(dinner, dinner + 60, "evde akşam yemeği")
-    if tea_house and sum(map(ord, scratch.name or "")) % 2 == 0 and dinner + 120 <= bed - 30:
+    def open_at(sector, minute):
+        """Is the shop open then (owner's shift, no holiday)? The owner is taken as there."""
+        at = datetime.datetime.combine(day_date, datetime.time()) + datetime.timedelta(minutes=minute)
+        return money.shop_open(registry.town, sector, at, present=True)
+
+    if (tea_house and out and dayflow.tea_tonight(name, day_date) and dinner + 120 <= bed - 30
+            and open_at(tea_house, dinner + 60)):
         paint(dinner + 60, dinner + 120, f"{_town_suffix(tea_house, 'in')} çay içip sohbet")
-    if not shifts and tea_house:  # a day without work: the tea house in the morning
+    walk = dayflow.walk_place(name, day_date, registry) if free and out else None
+    if walk:  # a Sunday or a holiday morning outside, weather allowing
+        paint(10 * 60 + 30, 12 * 60, f"{_town_suffix(walk, 'in')} yürüyüş, hava alma")
+    elif not shifts and tea_house and out and open_at(tea_house, 10 * 60):
+        # a day without work: the tea house in the morning
         paint(10 * 60, 12 * 60, f"{_town_suffix(tea_house, 'in')} çay içip gazete okuma")
 
     for start, end, at in shifts:
@@ -811,7 +829,9 @@ def town_schedule(scratch):
     lunch = next((m for m in range(12 * 60, 14 * 60 + 1, 15)
                   if not any(busy(x) for x in range(m, m + LUNCH_MIN))), None)
     if lunch is not None:
-        spot = f"{_town_suffix(diner, 'in')} " if diner and away else "evde "
+        eat_out = (diner and out and dayflow.lunch_out(name, day_date, away)
+                   and open_at(diner, lunch))
+        spot = f"{_town_suffix(diner, 'in')} " if eat_out else "evde "
         paint(lunch, lunch + LUNCH_MIN, f"{spot}öğle yemeği")
     else:
         inside = busy(13 * 60 + 30) or max(shifts, key=lambda s: s[1] - s[0])
@@ -836,11 +856,16 @@ def town_schedule(scratch):
         elif shifts:  # sabah, "önce", "...madan": before the first shift
             start = max(wake + 30, shifts[0][0] - 45)
         else:
-            start = wake + 60
+            start = wake + (90 if free else 60)
         # Never over a shift elsewhere: it waits until that shift is over
         while (hit := busy(start)) and hit[2] != shop:
             start = hit[1]
         paint(start, start + ERRAND_MIN, text)
+    if out:  # 20-40 minutes with nothing planned, only on minutes nothing else claimed
+        g_start, g_len = dayflow.gap(name, day_date)
+        if all(day[m] in ("evde kendi işleri", "eve dönüp dinlenme")
+               for m in range(g_start, g_start + g_len)):
+            paint(g_start, g_start + g_len, "plansız vakit, aklına eseni yapma")
     schedule = []
     for text in day:
         if schedule and schedule[-1][0] == text:
@@ -3254,6 +3279,8 @@ class Persona:
                             Used to validate social targets.
         """
         social = step_response.social
+        self._stance_now = self._settle_stance(social)
+        self._stance_text = social.conversation_line if self._stance_now else None
         self._left_conversation = None  # stored by this step's sync or never
         self._leaving_talk = self._stepping_away = False
 
@@ -3392,7 +3419,8 @@ class Persona:
                 chatting_end_time = self.scratch.curr_time + max(
                     datetime.timedelta(minutes=action.duration_minutes), LINE_KEEPS_TALK
                 )
-                if heart.talk_short(self, nearby_targets):  # a grudge: the talk ends with the line
+                if heart.talk_short(self, nearby_targets) or \
+                        self._stance_now in stance.CLOSES:  # a grudge, a no: the line ends it
                     chatting_end_time = self.scratch.curr_time + LINE_KEEPS_TALK
 
                 # Print conversation to CLI
@@ -3508,6 +3536,25 @@ class Persona:
 
         return (next_tile, action.emoji, description)
 
+    def _settle_stance(self, social):
+        """The declared stance of this answer's line, made consistent with the bond to the one
+        spoken to and the temperament (persona/stance.py); None without a line or a stance."""
+        raw = getattr(social, "stance", None)
+        if not raw or not social.conversation_line:
+            return None
+        target = social.target[0] if isinstance(social.target, list) and social.target \
+            else social.target if isinstance(social.target, str) else self.scratch.chatting_with
+        try:
+            rel = emotions.relation(self, target) if target else None
+        except (AttributeError, KeyError, TypeError):
+            rel = None
+        rel = rel or {}
+        touchy = (getattr(self.scratch, "temperament", None) or {}).get("negative_sensitivity", 1.0)
+        social.stance = stance.settle(
+            raw, float(rel.get("resentment") or 0.0), float(rel.get("affection") or 0.0),
+            float(touchy), almanac._draw("stance", self.name, target, self.scratch.curr_time))
+        return social.stance
+
     def _line(self, text, to=None):
         """Our own chat line: [speaker, line, addressee]; starts the LINE_GAP.
 
@@ -3537,6 +3584,9 @@ class Persona:
             self._said_bye_at = self.scratch.curr_time  # no second goodbye slot (_farewell_slot)
             if answered:
                 self._leaving_talk = True
+        if text and text == getattr(self, "_stance_text", None):  # for the conversation record
+            self._stances = {**dict(list((getattr(self, "_stances", None) or {}).items())[
+                -STANCES_KEPT + 1:]), text: self._stance_now}
         return [self.name, text, to] if to else [self.name, text]
 
     def _note_order(self, text):
