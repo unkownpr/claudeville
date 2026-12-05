@@ -38,6 +38,8 @@ STATE_KEYS = (
     "day_plan_pending", "player_talk", "player_tries", "player_inbox", "diary_pending",
     # what the visitor showed, waiting to be taken in (outside.py show, claude_structure)
     "sightings",
+    # illness and the body (persona/health.py)
+    "health",
     # long-term goal progress (persona/goals.py)
     "goals_state",
 )

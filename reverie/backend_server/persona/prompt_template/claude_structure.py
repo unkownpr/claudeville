@@ -35,8 +35,8 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
-from persona import (belief, character, emotions, forgetting, money, needs, places, recall,
-                     turkce, visitor, work)
+from persona import (belief, character, emotions, forgetting, health, money, needs, places,
+                     recall, turkce, visitor, work)
 from persona import goals as long_goals  # (build_step_prompt has a local `goals`)
 from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
@@ -1387,6 +1387,9 @@ def build_step_prompt(
     no_coffee = needs.night_coffee_line(scratch)
     if no_coffee:  # late and worn out: the body, not the plan (hakem-24 #1)
         body_str = f"{body_str}. {no_coffee}" if body_str else no_coffee
+    sick = health.line(scratch)
+    if sick:
+        body_str = f"{body_str}. {sick}" if body_str else sick
     money.update(scratch)
     stream = money.stream_event(scratch)
     if stream:
@@ -1419,7 +1422,7 @@ def build_step_prompt(
                + tuple(long_goals.step_lines(persona, {n for n, *_ in nearby_personas or []}
                                         | {e[0] for e in conversation_context or [] if e}))
                if x]
-    on_mind += [f"Kasabada: {n}" for n in _town_news(scratch)]
+    on_mind += [f"Kasabada: {n}" for n in _town_news(scratch)] + health.mind_lines(scratch)
     mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
                     if on_mind else "")
     today = today_so_far(persona)
@@ -2023,6 +2026,12 @@ def _town_news(scratch) -> list[str]:
     return [n for n in news if isinstance(n, str) and n][:2] if isinstance(news, list) else []
 
 
+def _health_row(scratch) -> str:
+    """The day plan's fixed health input on its own line; '' when healthy (prompt unchanged)."""
+    text = health.plan_line(scratch)
+    return f"\n{text}" if text else ""
+
+
 def build_day_planning_prompt(persona: Persona, date_str: str) -> str:
     """
     Build a prompt for daily planning - wake up time and schedule.
@@ -2060,7 +2069,7 @@ Current focus: {currently}
 
 === TODAY ===
 Today is {date_str}. Plan your day.
-{date_line(scratch)}{aim}
+{date_line(scratch)}{aim}{_health_row(scratch)}
 {news}
 Based on your lifestyle and personality, decide:
 1. What time do you wake up? (Consider: are you an early bird or night owl?)

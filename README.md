@@ -185,6 +185,21 @@ an extra field in a call the resident already makes.
 Known limits: a first name that is also a common word (Ramazan, Kadir) can be taken for a person in
 a heard sentence. How well a small local model keeps the night format has not been measured yet.
 
+## Illness
+
+Residents catch the odd cold, an upset stomach, a headache, a sore back (the old ones a flare-up of
+their aches). Code decides it, not the model: once a day each healthy resident draws against a risk
+that grows with winter, bad weather, age, exhaustion and hours spent in a room with someone who has a
+cold; the same run, resident and date always give the same draw. About one illness a week in a
+six-resident winter town, never serious, no death, no epidemic. A sick resident goes through
+*belirti, hasta, nekahet* (symptoms, ill, recovering) in whole days, tires faster, and on a
+home-bound ill day the day plan is told as a fact that work is out; the model still decides how to
+spend the day (a pharmacy is named only if the town's map has one). Whoever has the sick one in
+sight sees it first-hand ("Kendi gözünle gördün"); everyone else hears it as ordinary hearsay, and
+the one who sees is told the sick one's place is left without its owner. A visitor saying "X is ill"
+plants a belief only, it never makes X ill. The state is saved with the run; the resident card
+shows a small mark. No extra model calls (`persona/health.py`, `tests/test_health.py`).
+
 ## Long-term goals
 
 Every Çınarlı resident has one or two goals that stretch over weeks (grow the shop, save for an exam
@@ -284,7 +299,7 @@ o gün yaşadıklarına göre tartar. Ziyaretçinin sözü de söylentidir: tekr
 ama tek başına tam inandırmaz. Olay sekmesindeki **Yalnız seçtiklerim görsün** ile bir şeyi yalnız
 seçtiğin sakinlere (ya da bir mekândakilere) gösterebilirsin; onlar kendi gözleriyle görmüş sayılır,
 diğerleri ancak onlardan duyar. Sakin kendini model ya da asistan olarak sunarsa o cevap reddedilir;
-"yapay zeka" konusunu konuşmak serbesttir. Her sakinin haftalara yayılan 1-2 hedefi vardır (para biriktirmek, bir kişiyle görüşmek, bir yerde
+"yapay zeka" konusunu konuşmak serbesttir. Sakinler ara sıra hafifçe hastalanır (üşütme, mide, baş ya da bel ağrısı); hastalığı kod başlatır ve ilerletir, gören kendi gözüyle görmüş sayılır, diğerleri söylenti olarak duyar. Her sakinin haftalara yayılan 1-2 hedefi vardır (para biriktirmek, bir kişiyle görüşmek, bir yerde
 vakit geçirmek; `reverie/towns/cinarli.json`); ilerlemeyi kod ölçer, hedef yalnız ilgili olduğunda
 bağlama girer ve kartta tek satırda görünür. Bozuk cevapta tek bir tekrar dışında bunların hiçbiri ek model çağrısı yapmaz. Yerel model kapalıysa Başlat reddedilir; koşu
 ortasında kapanırsa simülasyon duraklar, model dönünce kaldığı yerden sürer. Konteyner yeniden

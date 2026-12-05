@@ -15,7 +15,7 @@ import traceback
 import unicodedata
 import zlib
 
-from persona import almanac, belief, emotions, money, needs, places
+from persona import almanac, belief, emotions, health, money, needs, places
 from persona.turkce import fold
 
 SAY_MAX = 200  # characters; longer text is refused, never cut
@@ -300,6 +300,7 @@ def _refresh_news(desk, reverie):
     reg = places.active()
     day_line = almanac.day_line(now.date(), reg.town) if reg.sectors else ""
     starting = [e for e in desk.events if not e["woken"] and e["start"] <= now]
+    health.refresh(reverie)
     for persona in reverie.personas.values():
         s = persona.scratch
         s.town_news = list(lines)

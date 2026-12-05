@@ -1085,6 +1085,7 @@
 			view.action = actionText;
 			if (personaData["mood"]) view.mood = personaData["mood"];
 			if (personaData["money"] !== undefined) view.money = personaData["money"];
+			view.health = personaData["health"] || "";
 			if (personaData["goal"] !== undefined) view.goal = personaData["goal"] ? personaData["goal"].line : "";
 			view.address = (description_content.split("@")[1] ?? "").trim();
 			const moodEl = document.getElementById("mood__" + curr_persona_name_os);
@@ -1728,7 +1729,7 @@
 		const v = personaView[selectedPersona] || {};
 		set('sel-name', selectedPersona);
 		set('sel-action', v.action || '');
-		set('sel-mood', v.mood || '');
+		set('sel-mood', [v.mood, v.health].filter(Boolean).join(' · '));
 		set('sel-money', v.money !== undefined ? v.money + ' TL' : '');
 		const placeEl = set('sel-place', '');
 		placeEl.textContent = v.address ? "📍 " + shortAddress(v.address) : "";
