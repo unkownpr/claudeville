@@ -13,7 +13,7 @@ import threading
 import traceback
 import zlib
 
-from persona import money, needs, places
+from persona import almanac, money, needs, places
 from persona.turkce import fold
 
 SAY_MAX = 200  # characters; longer text is refused, never cut
@@ -278,13 +278,19 @@ def _due_minutes(name):
 
 def _refresh_news(desk, reverie):
     """Every step start: each resident's town_news is the open events (derived), and an
-    event that has just started wakes each awake, idle resident once."""
+    event that has just started wakes each awake, idle resident once. Also each resident's
+    scratch.day_line: the date's almanac line while a town registry is active, else "". It is
+    derived, not saved (rebuilt at the first step after a load), and not an event: it never
+    wakes anyone and is not in town_news, desk.events or the feed."""
     now = reverie.curr_time
     lines = [_news_line(e) for e in desk.events][:EVENTS_OPEN_MAX]
+    reg = places.active()
+    day_line = almanac.day_line(now.date(), reg.town) if reg.sectors else ""
     starting = [e for e in desk.events if not e["woken"] and e["start"] <= now]
     for persona in reverie.personas.values():
         s = persona.scratch
         s.town_news = list(lines)
+        s.day_line = day_line
         if starting and not needs.is_asleep(s) and not getattr(s, "chatting_with", None):
             s.town_due = max(e["start"] for e in starting) + datetime.timedelta(
                 minutes=_due_minutes(persona.name))
