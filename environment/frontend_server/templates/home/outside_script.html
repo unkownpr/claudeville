@@ -48,8 +48,19 @@
 		order: it => ["Ziyaretçi", it.place + " için sipariş verdi: " + (ITEM_TR[it.item] || it.item) +
 			(it.price != null ? " (" + it.price + " TL)" : "")],
 		event: it => ["Olay duyuruldu", it.text + (it.place ? " · " + it.place : "") + (it.at ? " · " + it.at : "")],
-		event_cancel: it => ["Olay iptal edildi", it.text || ("#" + it.id)]
+		event_cancel: it => ["Olay iptal edildi", it.text || ("#" + it.id)],
+		// WP28: shown to chosen residents only
+		show: it => [(it.seen && it.seen.length ? "Yalnız " + joinNames(it.seen) + " gördü" : "Kimse görmedi"),
+			it.text + (it.place ? " · " + it.place : "")]
 	};
+
+	// "Hasan", "Hasan ve Zehra", "Hasan, Zehra ve Recep" from full resident names
+	function joinNames(names) {
+		const f = names.map(n => String(n || "").split(" ")[0]);
+		return f.length < 2 ? f.join("") : f.slice(0, -1).join(", ") + " ve " + f[f.length - 1];
+	}
+	let showMode = "all";   // Olay tab: "all" = Herkese duyur, "some" = Yalnız seçtiklerim görsün
+	let lastReply = {};     // the body of the last accepted POST (show reads "seen" from it)
 
 	// Conversation lines are chat bubbles (visitor right, resident left); money,
 	// orders and events are small centred system lines.
@@ -245,6 +256,7 @@
 	function updateSendState() {
 		const started = typeof webStarted !== "undefined" && webStarted;
 		$("outside-send").disabled = sending || !started;
+		$("show-send").disabled = sending || !started;
 		$("outside-hint").hidden = started;
 	}
 	window.syncSendState = updateSendState;
@@ -396,6 +408,47 @@
 
 	$("outside-action").addEventListener("change", function () { updateFields(); poll(); });
 
+	// Olay tab: Herkese duyur | Yalnız seçtiklerim görsün
+	for (const b of document.querySelectorAll("#show-mode [data-show-mode]")) {
+		b.addEventListener("click", function () { showMode = this.dataset.showMode; updateFields(); });
+	}
+	// Kim görsün: resident chips (several) or one place, never both
+	for (const b of document.querySelectorAll("#show-names .pp-pick")) {
+		b.addEventListener("click", function () {
+			this.setAttribute("aria-pressed", String(this.getAttribute("aria-pressed") !== "true"));
+			$("show-place").value = "";
+		});
+	}
+	$("show-place").addEventListener("change", function () {
+		if (!this.value) return;
+		for (const b of document.querySelectorAll("#show-names .pp-pick")) b.setAttribute("aria-pressed", "false");
+	});
+
+	// "Göster": the text goes to the chosen residents (names) or to whoever is in the place now
+	async function showSend() {
+		const msg = $("show-msg");
+		msg.textContent = "";
+		const text = $("show-text").value.trim();
+		const names = [...document.querySelectorAll("#show-names .pp-pick")]
+			.filter(b => b.getAttribute("aria-pressed") === "true").map(b => b.dataset.name);
+		const place = $("show-place").value;
+		if (!text) { $("outside-error").textContent = "Ne göstereceğini yaz"; return; }
+		if (!names.length && !place) { $("outside-error").textContent = "Kimin göreceğini seç"; return; }
+		const cmd = place ? { type: "show", text, place } : { type: "show", text, names };
+		sending = true;
+		$("show-send").disabled = true;
+		let ok = false;
+		try { ok = await send(cmd); } finally {
+			sending = false;
+			$("show-send").disabled = false;
+			updateSendState();
+		}
+		if (!ok) return;
+		const seen = Array.isArray(lastReply.seen) ? lastReply.seen : [];
+		msg.textContent = seen.length ? joinNames(seen) + " görecek" : "Şu an kimse görmüyor";
+		$("show-text").value = "";
+	}
+
 	for (const b of document.querySelectorAll("#card-tabs .sc-tab")) {
 		b.addEventListener("click", function () { setTab(this.dataset.tab, false); });
 		b.addEventListener("keydown", function (e) {
@@ -411,6 +464,7 @@
 		e.preventDefault();
 		if (sending || typeof webStarted === "undefined" || !webStarted) return;
 		const type = $("outside-action").value;
+		if (type === "event" && showMode === "some") { showSend(); return; }
 		const text = $("outside-text").value.trim();
 		const cmd = { type };
 		if (type === "say") {

@@ -54,6 +54,15 @@ class HomeTemplatesTest(unittest.TestCase):
         for name in ("outside_panel.html", "outside_script.html"):
             self.assertNotIn("innerHTML", (self.TEMPLATES / name).read_text(), name)
 
+    def test_show_form_sets_every_text_with_text_content(self):
+        js = (self.TEMPLATES / "outside_script.html").read_text()
+        body = js.split("async function showSend()")[1].split('$("outside-form").addEventListener("submit"')[0]
+        self.assertIn("msg.textContent =", body)
+        self.assertIn('$("outside-error").textContent =', body)
+        self.assertNotIn("innerHTML", body)
+        # the Enter key in the show text must not post an announcement
+        self.assertIn('if (type === "event" && showMode === "some") { showSend(); return; }', js)
+
     def test_diary_entries_are_shown_with_text_content(self):
         js = (self.TEMPLATES / "outside_script.html").read_text()
         body = js.split("async function loadDiary()")[1].split("// ---- end diary")[0]

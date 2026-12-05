@@ -174,6 +174,53 @@ class PanelTest(unittest.TestCase):
         self.assertRegex(home, r'id="visitor-chip"[\s\S]*Ziyaretçi · <span id="outside-wallet"')
 
 
+class ShowPanelTest(unittest.TestCase):
+    """WP28: the Olay tab's two-way choice and the show form."""
+
+    def test_panel_has_the_two_way_choice_and_the_show_form(self):
+        html = render("outside_panel.html")
+        for ident in ("show-mode", "show-pane", "show-text", "show-names", "show-place",
+                      "show-send", "show-msg"):
+            self.assertIn(f'id="{ident}"', html)
+        for label in ("Herkese duyur", "Yalnız seçtiklerim görsün", "Kim görsün", "Göster"):
+            self.assertIn(label, html)
+        self.assertRegex(html, r'data-show-mode="all"[^>]*aria-pressed="true"')
+        self.assertRegex(html, r'data-show-mode="some"[^>]*aria-pressed="false"')
+        self.assertRegex(html, r'id="show-text"[^>]*maxlength="200"')
+        # the announce form stays as it was, below the choice
+        self.assertLess(html.index('id="show-mode"'), html.index('class="sc-fields"'))
+        self.assertIn('id="outside-text" maxlength="200"', html)
+
+    def test_a_chip_per_resident_with_the_full_name_in_data(self):
+        html = render("outside_panel.html")
+        self.assertRegex(html, r'class="pp-btn small pp-pick" data-name="Ayşe Demir"[^>]*aria-pressed="false">Ayşe</button>')
+
+    def test_script_posts_the_show_body_through_the_one_post_site(self):
+        js = render("outside_script.html")
+        self.assertIn('{ type: "show", text, place }', js)
+        self.assertIn('{ type: "show", text, names }', js)
+        self.assertEqual(js.count('method: "POST"'), 1)
+        self.assertIn('showMode === "some"', js)
+
+    def test_script_sets_the_confirmation_and_feed_line_as_text(self):
+        js = render("outside_script.html")
+        self.assertIn('msg.textContent = seen.length ? joinNames(seen) + " görecek"', js)
+        self.assertIn("Şu an kimse görmüyor", js)
+        self.assertIn('"Yalnız " + joinNames(it.seen) + " gördü"', js)
+        self.assertRegex(js, r"\bshow:\s*it\s*=>")
+        self.assertNotIn("innerHTML", js)
+
+    def test_chips_and_place_exclude_each_other(self):
+        js = render("outside_script.html")
+        self.assertIn('$("show-place").value = ""', js)  # a chip click clears the place
+        self.assertRegex(js, r'setAttribute\("aria-pressed", "false"\)')  # a place clears the chips
+
+    def test_join_names_reads_as_turkish(self):
+        js = render("outside_script.html")
+        body = js.split("function joinNames(names)")[1].split("let showMode")[0]
+        self.assertIn('" ve "', body)
+
+
 class DiaryPanelTest(unittest.TestCase):
     def test_card_has_the_diary_tab(self):
         html = render("outside_panel.html")
@@ -213,6 +260,23 @@ class ReplayStubTest(unittest.TestCase):
             self.assertIn(key, stats)
         self.assertFalse(stats["down"])
         self.assertTrue(re.match(r"^\w+$", stats["provider"]))
+
+    def test_show_stub_answers_with_the_real_body_and_nobody_seen(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "movement").mkdir()
+            (Path(tmp) / "movement" / "0.json").write_text(
+                '{"persona": {"A": {"movement": [1, 2]}}, "meta": {"curr_time": "x"}}'
+            )
+            client = replay_backend.create_app(tmp, 0).test_client()
+            shown = client.post("/outside", json={"type": "show", "text": "Kırmızı kutu", "names": ["A"]})
+            said = client.post("/outside", json={"type": "say", "name": "A", "text": "Merhaba"})
+        self.assertEqual(shown.status_code, 200)
+        body = shown.get_json()
+        self.assertEqual((body["status"], body["seen"]), ("queued", []))
+        self.assertTrue(body["message"])
+        self.assertEqual(said.status_code, 501)  # the other actions stay refused
 
     def test_diary_stub_has_the_real_body_with_no_entries(self):
         import tempfile

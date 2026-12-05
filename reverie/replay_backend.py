@@ -166,6 +166,9 @@ def create_app(run_dir, start, loop=False, sim_delay=0.0):
 
     @app.route("/outside", methods=["POST"])
     def outside():
+        body = request.get_json(silent=True)
+        if isinstance(body, dict) and body.get("type") == "show":  # no town to show it to: the form still answers
+            return jsonify({"status": "queued", "message": "Tekrar oynatmada kimse göremez.", "seen": []})
         return jsonify({"error": "replay", "message": "Tekrar oynatmada mesaj gönderilemez."}), 501
 
     return app

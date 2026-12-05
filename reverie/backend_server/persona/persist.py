@@ -36,6 +36,8 @@ STATE_KEYS = (
     "servings", "served_by",
     # new: a day plan still owed, the visitor channel, the diary
     "day_plan_pending", "player_talk", "player_tries", "player_inbox", "diary_pending",
+    # what the visitor showed, waiting to be taken in (outside.py show, claude_structure)
+    "sightings",
 )
 
 skipped: Counter = Counter()  # field name -> times a value of an unknown type was left out

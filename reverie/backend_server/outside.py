@@ -11,6 +11,7 @@ import json
 import os
 import threading
 import traceback
+import unicodedata
 import zlib
 
 from persona import almanac, belief, emotions, money, needs, places
@@ -23,6 +24,10 @@ FEED_FILE = "feed.jsonl"
 START_MONEY = 1000  # TL the owner carries per run
 EVENT_MAX = 200  # characters of an event text
 EVENTS_OPEN_MAX = 2
+SHOW_MIN = 3  # characters of a shown thing (WP28)
+SHOW_MAX = 200
+SHOW_NAMES_MAX = 6
+SIGHTS_MAX = 3  # waiting sightings per resident (scratch.sightings); the oldest drops
 DUE_SPREAD = 10  # sim minutes: residents notice a new event 0..N minutes after it starts
 ITEMS = {"meal": "yemek", "snack": "atıştırmalık", "drink": "içecek", "purchase": "alışveriş"}
 
@@ -305,6 +310,82 @@ def _refresh_news(desk, reverie):
         event["woken"] = True
 
 
+# -- show: something only the chosen residents see (WP28) ----------------------
+def _show_text(text):
+    """The text stripped, or None when it is not text of SHOW_MIN-SHOW_MAX characters or
+    holds a control character (a newline included)."""
+    text = text.strip() if isinstance(text, str) else ""
+    if not SHOW_MIN <= len(text) <= SHOW_MAX or any(unicodedata.category(c) == "Cc" for c in text):
+        return None
+    return text
+
+
+def _show_place(place):
+    """The registry's own sector name for a place, or None (also without a town registry)."""
+    if not isinstance(place, str):
+        return None
+    return next((n for n in places.active().sectors if fold(n) == fold(place)), None)
+
+
+def _sector_now(reverie, persona):
+    """The sector the resident stands in: by the map tile, else by their action's address."""
+    tile = (getattr(reverie, "personas_tile", None) or {}).get(persona.name)
+    maze = getattr(reverie, "maze", None)
+    if tile and hasattr(maze, "get_tile_path"):
+        try:
+            return maze.get_tile_path(tuple(tile), "sector").split(":")[1]
+        except (IndexError, KeyError, TypeError):
+            pass
+    parts = (getattr(persona.scratch, "act_address", None) or "").split(":")
+    return parts[1] if len(parts) > 1 and parts[1] else None
+
+
+def _show_seers(reverie, cmd):
+    """Who sees it: the named residents, or those in the chosen sector now (roster order)."""
+    roster = getattr(reverie, "personas", None) or {}
+    if cmd.get("names") is not None:
+        return [n for n in dict.fromkeys(cmd["names"]) if n in roster]
+    sector = _show_place(cmd.get("place"))
+    return [n for n, p in roster.items()
+            if sector and fold(_sector_now(reverie, p) or "") == fold(sector)]
+
+
+def _show_check(desk, cmd):
+    if _show_text(cmd.get("text")) is None:
+        return Reply(False, f"Metin {SHOW_MIN}-{SHOW_MAX} karakter olmalı, satır sonu içermemeli.")
+    names, place = cmd.get("names"), cmd.get("place")
+    if (names is None) == (place is None):
+        return Reply(False, "Kim görsün: ya sakin adlarını ya da bir mekânı seç.")
+    if names is not None:
+        if not isinstance(names, list) or not 1 <= len(names) <= SHOW_NAMES_MAX:
+            return Reply(False, f"1-{SHOW_NAMES_MAX} sakin seç.")
+        roster = desk.roster()
+        if any(not isinstance(n, str) or n not in roster for n in names):
+            return Reply(False, "Böyle bir sakin yok.")
+    elif not places.active().sectors:
+        return Reply(False, "Mekân seçimi için kasaba kaydı gerekli.")
+    elif _show_place(place) is None:
+        return Reply(False, "Böyle bir yer yok.")
+    reply = Reply(True, "Gösterildi.")
+    reply.extra = {"seen": _show_seers(desk.reverie, cmd)}  # who will see it, as of now
+    return reply
+
+
+def _show_apply(desk, reverie, cmd):
+    text, now = _show_text(cmd["text"]), reverie.curr_time
+    seen = _show_seers(reverie, cmd)
+    for name in seen:
+        scratch = reverie.personas[name].scratch
+        queue = list(getattr(scratch, "sightings", None) or [])
+        if not any(q.get("text") == text for q in queue):  # the same sight waits once
+            scratch.sightings = (queue + [{"text": text, "time": now}])[-SIGHTS_MAX:]
+        if now and not needs.is_asleep(scratch) and not getattr(scratch, "chatting_with", None):
+            # an awake seer asks the model at the next step; a sleeper is never woken
+            scratch.town_due = min(now, getattr(scratch, "town_due", None) or now)
+    desk.feed_add({"type": "show", "text": text, "seen": seen,
+                   "place": _show_place(cmd.get("place")) if cmd.get("place") else None})
+
+
 # type -> (check at submit, apply under the step lock)
 HANDLERS = {
     "say": (_say_check, _say_apply),
@@ -312,6 +393,7 @@ HANDLERS = {
     "order": (_order_check, _order_apply),
     "event": (_event_check, _event_apply),
     "event_cancel": (_cancel_check, _cancel_apply),
+    "show": (_show_check, _show_apply),
 }
 
 

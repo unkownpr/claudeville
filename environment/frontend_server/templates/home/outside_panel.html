@@ -36,6 +36,28 @@
         {% for p_name, p_name_os in persona_names %}<option value="{{ p_name }}">{{ p_name }}</option>{% endfor %}
       </select>
       <select id="outside-event" hidden tabindex="-1" aria-hidden="true"></select>
+      <div id="show-mode" class="pp-seg" role="group" aria-label="Olayı kim görsün" hidden>
+        <button type="button" class="pp-btn small" data-show-mode="all" aria-pressed="true">Herkese duyur</button>
+        <button type="button" class="pp-btn small" data-show-mode="some" aria-pressed="false">Yalnız seçtiklerim görsün</button>
+      </div>
+      <div id="show-pane" class="pp-show" hidden>
+        <div class="pp-field">
+          <label class="pp-label" for="show-text">Ne göstereceksin?</label>
+          <input id="show-text" maxlength="200" placeholder="Bir nesne, olay ya da not" autocomplete="off">
+        </div>
+        <div class="pp-field">
+          <span class="pp-label" id="show-who-label">Kim görsün</span>
+          <div id="show-names" class="pp-picks" role="group" aria-labelledby="show-who-label">
+            {% for p_name, p_name_os in persona_names %}<button type="button" class="pp-btn small pp-pick" data-name="{{ p_name }}" title="{{ p_name }}" aria-pressed="false">{{ p_name.split.0 }}</button>{% endfor %}
+          </div>
+        </div>
+        <div class="pp-field">
+          <label class="pp-label" for="show-place">ya da bir mekândakiler</label>
+          <select id="show-place"></select>
+        </div>
+        <button id="show-send" type="submit" class="pp-btn primary">Göster</button>
+        <div id="show-msg" class="pp-note" role="status"></div>
+      </div>
       <div class="sc-fields">
         <div class="pp-field">
           <label class="pp-label" for="outside-place">Mekân</label>

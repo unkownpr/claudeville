@@ -878,6 +878,44 @@ kbd {
   min-width: 0;
 }
 
+/* Olay: Herkese duyur | Yalnız seçtiklerim görsün, and the show form with its resident picks */
+.pp-seg {
+  display: flex;
+  gap: 4px;
+}
+
+#outside-form .pp-seg .pp-btn {
+  flex: 1 1 0;
+  text-align: center;
+}
+
+#outside-form .pp-show .pp-field,
+#outside-form .pp-show > .pp-btn,
+#outside-form .pp-picks .pp-btn {
+  flex: none;
+}
+
+.pp-seg .pp-btn[aria-pressed="true"],
+.pp-pick[aria-pressed="true"] {
+  background: #4CAF50;
+}
+
+.pp-show {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pp-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pp-show .pp-label {
+  display: block;
+}
+
 .pp-field.pp-in {
   animation: pp-in 0.2s ease-out;
 }

@@ -777,7 +777,8 @@ class ReverieServer:
                     desk.apply_pending(self)
                 finally:
                     self._step_lock.release()
-            return jsonify({"status": "queued", "message": message})
+            return jsonify({"status": "queued", "message": message,
+                            **getattr(reply, "extra", {})})
 
         @self.flask_app.route("/feed", methods=["GET"])
         def handle_feed():
