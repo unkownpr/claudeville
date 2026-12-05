@@ -92,7 +92,7 @@ class FailureTest(SeamBase):
         self.assertEqual(llm2.calls[0][1], "plan")
 
     def test_max_tokens_table(self):
-        self.assertEqual(cs.MAX_TOKENS, {"step": 320, "plan": 700, "text": 200, "diary": 600})
+        self.assertEqual(cs.MAX_TOKENS, {"step": 320, "plan": 1600, "text": 200, "diary": 600})
 
     def test_openai_provider_failure_is_a_transport_error(self):
         # WP13 built the openai call path (tests/test_llm_provider.py); here only the seam

@@ -83,8 +83,8 @@ class CallShapeTest(ProviderBase):
         fake = self.http(completion(PLAN_JSON))
         result = self.plan()
         body = self.body(fake)
-        self.assertEqual(body["messages"], lp.build_messages(self.persona, "plan", "PLAN-PROMPT", 16384, 700))
-        self.assertEqual(body["max_tokens"], 700)
+        self.assertEqual(body["messages"], lp.build_messages(self.persona, "plan", "PLAN-PROMPT", 16384, 1600))
+        self.assertEqual(body["max_tokens"], 1600)
         self.assertEqual(body["response_format"]["json_schema"]["schema"], lp.plan_schema())
         self.assertEqual(result.parse_errors, [])
 
