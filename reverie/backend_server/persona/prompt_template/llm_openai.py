@@ -1,0 +1,132 @@
+"""OpenAI-compatible chat transport (MLX-Serve, llama.cpp, ...). Leaf module:
+stdlib only, no project imports, no environment reads (the caller passes
+base_url/model). All network access goes through `_http`, which tests patch.
+"""
+
+import json
+import re
+import socket
+import time
+import urllib.error
+import urllib.request
+from typing import Any, NamedTuple
+
+_THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
+_CONTEXT_HINTS = ("context", "length", "too long")
+
+
+class Reply(NamedTuple):
+    """Same field order as claude_structure.ModelReply; error is None or one of
+    'timeout' | 'transport' | 'api' | 'context'."""
+
+    text: str
+    usage: dict[str, int] | None
+    finish: str | None
+    error: str | None
+
+
+def _http(method: str, url: str, body: dict | None, timeout: float) -> tuple[int, dict]:
+    """The only network call. Returns (status, parsed JSON dict); HTTP error
+    statuses are returned, not raised. Connection faults raise URLError/OSError."""
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (operator-configured URL)
+            status, raw = resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        status, raw = e.code, e.read()
+    try:
+        parsed = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        parsed = {"error": raw.decode("utf-8", "replace")[:500]}
+    return status, parsed if isinstance(parsed, dict) else {"error": parsed}
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    if isinstance(exc, socket.timeout | TimeoutError):
+        return True
+    return isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, socket.timeout | TimeoutError)
+
+
+def chat(
+    messages: list[dict],
+    *,
+    model: str,
+    base_url: str,
+    max_tokens: int,
+    schema: dict | None = None,
+    temperature: float = 0.7,
+    timeout: float = 120,
+) -> Reply:
+    """One POST to <base_url>/chat/completions. Never raises."""
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+    if schema is not None:
+        body["response_format"] = {"type": "json_schema", "json_schema": {"name": "reply", "schema": schema}}
+    try:
+        status, data = _http("POST", base_url.rstrip("/") + "/chat/completions", body, timeout)
+    except Exception as e:  # noqa: BLE001 (every transport fault maps to an error code)
+        return Reply("", None, None, "timeout" if _is_timeout(e) else "transport")
+    if status != 200:
+        blob = json.dumps(data, ensure_ascii=False).lower()
+        if status == 400 and any(h in blob for h in _CONTEXT_HINTS):
+            return Reply("", None, None, "context")
+        return Reply("", None, None, "api")
+    try:
+        choice = data["choices"][0]
+        text = _THINK.sub("", choice["message"]["content"] or "").strip()
+        finish = choice.get("finish_reason")
+        usage = data.get("usage") or {}
+        return Reply(
+            text,
+            {"in_tokens": int(usage.get("prompt_tokens") or 0), "out_tokens": int(usage.get("completion_tokens") or 0)},
+            finish,
+            None,
+        )
+    except (KeyError, IndexError, TypeError, ValueError):
+        return Reply("", None, None, "api")
+
+
+def probe(*, base_url: str, model: str, ctx_needed: int, schema: dict) -> tuple[bool, str, dict]:
+    """Check the server before a run: model listed, context big enough, one
+    short schema-constrained warm-up call returns valid JSON."""
+    info: dict[str, Any] = {"context_length": None, "warm_ms": None}
+    try:
+        status, data = _http("GET", base_url.rstrip("/") + "/models", None, 10)
+    except Exception as e:  # noqa: BLE001
+        return False, f"Yerel modele ulaşılamadı ({type(e).__name__}): {base_url}", info
+    if status != 200:
+        return False, f"Model listesi alınamadı (HTTP {status}): {base_url}", info
+    entries = data.get("data") if isinstance(data.get("data"), list) else []
+    entry = next((m for m in entries if isinstance(m, dict) and m.get("id") == model), None)
+    if entry is None:
+        return False, f"Model bulunamadı: {model}", info
+    ctx = entry.get("context_length")
+    info["context_length"] = ctx
+    if isinstance(ctx, int) and ctx < ctx_needed:
+        return False, f"Model bağlam penceresi yetersiz: {ctx} < {ctx_needed} token", info
+    t0 = time.perf_counter()
+    reply = chat(
+        [{"role": "user", "content": 'Kısaca "hazırım" de. Cevabı JSON olarak ver.'}],
+        model=model,
+        base_url=base_url,
+        max_tokens=64,
+        schema=schema,
+        temperature=0.0,
+        timeout=60,
+    )
+    info["warm_ms"] = int((time.perf_counter() - t0) * 1000)
+    if reply.error:
+        return False, f"Isındırma çağrısı başarısız ({reply.error})", info
+    try:
+        valid = isinstance(json.loads(reply.text), dict)
+    except ValueError:
+        valid = False
+    if not valid:
+        return False, "Isındırma çağrısı geçerli JSON döndürmedi (json_schema desteği yok olabilir)", info
+    return True, "Model hazır", info
