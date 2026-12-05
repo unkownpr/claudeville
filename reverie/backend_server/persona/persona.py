@@ -411,12 +411,49 @@ def _promises(text):
                for s in re.findall(r"[^.!?]+[.!?]*", text or ""))
 
 
+def _on_object(address, kind):
+    """The address ends on the bed / toilet object: "bed" (the_ville) or the active
+    town's own name for it ("yatak", "tuvalet")."""
+    registry = town_places.active()
+    obj = registry.bed_object() if kind == "bed" else registry.toilet_object()
+    address = address or ""
+    return address.endswith(f":{kind}") or bool(obj and address.endswith(f":{obj}"))
+
+
+def _arena_flag(address, key):
+    """The town registry's flag ("bedroom", "wc") of the arena an address is in; None
+    when the registry does not know that arena (the legacy name rules then apply)."""
+    parts = (address or "").split(":")
+    found = town_places.active().arenas.get(":".join(parts[1:3])) if len(parts) > 2 else None
+    return None if found is None else bool(found.get(key))
+
+
+def _places_in(text):
+    """[(position, sector)] of every town sector `text` names (registry name or alias,
+    folded: "fırına", "Kıraathane'ye"), in the order spoken. [] without a town registry."""
+    registry = town_places.active()
+    if not registry.sectors:
+        return []
+    spoken = _fold(text)
+    found = set()
+    for sector in registry.sectors:
+        for alias in [sector] + registry.aliases(sector):
+            word = _fold(alias)
+            found |= {(m.start(), sector) for m in re.finditer(
+                rf"(?<!\w){re.escape(word)}", spoken)} if word else set()
+    return sorted(found)
+
+
 def _place(text, sectors=(), near=0, here=None):
     """The town sector (else the kind of place or "burada" = `here`, the speaker's sector)
     named in `text` nearest to `near`, or None.
 
     "Rose and Crown'a bu akşam gitmem. Yemeğimi beşte Hobbs'ta yiyeceğim": Hobbs.
     """
+    near_hits = [(abs(pos - near), sector) for pos, sector in _places_in(text)
+                 if not sectors or sector in sectors]
+    if near_hits:
+        return min(near_hits)[1]
     found = []
     for sector in sectors:
         words = [w for w in sector.split() if w.lower() != "the"]
@@ -590,6 +627,8 @@ def _goes_to(name, description):
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
 from persona import emotions, money, needs, visitor
+from persona import places as town_places
+from persona.turkce import fold as _fold
 from persona.needs import is_travel  # an action that is itself a walk
 from persona.memory_structures.scratch import Scratch
 from persona.memory_structures.spatial_memory import MemoryTree
@@ -652,6 +691,159 @@ def _looks_for(name, description):
 def _seen_activity(nearby_personas):
     """(name, activity_key) pairs; distance is dropped so moving doesn't count as new."""
     return {(name, activity) for name, activity, *_ in nearby_personas}
+
+
+# ---------------------------------------------------------------------------
+# The fallback day of a town resident (a failed or empty model plan): built in code from
+# job.shifts, the errand and the town registry. Minutes of the day are painted from the
+# lowest priority up, so nothing overlaps.
+# ---------------------------------------------------------------------------
+_ERRAND_RE = re.compile(r"Bugünkü iş:\s*(.+?)\.?\s*$")
+_POSSESSIVE_END = "ıiuü"  # "Okulu'nda", "dairesi'nde"; "Arasta'da", "Has Fırın'da"
+SLEEP_TEXT = "uyku (yatakta uyuma)"
+LUNCH_MIN = 45
+ERRAND_MIN = 30
+
+
+def _town_suffix(name, case):
+    """`name` with its Turkish case: case 'in' (-de/-da) or 'to' (-e/-a); a name made like a
+    possessive (last letter ı i u ü: "Çınarlı Okulu", "Aydınların evi") takes the n."""
+    back = _last_vowel(name) in "aıou"
+    if name[-1:].lower() in _POSSESSIVE_END:
+        return f"{name}'n{'a' if back else 'e'}" if case == "to" \
+            else f"{name}'n{'da' if back else 'de'}"
+    if case == "to":
+        return _dative(name)
+    return f"{name}'{'t' if name[-1:].lower() in 'fstkçşhp' else 'd'}{'a' if back else 'e'}"
+
+
+def town_errand(scratch):
+    """The errand of the day ("sabah fırından simit al"): from the persona's own plan line
+    ("Bugünkü iş: ..."), else the first goal that names a town place; None without one."""
+    found = _ERRAND_RE.search(getattr(scratch, "daily_plan_req", None) or "")
+    if found:
+        return found.group(1)
+    return next((g for g in getattr(scratch, "daily_req", None) or [] if _places_in(g)), None)
+
+
+def _errand_place(errand):
+    """The shop (or eating place) the errand names, else the first public place; None."""
+    registry = town_places.active()
+    named = [sector for _, sector in _places_in(errand)]
+    return next((x for x in named if registry.is_shop(x) or registry.is_food(x)),
+                next((x for x in named if not registry.is_private(x)), None))
+
+
+def _clock_min(hhmm):
+    hour, minute = str(hhmm).split(":")[:2]
+    return int(hour) * 60 + int(minute)
+
+
+def town_schedule(scratch):
+    """[[task, minutes], ...] for one day from midnight, for a resident of a town (a
+    registry is active, or the job has shifts); None for anyone else (the old default).
+
+    Woken at home, shifts at the shift sector on their days, lunch, the errand at its shop,
+    an evening at the tea house or home, the night in bed."""
+    registry = town_places.active()
+    job = getattr(scratch, "job", None) or {}
+    if not job.get("shifts") and not registry.sectors:
+        return None
+    when = scratch.curr_time or datetime.datetime(2000, 1, 3)
+    shifts = sorted(((_clock_min(s["from"]), _clock_min(s["to"]), s["at"])
+                     for s in job.get("shifts") or []
+                     if when.weekday() in (s.get("days") or range(7))
+                     and _clock_min(s["to"]) > _clock_min(s["from"])))
+    home_sector = (scratch.living_area or "").split(":")[1:2]
+    errand = town_errand(scratch)
+    shop = _errand_place(errand) if errand else None
+
+    wake = int(scratch.wake_up_hour if scratch.wake_up_hour is not None else 7) * 60
+    if shifts:
+        wake = max(0, min(wake, shifts[0][0] - 60))
+    bed = 22 * 60 if wake <= 6 * 60 else 23 * 60
+    if shifts:
+        bed = min(max(bed, shifts[-1][1] + 60), 24 * 60 - 30)
+    day = [SLEEP_TEXT] * 1440
+
+    def paint(start, end, text):
+        for minute in range(max(0, start), min(1440, end)):
+            day[minute] = text
+
+    def busy(minute):
+        return next((s for s in shifts if s[0] <= minute < s[1]), None)
+
+    def eating_place(kind):
+        """A food sector of the town by the word the town uses for it, else None."""
+        sector = registry.match_place(kind)
+        return sector if sector and registry.is_food(sector) else None
+
+    tea_house, diner = eating_place("kıraathane"), eating_place("lokanta")
+    paint(wake, bed, "evde kendi işleri")
+    paint(wake, wake + 30, "evde uyanıp hazırlanma")
+    paint(wake + 30, wake + 60, "evde kahvaltı")
+    paint(bed - 30, bed, "evde yatmaya hazırlık")
+
+    # Evening: dinner at home, then the tea house (by the name's parity) or home
+    last_end = shifts[-1][1] if shifts else 17 * 60 + 30
+    dinner = max(last_end, 19 * 60)
+    paint(last_end, bed - 30, "eve dönüp dinlenme")
+    paint(dinner, dinner + 60, "evde akşam yemeği")
+    if tea_house and sum(map(ord, scratch.name or "")) % 2 == 0 and dinner + 120 <= bed - 30:
+        paint(dinner + 60, dinner + 120, f"{_town_suffix(tea_house, 'in')} çay içip sohbet")
+    if not shifts and tea_house:  # a day without work: the tea house in the morning
+        paint(10 * 60, 12 * 60, f"{_town_suffix(tea_house, 'in')} çay içip gazete okuma")
+
+    for start, end, at in shifts:
+        paint(start, end, f"{_town_suffix(at, 'in')} vardiya, çalışma")
+
+    # Lunch: the first free slot around noon, at the diner when the work is away from home,
+    # else at home; inside a shift without one (the work place, where one eats at work)
+    away = any(at not in home_sector for *_, at in shifts)
+    lunch = next((m for m in range(12 * 60, 14 * 60 + 1, 15)
+                  if not any(busy(x) for x in range(m, m + LUNCH_MIN))), None)
+    if lunch is not None:
+        spot = f"{_town_suffix(diner, 'in')} " if diner and away else "evde "
+        paint(lunch, lunch + LUNCH_MIN, f"{spot}öğle yemeği")
+    else:
+        inside = busy(13 * 60 + 30) or max(shifts, key=lambda s: s[1] - s[0])
+        lunch = max(inside[0], min(13 * 60 + 30, inside[1] - 30))
+        paint(lunch, lunch + 30, f"{_town_suffix(inside[2], 'in')} öğle yemeği molası")
+
+    if errand and shop:
+        text = f"{_to(shop)} uğrayıp işini görme: {errand}"
+        flat = _fold(errand)
+        if re.search(r"ders arasinda", flat) and shifts:
+            start = 12 * 60
+        elif re.search(r"cikinca|cikisi", flat):
+            start = last_end if shifts else 17 * 60
+        elif re.search(r"ogleden sonra", flat):
+            start = 15 * 60 + 30
+        elif re.search(r"\bogle\b", flat):
+            start = lunch
+        elif re.search(r"aksam ustu", flat):
+            start = 17 * 60 + 30
+        elif re.search(r"aksam", flat):
+            start = 18 * 60
+        elif shifts:  # sabah, "önce", "...madan": before the first shift
+            start = max(wake + 30, shifts[0][0] - 45)
+        else:
+            start = wake + 60
+        # Never over a shift elsewhere: it waits until that shift is over
+        while (hit := busy(start)) and hit[2] != shop:
+            start = hit[1]
+        paint(start, start + ERRAND_MIN, text)
+    schedule = []
+    for text in day:
+        if schedule and schedule[-1][0] == text:
+            schedule[-1][1] += 1
+        else:
+            schedule.append([text, 1])
+    return schedule
+
+
+def _to(sector):
+    return _town_suffix(sector, "to")
 
 
 class Persona:
@@ -1317,6 +1509,12 @@ class Persona:
                  if not _OWNER_BEFORE_RE.search(now[:m.start()])]
         if re.search(r"\bdorm\b", home, re.I):
             named += [(m.start(), home) for m in DORM_TO_RE.finditer(now)]
+        home_sector = home.split(":")[1:2]
+        for at, sector in _places_in(now):
+            # The town's own words ("fırına", "kıraathaneye"); one's own home is the room
+            address = home if home_sector == [sector] else f"{world}:{sector}"
+            if address in keys:
+                named.append((at, address))
         for word_re, name_re in PLACE_TO:
             for m in word_re.finditer(now):
                 places = [k.split(":") for k in keys if k.startswith(f"{world}:")]
@@ -1753,14 +1951,25 @@ class Persona:
         return not late and not self._in_bed(other.scratch)
 
     @staticmethod
+    def _bed_address(s) -> str:
+        """The bed of one's own room (the town's object name, else "bed"); with no home
+        the address of the current action."""
+        if not s.living_area:
+            return s.act_address or ""
+        return f"{s.living_area}:{town_places.active().bed_object() or 'bed'}"
+
+    @staticmethod
     def _in_bed(scratch) -> bool:
         """In bed (the bed object, or a bed in the caption), or in their bedroom in their
         sleep hours: nobody to walk in on."""
         address = scratch.act_address or ""
-        if address.endswith(":bed") or needs.IN_BED_RE.search(scratch.act_description or ""):
+        if _on_object(address, "bed") or needs.IN_BED_RE.search(scratch.act_description or ""):
             return True
-        arena = (address.split(":") + ["", "", ""])[2].lower()
-        return ("'s room" in arena or "bedroom" in arena) and needs.in_sleep_hours(scratch)
+        bedroom = _arena_flag(address, "bedroom")
+        if bedroom is None:
+            arena = (address.split(":") + ["", "", ""])[2].lower()
+            bedroom = "'s room" in arena or "bedroom" in arena
+        return bedroom and needs.in_sleep_hours(scratch)
 
     def _action_still_in_progress(self) -> bool:
         """Check if current action duration hasn't elapsed."""
@@ -1886,8 +2095,8 @@ class Persona:
         if any(level >= needs.CRITICAL for need, level in (s.needs or {}).items()
                if need != "bladder"):
             return None
-        address = s.act_address if s.act_description and s.act_address else (
-            f"{s.living_area}:bed" if s.living_area else s.act_address or "")
+        address = s.act_address if s.act_description and s.act_address else \
+            self._bed_address(s)
         description = "yatakta uyuyor"
         s.add_new_action(
             action_address=address,
@@ -1925,7 +2134,7 @@ class Persona:
         if not is_travel(s.act_description or ""):
             return self._hold_in_toilet(maze)
         found = needs.relief_after_walk(s.act_description)
-        if not found and (s.act_address or "").endswith(":toilet"):
+        if not found and _on_object(s.act_address, "toilet"):
             # "Yurttaki erkek banyosuna gidiyor" names no later clause; the place does
             found = ("bladder", needs.TOILET_ACTION)
         if not found:
@@ -1959,7 +2168,7 @@ class Persona:
         s = self.scratch
         address = s.act_address or ""
         level = (getattr(s, "needs", None) or {}).get("bladder", 0.0)
-        if maze is None or not s.curr_tile or not address.endswith(":toilet") \
+        if maze is None or not s.curr_tile or not _on_object(address, "toilet") \
                 or needs._held(s) or level < 1:
             return False
         act = (s.act_description or "").lower()
@@ -2275,6 +2484,7 @@ class Persona:
             return None
         address = s.act_address or ""
         if not (BATHROOM_RE.search(":".join(address.split(":")[2:]))
+                or _arena_flag(address, "wc")
                 or needs.toilet_trip(s.act_description or "", address)):
             return None
         line = (f"{_first_name(target)} şu an tuvalette/banyoda; yanına gitme, çıkınca "
@@ -2808,7 +3018,8 @@ class Persona:
                 self._set_default_schedule()
             return
 
-        if day_plan.parse_errors:
+        errand = town_errand(self.scratch) if town_places.active().sectors else None
+        if day_plan.parse_errors or not day_plan.schedule:
             self._set_default_schedule()
             # The plan's own goals are still the persona's (an empty list
             # left them with nothing to do but the template)
@@ -2821,6 +3032,11 @@ class Persona:
             ]
             self.scratch.f_daily_schedule = schedule
             self.scratch.f_daily_schedule_hourly_org = schedule[:]
+        if errand:
+            # A town resident's errand is part of every day, the model's goals or not
+            goals = list(self.scratch.daily_req or [])
+            if _fold(errand) not in {_fold(g) for g in goals}:
+                self.scratch.daily_req = goals + [errand]
 
         # Add plan to memory
         thought = f"This is {self.scratch.name}'s plan for {date_str}"
@@ -2841,7 +3057,13 @@ class Persona:
         )
 
     def _set_default_schedule(self):
-        """Set a default schedule when LLM planning fails."""
+        """Set a default schedule when LLM planning fails. A town resident's is built in
+        code from the shifts and the errand (town_schedule); the errand stays a goal."""
+        town = town_schedule(self.scratch)
+        if town is not None:
+            self.scratch.f_daily_schedule = town
+            self.scratch.f_daily_schedule_hourly_org = [list(x) for x in town]
+            return
         # Turkish like every other plan; English labels leaked into speech
         default_schedule = [
             ["uyku", 420],  # Until 7am
@@ -3702,14 +3924,20 @@ class Persona:
         chosen = parts[1] if len(parts) > 1 else ""
         home = (self.scratch.living_area or "").split(":")[1:2]
         private = re.compile(r"'s (house|apartment|home|room)\b|\bfamily\b|co-living", re.I)
-        anywhere = [x for x in tree if x in home or not private.search(x)]
+        registry = town_places.active()
+
+        def someone_elses(sector):
+            known = registry.is_private(sector)  # None: not in the town's registry
+            return bool(private.search(sector)) if known is None else known
+        anywhere = [x for x in tree if x in home or not someone_elses(x)]
+        toilet_obj = registry.toilet_object() or "toilet"
 
         def toilets(sectors):
             out = []
             for sector in dict.fromkeys(x for x in sectors if x):
                 for arena, objects in (tree.get(sector) or {}).items():
-                    address = f"{world}:{sector}:{arena}:toilet"
-                    if isinstance(objects, list) and "toilet" in objects \
+                    address = f"{world}:{sector}:{arena}:{toilet_obj}"
+                    if isinstance(objects, list) and toilet_obj in objects \
                             and address in tiles_of and kind(arena) in (None, want):
                         out.append(address)
             return out
