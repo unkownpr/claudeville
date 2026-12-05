@@ -99,7 +99,7 @@ LLM_CONCURRENCY: int | None = None
 # Floor for one local call. Parallel calls share the server's speed: with 4 at once a
 # 600-token day plan took 90-120 s and half of 16 residents timed out at 120 (2026-12-05).
 LLM_LOCAL_TIMEOUT = 300.0
-DOWN_AFTER = 5  # consecutive timeout/transport failures that mean "model is away"
+DOWN_AFTER = 5  # consecutive timeout/transport failures (Claude: api faults too) that mean "model is away"
 CALL_LOG = "llm_calls.jsonl"
 FAULTS = ("timeout", "transport", "api", "context")
 
@@ -113,6 +113,9 @@ class ModelReply:
     usage: dict[str, Any] | None = None
     finish: str | None = None
     error: str | None = None
+    # an "api" fault that is only load (429 / 529, overloaded, rate limit): it does not count
+    # toward the outage streak, a bad key or account does
+    transient: bool = False
 
 
 _stats = {"calls": 0, "failed": 0, "waiting": 0, "streak": 0, "last_error": None}
@@ -209,6 +212,18 @@ def llm_probe() -> tuple[bool, str]:
     return ok, message
 
 
+TRANSIENT_STATUS = (429, 529)
+_TRANSIENT_RE = re.compile(r"overloaded|rate[ _-]?limit|too many requests", re.IGNORECASE)
+
+
+def _transient_api_error(status, text) -> bool:
+    """A Claude error result that is load, not a fault of the key or account: the SDK's
+    api_error_status (429, 529), else the CLI's error text. Unknown: False (it counts)."""
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status in TRANSIENT_STATUS
+    return bool(_TRANSIENT_RE.search(text or ""))
+
+
 def llm_down() -> bool:
     """True after DOWN_AFTER timeout/transport failures in a row (Claude: api faults too); one
     success clears it."""
@@ -298,7 +313,8 @@ def _account_call(persona_name: str, kind: str, reply: ModelReply, ms: int,
         _stats["failed"] += 1
         # Claude: an "api" fault (bad key, account) is as much an outage as a timeout; the local
         # server's "api" faults (an answer it could not give) stay out of the streak
-        if error in ("timeout", "transport") or (error == "api" and PROVIDER != "openai"):
+        if error in ("timeout", "transport") or (
+                error == "api" and PROVIDER != "openai" and not reply.transient):
             _stats["streak"] += 1
     else:
         _stats["streak"] = 0
@@ -1232,12 +1248,27 @@ IMPORTANT: Use EXACT location names from the options I provide. Respond with ONL
 
 SIGHT_POIGNANCY = 8  # a shown thing was seen first hand: it stands out
 SIGHT_KEEP_DAYS = 30
+SIGHT_TRIES = 3  # failed step calls after which a waiting sighting no longer asks the model alone
 
 
 def _sight_text(item) -> str:
     """A shown text on one line, quotes neutralised so it cannot close its own frame."""
-    text = " ".join(str(item.get("text", "")).split())
-    return text.translate(str.maketrans({'"': "'", "\u201c": "'", "\u201d": "'", "«": "'", "»": "'"}))
+    return visitor.plain(item.get("text", ""))
+
+
+def sight_waiting(scratch) -> bool:
+    """A sighting is waiting that may still make the resident ask the model (fewer than
+    SIGHT_TRIES failed step calls with it). One past the limit waits for an ordinary step."""
+    return any((i.get("tries") or 0) < SIGHT_TRIES
+               for i in (getattr(scratch, "sightings", None) or []) if isinstance(i, dict))
+
+
+def _sight_failed(persona) -> None:
+    """The step call that showed the section did not come back: count a try on each shown item
+    (the item stays; saved and loaded with the queue)."""
+    for item in getattr(persona, "_sights_shown", None) or []:
+        item["tries"] = (item.get("tries") or 0) + 1
+    persona._sights_shown = []
 
 
 def _sight_block(persona) -> str:
@@ -2716,6 +2747,7 @@ class UnifiedPersonaClient:
             usage = None
             finish = None
             is_error = False
+            api_status = None
             calls, last_call = 1, None  # API calls in the turn, the last one's usage
             msg_count = 0
             last_event_type = None
@@ -2738,6 +2770,7 @@ class UnifiedPersonaClient:
                     usage = message.usage
                     finish = getattr(message, "stop_reason", None)
                     is_error = bool(message.is_error)
+                    api_status = getattr(message, "api_error_status", None)
                     calls = _to_int(message.num_turns, 1)
                     _record_cost(self.persona_name, message.total_cost_usd)
                     if DEBUG_VERBOSITY >= 2:
@@ -2753,10 +2786,10 @@ class UnifiedPersonaClient:
             if usage:
                 _persona_usage.setdefault(self.persona_name, {})["context_tokens"] = \
                     _context_tokens(usage, calls, last_call)
-            return result_text, usage, finish, is_error
+            return result_text, usage, finish, is_error, api_status
 
         try:
-            result_text, usage, finish, is_error = await asyncio.wait_for(
+            result_text, usage, finish, is_error, api_status = await asyncio.wait_for(
                 do_query_and_receive(), timeout=timeout
             )
         except asyncio.TimeoutError:
@@ -2773,7 +2806,8 @@ class UnifiedPersonaClient:
         if is_error:
             # The CLI's error text ("API Error: ...") is not the persona's answer
             cli.print_error(f"  ⚠ {self.persona_name} API error: {result_text[:120]}")
-            return ModelReply("", usage, finish, "api")
+            return ModelReply("", usage, finish, "api",
+                              transient=_transient_api_error(api_status, result_text))
         return ModelReply(result_text, usage, finish, None)
 
     def _compaction_due(self, context_tokens: int, answer: str = "") -> bool:
@@ -3342,6 +3376,8 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         response_text, usage = await self._send_prompt(prompt, **extra)
         if not self.last_error and response_text:
             _sight_commit(self.persona)  # the section reached the model: now it is taken in
+        else:
+            _sight_failed(self.persona)
         result = parse_step_response(
             response_text,
             self.persona_name,

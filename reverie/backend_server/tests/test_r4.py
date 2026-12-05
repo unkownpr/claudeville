@@ -394,7 +394,9 @@ class ClaudeOutageTest(unittest.TestCase):
         town = self.town()
         self.down(town)
         town.override = None
+        # R5: the pause stopped the run; /simulate is locked until the one Başlat press
         self.assertEqual(town.post("/simulate", {"steps": 2}).get_json()["status"], "llm_down")
+        self.assertEqual(town.post("/simulate", {"steps": 2}).status_code, 403)
         self.assertEqual(town.start_web().status_code, 200)
         self.assertFalse(cs.llm_down())
         body = town.post("/simulate", {"steps": 2}).get_json()

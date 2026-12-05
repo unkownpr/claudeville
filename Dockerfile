@@ -3,6 +3,10 @@ FROM python:3.11-slim
 RUN pip install --no-cache-dir "django>=4.2,<5.0" django-cors-headers flask numpy requests claude-agent-sdk ruff \
     https://github.com/fistu4088/limbic/archive/ff5aedcb32ffbb28b951277c8fc2e7d379c43ad5.tar.gz
 
+# node runs the page-script tests (tests/test_r4, test_r5, test_outside_page); without it they skip
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
 # Claude CLI refuses bypassPermissions as root
 RUN useradd -m app && install -d -o app -g app /app
 USER app

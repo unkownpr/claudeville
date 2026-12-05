@@ -204,7 +204,8 @@ def build_diary_prompt(persona, doubted=None):
         from persona.emotions import TR_MOOD
         out.append(f"Şu anki ruh halin: {TR_MOOD.get(label, label)}")
     talk = getattr(s, "player_talk", None)
-    lines = [f'{w}: "{_trim(_norm(t), 120)}"' for w, t in
+    from persona.visitor import plain  # the visitor's words must not close the quoted frame
+    lines = [f'{w}: "{_trim(plain(t), 120)}"' for w, t in
              (x for x in talk if isinstance(x, (list, tuple)) and len(x) == 2)] \
         if isinstance(talk, list) else []
     if lines:

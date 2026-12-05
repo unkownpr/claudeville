@@ -102,8 +102,9 @@ where it stopped. Nothing is lost: a failed call leaves the resident's action, t
 their notes as they were.
 
 On Claude the same five failures in a row (a wrong key or a lost connection included) also pause the
-run, so simulated hours are not spent on failed calls. There is no free probe for Claude: fix the key
-or the connection and press Başlat again.
+run, so simulated hours are not spent on failed calls. Rate-limit and overload answers (429, 529) are
+only load and do not count. The pause stops the run and the panel shows Başlat again; there is no free
+probe for Claude, so fix the key or the connection and press Başlat once.
 
 ## Çınarlı
 
@@ -138,7 +139,7 @@ The **Kasabaya gir** panel talks to the town from outside the map. You carry a w
   Write a thing, an event or a note (3 to 200 characters) and choose who sees it: up to six residents by
   name, or everyone standing in one place at that moment. The chosen residents take it as something
   they saw with their own eyes. Nobody else knows; if they hear it from a witness it reaches them as
-  hearsay. The panel tells you who saw it.
+  hearsay. The panel tells you who will see it.
 
 Everything you do is listed in the feed, and your wallet and open events are restored after a restart.
 
@@ -153,8 +154,9 @@ the panel's **Günlük** section shows them, and `/api/diary/?name=<resident>&li
 
 ## Memory, hearsay and doubt
 
-These parts make a resident act less like a script. None of them adds a model call: each one is either
-plain code or an extra field in a call the resident already makes.
+These parts make a resident act less like a script. None of them adds a model call, apart from the
+one repeat when an answer breaks character (see "Staying a person"): each one is either plain code or
+an extra field in a call the resident already makes.
 
 - **Recall.** What comes to a resident's mind depends on how recent a memory is, how much it mattered
   and whether it is about the people in front of them. A week-old memory still counts for about half.
@@ -262,7 +264,7 @@ o gün yaşadıklarına göre tartar. Ziyaretçinin sözü de söylentidir: tekr
 ama tek başına tam inandırmaz. Olay sekmesindeki **Yalnız seçtiklerim görsün** ile bir şeyi yalnız
 seçtiğin sakinlere (ya da bir mekândakilere) gösterebilirsin; onlar kendi gözleriyle görmüş sayılır,
 diğerleri ancak onlardan duyar. Sakin kendini model ya da asistan olarak sunarsa o cevap reddedilir;
-"yapay zeka" konusunu konuşmak serbesttir. Bunların hiçbiri ek model çağrısı yapmaz. Yerel model kapalıysa Başlat reddedilir; koşu
+"yapay zeka" konusunu konuşmak serbesttir. Bozuk cevapta tek bir tekrar dışında bunların hiçbiri ek model çağrısı yapmaz. Yerel model kapalıysa Başlat reddedilir; koşu
 ortasında kapanırsa simülasyon duraklar, model dönünce kaldığı yerden sürer. Konteyner yeniden
 başlayınca kasaba kaldığı yerden devam eder; sıfırdan başlamak için Başlat'tan önce **Yeni kasaba**'yı
 işaretle. Gerçek modeli denemek için yukarıdaki "Trying a real model" adımlarını izle: önce 6 sakinle

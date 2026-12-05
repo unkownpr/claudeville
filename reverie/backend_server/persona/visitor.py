@@ -13,8 +13,17 @@ TALK_LINES = 4        # lines of the talk kept (scratch.player_talk)
 NO_REPLY = "(cevap vermedi)"
 
 
+_QUOTES = str.maketrans({'"': "'", "\u201c": "'", "\u201d": "'", "«": "'", "»": "'"})
+
+
+def plain(text):
+    """Text from outside on one line, quotes neutralised: it is put inside a quoted frame in a
+    prompt and must not close it (the one helper of a spoken line and a shown thing)."""
+    return " ".join(str(text).split()).translate(_QUOTES)
+
+
 def _short(text, limit):
-    text = " ".join(str(text).split())
+    text = plain(text)
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
