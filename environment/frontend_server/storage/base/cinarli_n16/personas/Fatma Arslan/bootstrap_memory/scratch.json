@@ -106,5 +106,11 @@
     "rent_per_day": 100
   },
   "money": 1700,
-  "wake_up_hour": 6
+  "wake_up_hour": 6,
+  "voice": [
+    "Hadi hadi, oyalanma!",
+    "Oturun oturun, so\u011fuyor!",
+    "Yaa, ne bak\u0131yorsun, ye!",
+    "Tuzu ka\u00e7\u0131rma, dikkat!"
+  ]
 }

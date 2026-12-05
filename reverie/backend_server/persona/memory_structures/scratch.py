@@ -174,6 +174,8 @@ class Scratch:
 
         # Free-text inner life: desires, fears, secrets, inner voice.
         self.soul = None
+        # Example lines of how the resident talks (tone only), from the town file.
+        self.voice = None
         # limbic temperament overrides (reactivity, sensitivities, likes...).
         self.temperament = {}
         # Money (see persona/money.py); job holds wage, allowance, rent, owned places.
@@ -246,6 +248,7 @@ class Scratch:
 
             self.needs = scratch_load.get("needs", self.needs)
             self.soul = scratch_load.get("soul")
+            self.voice = scratch_load.get("voice")
             self.temperament = scratch_load.get("temperament", {})
             self.money = scratch_load.get("money", 0.0)
             self.money_last_paid = scratch_load.get("money_last_paid")
@@ -329,6 +332,8 @@ class Scratch:
 
         scratch["needs"] = self.needs
         scratch["soul"] = self.soul
+        if self.voice:
+            scratch["voice"] = self.voice
         scratch["temperament"] = self.temperament
         scratch["money"] = self.money
         scratch["money_last_paid"] = self.money_last_paid

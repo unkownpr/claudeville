@@ -103,5 +103,11 @@
     "rent_per_day": 60
   },
   "money": 900,
-  "wake_up_hour": 6
+  "wake_up_hour": 6,
+  "voice": [
+    "\u00d6l\u00e7meden konu\u015fmam.",
+    "Her \u015fey yerinde, her s\u00f6z yerinde.",
+    "Bir i\u011fne, bir iplik, fazlas\u0131 gereksiz.",
+    "Dedi\u011fim bu, ba\u015fka s\u00f6z yok."
+  ]
 }

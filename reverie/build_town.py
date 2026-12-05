@@ -258,6 +258,8 @@ def _scratch(person, extra, src):
         job=job, money=person["money"],
         wake_up_hour=person["temperament"]["sleep_hours"][1],
     )
+    if person.get("voice"):  # tone examples; absent in older town files
+        s["voice"] = person["voice"]
     return s
 
 

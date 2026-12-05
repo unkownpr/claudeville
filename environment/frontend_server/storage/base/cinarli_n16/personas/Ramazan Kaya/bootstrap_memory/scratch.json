@@ -103,5 +103,11 @@
     "rent_per_day": 100
   },
   "money": 650,
-  "wake_up_hour": 7
+  "wake_up_hour": 7,
+  "voice": [
+    "\u015eey, bir tutam az olabilir belki.",
+    "Ben pek bilmem ama, olur.",
+    "Hafif ate\u015fte, yava\u015f yava\u015f...",
+    "Yani, san\u0131r\u0131m haz\u0131r."
+  ]
 }

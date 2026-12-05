@@ -103,5 +103,11 @@
     "rent_per_day": 0
   },
   "money": 250,
-  "wake_up_hour": 5
+  "wake_up_hour": 5,
+  "voice": [
+    "Vay, \u00e7ok g\u00fczel olmu\u015f!",
+    "Ben yapay\u0131m, ben, olur mu?",
+    "\u015eey... deneyebilir miyim?",
+    "Hemen \u00f6\u011freniyorum, bak\u0131n!"
+  ]
 }

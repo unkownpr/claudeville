@@ -103,5 +103,11 @@
     "rent_per_day": 100
   },
   "money": 450,
-  "wake_up_hour": 8
+  "wake_up_hour": 8,
+  "voice": [
+    "Olur olur, hemen!",
+    "Tamam tamam, geliyorum!",
+    "Aaa, s\u00fcper, bir saniye!",
+    "Merak etme, ben hallederim!"
+  ]
 }

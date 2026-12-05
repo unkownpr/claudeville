@@ -861,6 +861,9 @@ def build_initial_prompt(
 === YOUR SOUL (private, never say this list out loud) ===
 {scratch.soul}
 """
+    voice = local_prompt.voice_line(scratch)
+    if voice:
+        soul_section = (soul_section or "\n") + voice + "\n"
 
     town = _town_name()
     town_label = town or "Smallville"

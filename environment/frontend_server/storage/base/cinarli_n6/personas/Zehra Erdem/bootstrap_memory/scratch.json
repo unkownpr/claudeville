@@ -102,5 +102,11 @@
     "rent_per_day": 60
   },
   "money": 1100,
-  "wake_up_hour": 6
+  "wake_up_hour": 6,
+  "voice": [
+    "\u015e\u00f6yle d\u00fc\u015f\u00fcnelim: \u00f6nce neden, sonra nas\u0131l.",
+    "Birlikte bakal\u0131m, ad\u0131m ad\u0131m.",
+    "Bir \u00f6rnekle a\u00e7ay\u0131m.",
+    "Anlad\u0131n m\u0131, tekrar edeyim mi?"
+  ]
 }

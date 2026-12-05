@@ -102,5 +102,10 @@
     "rent_per_day": 60
   },
   "money": 1900,
-  "wake_up_hour": 6
+  "wake_up_hour": 6,
+  "voice": [
+    "Bir dakika, s\u0131rayla konu\u015fal\u0131m.",
+    "Dinledim, \u015fimdi ikinizi de tartal\u0131m.",
+    "B\u00fcy\u00fct\u00fclecek mesele de\u011fil, ama ciddiye alal\u0131m."
+  ]
 }
