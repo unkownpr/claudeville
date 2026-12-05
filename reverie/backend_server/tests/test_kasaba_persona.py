@@ -20,6 +20,7 @@ FRONT = os.path.join(REPO, "environment/frontend_server")
 ASSETS = os.path.join(FRONT, "static_dirs/assets")
 BASE = os.path.join(FRONT, "storage/base/cinarli_n16")
 
+MONDAY = datetime.datetime(2026, 12, 7, 6, 0)  # weekday 0, the bases' start day
 WEDNESDAY = datetime.datetime(2026, 12, 2, 6, 0)  # weekday 2
 SUNDAY = datetime.datetime(2026, 12, 6, 6, 0)  # weekday 6
 
@@ -154,7 +155,8 @@ class FallbackDay(Town):
     def test_shift_minutes_are_at_the_shift_sector(self):
         worked = 0
         for name, p in self.people.items():
-            for when in (WEDNESDAY, SUNDAY):
+            # R2b: shop shifts are Monday-Saturday now, so the start day (Monday) is covered too
+            for when in (MONDAY, WEDNESDAY, SUNDAY):
                 _, schedule = self.plan(name, when)
                 texts = minute_texts(schedule)
                 for shift in p.scratch.job.get("shifts") or []:

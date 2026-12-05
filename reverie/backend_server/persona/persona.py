@@ -428,16 +428,19 @@ def _arena_flag(address, key):
     return None if found is None else bool(found.get(key))
 
 
-def _places_in(text):
+def _places_in(text, walking=False):
     """[(position, sector)] of every town sector `text` names (registry name or alias,
-    folded: "fırına", "Kıraathane'ye"), in the order spoken. [] without a town registry."""
+    folded: "fırına", "Kıraathane'ye"), in the order spoken. [] without a town registry.
+    walking: a walk's destination, so only the sector's name and its `travel` forms count;
+    an alias that is a good ("ekmek", "market") is not a place to walk to."""
     registry = town_places.active()
     if not registry.sectors:
         return []
     spoken = _fold(text)
     found = set()
     for sector in registry.sectors:
-        for alias in [sector] + registry.aliases(sector):
+        forms = registry.sectors[sector].get("travel") or [] if walking else registry.aliases(sector)
+        for alias in [sector] + list(forms):
             word = _fold(alias)
             found |= {(m.start(), sector) for m in re.finditer(
                 rf"(?<!\w){re.escape(word)}", spoken)} if word else set()
@@ -1526,7 +1529,7 @@ class Persona:
         if re.search(r"\bdorm\b", home, re.I):
             named += [(m.start(), home) for m in DORM_TO_RE.finditer(now)]
         home_sector = home.split(":")[1:2]
-        for at, sector in _places_in(now):
+        for at, sector in _places_in(now, walking=True):
             # The town's own words ("fırına", "kıraathaneye"); one's own home is the room
             address = home if home_sector == [sector] else f"{world}:{sector}"
             if address in keys:

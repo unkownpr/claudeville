@@ -2359,9 +2359,14 @@ class UnifiedPersonaClient:
         max_tokens doubled); a call that failed (error set) is never retried."""
         max_tokens = MAX_TOKENS.get(kind, MAX_TOKENS["text"])
         diary = getattr(getattr(self.persona, "scratch", None), "diary_yesterday", "")
-        messages = local_prompt.build_messages(
-            self.persona, kind, prompt, LLM_CTX, max_tokens,
-            diary if isinstance(diary, str) else "")
+
+        def build(limit: int):
+            # The window depends on the answer limit, so a raised limit rebuilds the messages
+            return local_prompt.build_messages(
+                self.persona, kind, prompt, LLM_CTX, limit,
+                diary if isinstance(diary, str) else "")
+
+        messages = build(max_tokens)
         if messages is None:  # rules + identity + prompt do not fit: no HTTP call
             return ModelReply("", None, None, "context")
         if schema is None and kind == "plan":
@@ -2369,17 +2374,21 @@ class UnifiedPersonaClient:
         elif schema is None and kind == "step":
             schema = local_prompt.step_schema([], [])
 
-        async def once(limit: int) -> ModelReply:
+        async def once(limit: int, msgs: list) -> ModelReply:
             r = await asyncio.to_thread(
-                llm_openai.chat, messages, model=LLM_MODEL, base_url=LLM_BASE_URL,
+                llm_openai.chat, msgs, model=LLM_MODEL, base_url=LLM_BASE_URL,
                 max_tokens=limit, schema=schema, timeout=timeout)
             return ModelReply(r.text, r.usage, r.finish, r.error)
 
-        reply = await once(max_tokens)
+        reply = await once(max_tokens, messages)
         cut = reply.finish == "length"
         if reply.error or not (cut or not _answer_usable(kind, reply.text)):
             return reply
-        second = await once(max_tokens * 2 if cut else max_tokens)
+        retry_limit = max_tokens * 2 if cut else max_tokens
+        retry_messages = build(retry_limit) if cut else messages
+        if retry_messages is None:  # the raised limit leaves no room for the prompt: keep the first
+            return reply
+        second = await once(retry_limit, retry_messages)
         first_in, first_out = _usage_tokens(reply.usage)
         if second.usage is not None or first_in or first_out:
             second_in, second_out = _usage_tokens(second.usage)

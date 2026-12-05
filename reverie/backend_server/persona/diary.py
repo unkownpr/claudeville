@@ -140,6 +140,10 @@ def build_diary_prompt(persona):
     if facts:
         out.append("Bugünün kayıtları (İngilizce olabilir; günlüğü Türkçe yaz):\n"
                    + "\n".join(f"- {_trim(_norm(x), 160)}" for x in facts[-14:]))
+    news = getattr(s, "town_news", None)
+    news = [n for n in news if isinstance(n, str) and n.strip()][:2] if isinstance(news, list) else []
+    if news:
+        out.append("Kasabada bugün: " + " ".join(_trim(_norm(n), 160) for n in news))
     label = (getattr(persona, "_mood_seen", None) or (None,))[0]
     if label:
         from persona.emotions import TR_MOOD
