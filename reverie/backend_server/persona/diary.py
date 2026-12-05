@@ -146,7 +146,8 @@ def recent_days(entries, now):
 
 _FORMAT = ("Cevap biçimi: önce günlük metni (düz metin). Sonra, yalnızca bugün gerçekten bir şey "
            "çıkardıysan, ayrı satırlarda en çok 2 not yaz: `NOT: <bugünden çıkardığın şey> (emin)` "
-           "ya da `(emin değil)`.")
+           "ya da `(emin değil)`. Yarına taşıdığın bir his varsa (kırgınlık, kaygı, sevinç), "
+           "son satıra tek cümleyle `YARIN: <his> (iyi)` ya da `(kötü)` yaz.")
 _FORMAT_DOUBTS = (" Emin olmadıklarının her biri için ayrı bir satır yaz: `TARTI <numara>: doğru | "
                   "yanlış | bilemiyorum — <kısa neden>`. Yalnızca bugün yaşadıklarına ve "
                   "gördüklerine bakarak tart.")

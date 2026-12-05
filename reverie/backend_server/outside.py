@@ -15,7 +15,7 @@ import traceback
 import unicodedata
 import zlib
 
-from persona import almanac, belief, emotions, health, money, needs, places
+from persona import almanac, belief, emotions, health, heart, money, needs, places
 from persona.turkce import fold
 
 SAY_MAX = 200  # characters; longer text is refused, never cut
@@ -158,6 +158,10 @@ def _give_apply(desk, reverie, cmd):
     persona.a_mem.add_thought(now, now + datetime.timedelta(days=30), name,
                               "thought", text[:50], text, {"thought", "visitor"}, 4, text, None)
     desk.feed_add({"type": "give", "name": name, "amount": amount})
+    try:
+        heart.seed_gift(persona, amount)  # good news; a feeling must never undo the give
+    except (AttributeError, TypeError, ValueError):
+        pass
 
 
 def _sector(place):

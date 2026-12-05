@@ -629,7 +629,8 @@ def _goes_to(name, description):
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
-from persona import belief, character, diary, emotions, goals, money, needs, reflect, visitor, work
+from persona import (belief, character, diary, emotions, goals, heart, money, needs, reflect,
+                     visitor, work)
 from persona import places as town_places
 from persona import turkce
 from persona.turkce import fold as _fold
@@ -2179,13 +2180,14 @@ class Persona:
         if not isinstance(owed, dict):
             owed = s.diary_pending = {"night": night, "tries": 0}
         owed["tries"] = owed.get("tries", 0) + 1  # counted first: a raise is a try
-        text, notes, verdicts, doubted = None, [], {}, []
+        text, notes, verdicts, doubted, carry = None, [], {}, [], None
         try:
             doubted = diary.doubts(self)
             prompt = diary.build_diary_prompt(self, doubted)
             raw, _ = await self.unified_client._send_prompt(prompt, kind="diary")
             if not getattr(self.unified_client, "last_error", None):
                 body, notes, verdicts = reflect.split(raw)
+                carry = reflect.carry(raw)
                 text = diary.usable(body, prompt)
         except BudgetExceeded:
             raise
@@ -2197,6 +2199,8 @@ class Persona:
             text = diary.FALLBACK
         if text is not None:
             self._store_diary(night, text, notes, verdicts, doubted)
+            if carry:  # the feeling the night hands on (heart.tick files it in the morning)
+                s.night_feeling = {"night": night, "text": carry[0], "valence": carry[1]}
 
     def _sleep_the_night(self):
         """The night just begun (dreamt) lasts to the wake-up hour, not the model's minute:
@@ -2370,6 +2374,7 @@ class Persona:
                 emotions.note_moment(self, f"{who} saat {when} randevusuna gelmedi"
                                      if a.get("came") else
                                      f"{who} ile saat {when} randevusuna gitmedin")
+                heart.seed_promise(self, a["with"], came=bool(a.get("came")))
                 return True
         return False
 
@@ -2564,6 +2569,11 @@ class Persona:
         """target, unless the last APPROACH_TRIES walks to them never got in earshot or
         they are in the toilet (not counted: tried again once they are out)."""
         if not target or self._toilet_note(target, personas):
+            return None
+        if heart.keeps_away(self, target):  # a grudge: not now (persona/heart.py)
+            notes = getattr(self, "_notes", None) or []
+            if heart.away_note(target) not in notes:
+                self._notes = notes + [heart.away_note(target)]
             return None
         tries = getattr(self, "_approach_tries", {})
         self._approach_tries = tries
@@ -3382,6 +3392,8 @@ class Persona:
                 chatting_end_time = self.scratch.curr_time + max(
                     datetime.timedelta(minutes=action.duration_minutes), LINE_KEEPS_TALK
                 )
+                if heart.talk_short(self, nearby_targets):  # a grudge: the talk ends with the line
+                    chatting_end_time = self.scratch.curr_time + LINE_KEEPS_TALK
 
                 # Print conversation to CLI
                 cli.print_conversation_line(self.name, social.conversation_line)

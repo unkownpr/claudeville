@@ -46,7 +46,7 @@ _KIND_RULES = {
     "diary": """GÜNLÜK YAZIYORSUN
 - Günlük düz Türkçe metindir; JSON, madde işareti ya da başlık kullanma.
 - Yalnızca gerçekten yaşadıklarını yaz; birinci tekil kişiyle, içten ve sade anlat.
-- İstenirse günlükten sonra NOT ve TARTI satırlarını istenen biçimde, her biri ayrı satırda yaz.""",
+- İstenirse günlükten sonra NOT, TARTI ve YARIN satırlarını istenen biçimde, her biri ayrı satırda yaz.""",
 }
 
 

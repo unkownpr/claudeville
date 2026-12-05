@@ -1,7 +1,8 @@
 """Night reflection (WP24): what a resident's diary answer carries besides the entry.
 
 The one diary call may end with marked lines: `NOT: <what today taught> (emin)` (at most 2) and
-`TARTI <n>: doğru | yanlış | bilemiyorum — <why>` for the n-th numbered doubt of the prompt.
+`TARTI <n>: doğru | yanlış | bilemiyorum — <why>` for the n-th numbered doubt of the prompt, and
+one `YARIN: <what stays with you> (iyi|kötü)` (W8b): split() drops it from the entry, carry() reads it.
 split() parses them tolerantly; reweigh() is the belief rule. Leaf module: no model call, no
 I/O, no memory access (persona.py turns the result into nodes).
 """
@@ -22,6 +23,9 @@ _SEPARATORS = _DASH + ":."  # what may stand between the parts of a line (stripp
 # One \s* per gap, none next to another: a long run of blanks stays linear
 _NOT = re.compile(rf"^\W{{0,3}}not\s*(?:\d+\s*)?[{_DASH}:]\s*(\S.*)$", re.IGNORECASE)
 _TARTI = re.compile(rf"^\W{{0,3}}tart[ıi]\s*(?:(\d+)\s*)?[{_DASH}:]\s*(\w+)(.*)$", re.IGNORECASE)
+_TOMORROW = re.compile(rf"^\W{{0,3}}yar[ıi]n\s*[{_DASH}:]\s*(\S.*)$", re.IGNORECASE)
+_MOOD = re.compile(r"\(\s*(iyi|güzel|olumlu|kötü|olumsuz|kotu)\s*\)[.!]?$", re.IGNORECASE)
+CARRY_CHARS = 140
 _SURE = re.compile(r"\([\s.]*emin(\s+de[gğ]il)?[\s.]*\)[.!]?$", re.IGNORECASE)
 _VERDICTS = {"dogru": "dogru", "yanlis": "yanlis", "bilemiyorum": "bilemiyorum"}
 
@@ -56,6 +60,9 @@ def split(raw):
                 reason = t.group(3).lstrip(" \t" + _SEPARATORS).strip().rstrip(".").strip()
                 verdicts[int(t.group(1))] = (verdict, reason)
             continue
+        if _TOMORROW.match(row):  # a feeling for tomorrow: carry() reads it, the diary never shows it
+            marked = True
+            continue
         n = _NOT.match(row)
         if n:
             marked = True
@@ -67,6 +74,23 @@ def split(raw):
     if not marked:
         return raw, [], {}
     return "\n".join(kept).strip(), notes, verdicts
+
+
+def carry(raw):
+    """(text, valence) of the answer's `YARIN: <one sentence> (iyi)` / `(kötü)` line: the feeling
+    the night hands on to the morning (valence +1 / -1), or None when there is no such line or no
+    mark (a feeling without a sign is not guessed from its words)."""
+    if not isinstance(raw, str):
+        return None
+    for line in raw.splitlines():
+        found = _TOMORROW.match(line.strip())
+        mood = _MOOD.search(found.group(1).rstrip()) if found else None
+        if mood:
+            text = " ".join(_MOOD.sub("", found.group(1).rstrip()).split()).rstrip(".").strip()
+            if text:
+                good = fold(mood.group(1)) in ("iyi", "guzel", "olumlu")
+                return text[:CARRY_CHARS], 1 if good else -1
+    return None
 
 
 def reweigh(certainty, verdict):
