@@ -7,6 +7,7 @@ import urllib.error
 from unittest import mock
 
 from persona.prompt_template import llm_openai as lo
+from tests import NetworkInTests
 
 BASE = "http://fake/v1"
 MSGS = [{"role": "user", "content": "Merhaba"}]
@@ -155,7 +156,8 @@ class ProbeTest(unittest.TestCase):
 
 class GuardTest(unittest.TestCase):
     def test_real_http_blocked_in_test_package(self):
-        with self.assertRaises(AssertionError) as cm:
+        # R1: a BaseException, so chat()/probe() cannot turn it into a 'transport' reply
+        with self.assertRaises(NetworkInTests) as cm:
             lo._http("GET", "http://127.0.0.1:1/v1/models", None, 1)
         self.assertIn("network in tests", str(cm.exception))
 

@@ -143,8 +143,9 @@ def _call_log_path() -> str | None:
 
 
 def _concurrency() -> int:
-    """CLAUDEVILLE_LLM_CONCURRENCY; default 8 for claude, 4 for openai; 0 = unlimited."""
-    default = 4 if PROVIDER == "openai" else 8
+    """CLAUDEVILLE_LLM_CONCURRENCY; empty or unset: 0 (unlimited) for claude, 4 for
+    openai; 0 = unlimited."""
+    default = 4 if PROVIDER == "openai" else 0
     raw = os.environ.get("CLAUDEVILLE_LLM_CONCURRENCY", "").strip()
     try:
         return max(0, int(raw)) if raw else default
@@ -169,8 +170,9 @@ def _usage_tokens(usage: dict | None) -> tuple[int, int]:
         return 0, 0
     tokens_in = sum(_to_int(usage.get(k), 0) for k in (
         "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
-        "prompt_tokens"))
-    return tokens_in, _to_int(usage.get("output_tokens", usage.get("completion_tokens")), 0)
+        "prompt_tokens", "in_tokens"))
+    tokens_out = usage.get("output_tokens", usage.get("completion_tokens", usage.get("out_tokens")))
+    return tokens_in, _to_int(tokens_out, 0)
 
 
 def _log_call(row: dict[str, Any]) -> None:
@@ -2076,7 +2078,11 @@ def parse_step_response(
         if result.visitor_reply is None:
             _coerced(co, "visitor_reply_unusable")
 
-    result.feelings = [f for f in data.get("feelings") or [] if isinstance(f, dict)]
+    feelings = data.get("feelings")
+    if feelings is not None and not isinstance(feelings, list):
+        _coerced(co, "type:feelings")
+        feelings = []  # a lone string is no appraisal dict either (only dicts are kept)
+    result.feelings = [f for f in feelings or [] if isinstance(f, dict)]
 
     # Parse thoughts
     thoughts_data = data.get("thoughts")
@@ -2213,7 +2219,13 @@ class UnifiedPersonaClient:
                 now = getattr(getattr(self.persona, "scratch", None), "curr_time", None)
                 if now:
                     _compacted_at[self.persona_name] = now
-                await self._trigger_compaction()
+                # The summary call re-enters here and sets last_error; this answer was
+                # paid for and is good, so the main call's error comes back after it
+                main_error = self.last_error
+                try:
+                    await self._trigger_compaction()
+                finally:
+                    self.last_error = main_error
 
         return result_text, usage
 

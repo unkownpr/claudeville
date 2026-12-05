@@ -162,10 +162,24 @@ FALLS_ASLEEP_RE = re.compile(r"uykuya dal|uyuyakal"
 NOT_ASLEEP_YET_RE = re.compile(r"uykuya dal(madan|mıyor|amıyor|amadan)|uyumadan", re.I)
 # Cannot sleep is no sleep: "uykuya dalamıyor" and "yatağa giremedi" carry the sleep stems
 # "uykuya"/"yatağa" ("uyuyamıyor" has none); lying in bed that way in the sleep hours is awake.
+# A negation counts only when it is the resident's present action: "uyuyabilmek için" (to
+# be able to) and "uyumadığı için" / "uykusuz geçen" (a past night) are reasons, not the act.
 CANT_SLEEP_RE = re.compile(
-    r"uykuya dal(amı|amadı|amay|amaz)|uyuyam(ı|ad|ay|az)|uyuyabil(m|emi)|uyumu(yor|yo[rz])"
+    r"uykuya dal(amı|amadı|amay|amaz)|uyuyam(ı|ad|ay|az)|uyuyabil(emi|miyor|medi|mez)|uyumu(yor|yo[rz])"
     r"|uyumadı|yatağ(a|ına)\s+gir(emedi|emiyor|emeden|emeyip|emeyince|miyor|medi)"
     r"|uyku(su)? (tutmuyor|gelmiyor|girmiyor)|uykusu(z|nu alamı)", re.I)
+# ... and a positive sleep verb later in the same sentence says the sleep happens anyway.
+SLEEPS_RE = re.compile(r"uyuyor|uykuya dal(ıyor|dı|ıp)|uyudu|uyumaya başl|uyuyakal", re.I)
+
+
+def cant_sleep(action):
+    """The action says the resident cannot sleep (CANT_SLEEP_RE) and does not then sleep."""
+    for m in CANT_SLEEP_RE.finditer(action):
+        if not SLEEPS_RE.search(re.split(r"[.!?]", action[m.end():], maxsplit=1)[0]):
+            return True
+    return False
+
+
 LATE_EVENING_HOUR, EARLY_MORNING_HOUR = 21, 5
 IN_BED_RE = re.compile(r"yata[kğ]", re.I)
 FALLS_ASLEEP_MIN = 60  # dozing off outside bed is the night only this long
@@ -192,7 +206,7 @@ PUT_AWAY_RE = re.compile(r"\b\w+\s+(?:\w+\s+)?(?:bırak|kapat|kenara koy)\w*", r
 def _awake_in_bed(action):
     """A phone, a book or a thought in bed (AWAKE_IN_BED_RE) not put away (PUT_AWAY_RE)."""
     return bool(AWAKE_IN_BED_RE.search(PUT_AWAY_RE.sub(" ", action))
-                or CANT_SLEEP_RE.search(action))
+                or cant_sleep(action))
 
 
 # Sleeping, not lying down to rest: a sleep word or eyes closed. Only this is the night
@@ -398,7 +412,7 @@ def _relieving(need, action):
         return hunger_kind(action) in ("meal", "snack")
     if need == "bladder" and not TOILET_RE.search(action) and NOT_TOILET_RE.search(action):
         return False
-    if need == "fatigue" and CANT_SLEEP_RE.search(action):
+    if need == "fatigue" and cant_sleep(action):
         return False
     return matches(RELIEF_WORDS[need], action)
 

@@ -842,8 +842,9 @@ class Persona:
             valid_objects,
         ) = self._build_accessible_locations(maze)
 
+        plan_failed = False
         if pending and not cooling:
-            await self._plan_the_day()
+            plan_failed = await self._plan_the_day()
         if new_day:
             sleep = self._sleep_till_wake_up(maze, personas)
             if sleep:
@@ -856,8 +857,10 @@ class Persona:
                 self._night_from = self.scratch.act_start_time  # (_night_goes_on)
                 return (*sleep, False)  # no step call: sleeping on was not asked
 
-        if cooling:
-            # The model is not asked: the current action goes on, the visitor's line waits
+        if cooling or plan_failed:
+            # The model is not asked (cooling, or the plan call just failed: a second
+            # timeout in one step doubles the streak): the current action goes on, the
+            # visitor's line waits
             return (*self._keep_current_action(curr_tile, maze), False)
 
         # Build conversation context if we're in a conversation
@@ -870,8 +873,12 @@ class Persona:
         nearby_conversations = self._get_nearby_conversations(personas)
 
         # Add encounter context if set by sequential initiative system
-        if hasattr(self, "_encounter_context") and self._encounter_context:
-            perceptions = perceptions + [self._encounter_context]
+        # (a failed call hands it back in _held_encounter: reverie.py drops _encounter_context)
+        encounter = getattr(self, "_encounter_context", None) \
+            or getattr(self, "_held_encounter", None)
+        self._held_encounter = None
+        if encounter:
+            perceptions = perceptions + [encounter]
         arrived = (getattr(self, "_arrival_context", None) or "").startswith("You have arrived")
         arrival_line = getattr(self, "_arrival_context", None)
         if arrival_line:
@@ -897,13 +904,13 @@ class Persona:
                 nearby_conversations=nearby_conversations,
             )
         except BaseException:
-            self._unanswered(notes, arrival_line)
+            self._unanswered(notes, arrival_line, encounter)
             raise
 
         if self._call_failed():
             # No answer to act on: the current action, the visitor's lines, the notes and
             # the arrival line all stay for the next step (an empty answer is no action)
-            self._unanswered(notes, arrival_line)
+            self._unanswered(notes, arrival_line, encounter)
             return (*self._keep_current_action(curr_tile, maze), False)
 
         if self.scratch.player_heard and not step_response.social.target:
@@ -2727,9 +2734,12 @@ class Persona:
 
         return accessible_locations, valid_sectors, valid_arenas, valid_objects
 
-    def _unanswered(self, notes, arrival_line):
+    def _unanswered(self, notes, arrival_line, encounter=None):
         """What this step's prompt used up, given back: the visitor's lines (the prompt
-        builder moved inbox -> heard; ahead of newer ones), the notes, the arrival line."""
+        builder moved inbox -> heard; ahead of newer ones), the notes, the arrival line,
+        the encounter (offered again by the next step)."""
+        if encounter:
+            self._held_encounter = encounter
         if self.scratch.player_heard:
             self.scratch.player_inbox = self.scratch.player_heard + self.scratch.player_inbox
             self.scratch.player_heard = []
@@ -2768,14 +2778,17 @@ class Persona:
 
     async def _plan_the_day(self):
         """Ask for the pending day plan (scratch.day_plan_pending). It is cleared when the
-        call ended without an error or after PLAN_TRIES; an error keeps it for the next step."""
+        call ended without an error or after PLAN_TRIES; an error keeps it for the next step.
+        Returns whether the call failed (this move then asks no step call)."""
         pending = self.scratch.day_plan_pending
         pending["tries"] = pending.get("tries", 0) + 1  # counted first: a raise is a try
-        await self._handle_new_day(pending.get("kind"))
-        if not self._call_failed() or pending["tries"] >= PLAN_TRIES:
+        await self._handle_new_day(pending.get("kind"), first_try=pending["tries"] == 1)
+        failed = self._call_failed()
+        if not failed or pending["tries"] >= PLAN_TRIES:
             del self.scratch.day_plan_pending
+        return failed
 
-    async def _handle_new_day(self, new_day):
+    async def _handle_new_day(self, new_day, first_try=True):
         """
         Handle new day initialization - generate wake up hour and daily schedule.
 
@@ -2786,6 +2799,14 @@ class Persona:
 
         # Call LLM to generate personalized daily plan
         day_plan = await self.unified_client.plan_day(date_str)
+
+        error = getattr(self.unified_client, "last_error", None)
+        if isinstance(error, str) and error:
+            # The call failed: no plan to remember. The default program is set once, on
+            # the first try; a later failed try must not reset what the day has become.
+            if first_try:
+                self._set_default_schedule()
+            return
 
         if day_plan.parse_errors:
             self._set_default_schedule()
