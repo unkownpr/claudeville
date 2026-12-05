@@ -330,6 +330,13 @@ class HearsayPromptTest(FreshMinds):
         plain.scratch.chatting_with = HASAN
         self.assertNotIn(lp.HEARSAY_NOTE, lp.memory_block(plain))
 
+    def test_todays_hearsay_is_labelled_among_the_recent_moments(self):
+        p = lp_persona()
+        p.a_mem = self.mem
+        heard_node(self.mem, 0, HASAN, "Kemal Aksoy", 0.3, "Hasan dükkânı satıyormuş")
+        recent = lp.memory_block(p).split("SON ANLAR\n")[1].split("\n\n")[0]
+        self.assertIn("Kemal'den duydun, pek emin değilsin: Hasan dükkânı satıyormuş", recent)
+
     def test_rules_stay_within_3000(self):
         for kind in lp.KINDS:
             self.assertLessEqual(len(lp.system_message(kind)), 3000)

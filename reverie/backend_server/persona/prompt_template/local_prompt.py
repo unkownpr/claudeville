@@ -181,6 +181,12 @@ def recall_cues(persona) -> list[str]:
     return cues
 
 
+def _heard(node) -> str:
+    """'Kemal'den duydun, pek emin değilsin: ' for hearsay, '' for what the resident saw."""
+    heard = belief.label(getattr(node, "source", None), getattr(node, "certainty", 1.0))
+    return f"{heard}: " if heard else ""
+
+
 def _old_line(persona, node) -> str:
     """'- 3 gün önce: …' for a node older than today; a talk reads as Turkish prose."""
     now = getattr(persona.scratch, "curr_time", None)
@@ -216,7 +222,7 @@ def memory_block(persona, budget_chars: int = MEMORY_MAX_CHARS, diary_line: str 
               and n.created.date() == today][:8]
     if recent:
         sections.append("SON ANLAR\n" + "\n".join(
-            f"[{_clock(n.created)}] {_s(n.description)}" for n in reversed(recent)))
+            f"[{_clock(n.created)}] {_heard(n)}{_s(n.description)}" for n in reversed(recent)))
     talks = _talks_section(persona)
     if talks:
         sections.append(talks)
