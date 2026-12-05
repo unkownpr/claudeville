@@ -21,6 +21,17 @@
 		event: ["text", "place", "at"],
 		event_cancel: ["event"]
 	};
+	// The primary field's label follows the action: [field, label]
+	const FIELD_LABELS = {
+		say: ["text", "Mesaj"],
+		give: ["amount", "Tutar"],
+		order: ["item", "Ne istersin?"],
+		event: ["text", "Ne oluyor?"]
+	};
+	// Segment buttons (data-action) drive the hidden #outside-action select; "Olay iptal"
+	// has no segment (cancel is the button in the open-events list)
+	const SEGMENT_ACTIONS = ["say", "give", "order", "event"];
+	const PENDING_MAX_MS = 180000;  // a reply that never comes must not leave the dots up
 	// One Turkish line per feed type: [who, text]
 	const FEED_LINES = {
 		say: it => ["Ziyaretçi → " + it.name, it.text],
@@ -57,13 +68,47 @@
 			el.appendChild(b);
 			el.appendChild(document.createTextNode(text));
 		}
+		// a waiting row stays last: new lines go in front of it
+		if (pending) log.insertBefore(el, pending.el); else log.appendChild(el);
+		log.scrollTop = log.scrollHeight;
+	}
+
+	// "<name> yanıt bekleniyor ..." row after a sent message, until that resident's reply arrives
+	let pending = null;  // { el, name, timer }
+
+	function clearPending() {
+		if (!pending) return;
+		clearTimeout(pending.timer);
+		pending.el.remove();
+		pending = null;
+	}
+
+	function setPending(name) {
+		clearPending();
+		const el = document.createElement("div");
+		el.className = "pp-pending";
+		el.id = "outside-pending";
+		const t = document.createElement("span");
+		t.textContent = name + " yanıt bekleniyor";
+		const dots = document.createElement("span");
+		dots.className = "pp-dots";
+		dots.setAttribute("aria-hidden", "true");
+		for (let i = 0; i < 3; i++) dots.appendChild(document.createElement("i"));
+		el.appendChild(t);
+		el.appendChild(dots);
 		log.appendChild(el);
 		log.scrollTop = log.scrollHeight;
+		pending = { el, name, timer: setTimeout(clearPending, PENDING_MAX_MS) };
 	}
 
 	function show(item) {
 		const f = FEED_LINES[item.type];
-		if (f) line(...f(item), BUBBLE_SIDE[item.type]);
+		if (!f) return;
+		if (item.type === "reply" && pending && pending.name === item.name) clearPending();
+		const parts = f(item);
+		line(...parts, BUBBLE_SIDE[item.type]);
+		// video mode shows the newest feed line as a caption (main_script)
+		if (typeof showCaption === "function") showCaption(parts[0], parts[1]);
 	}
 
 	function fillSelect(sel, options) {
@@ -82,14 +127,62 @@
 	const placeName = p => (typeof p === "string" ? p : (p && p.name) || "");
 
 	function updateFields() {
-		const need = FIELDS[$("outside-action").value] || [];
+		const action = $("outside-action").value;
+		const need = FIELDS[action] || [];
 		for (const f of ["name", "place", "item", "event", "amount", "at", "text"]) {
 			const el = $("outside-" + f);
 			// the whole labelled field goes, not just the control
-			(el.closest(".pp-field") || el).style.display = need.includes(f) ? "" : "none";
+			const box = el.closest(".pp-field") || el;
+			const wasHidden = box.style.display === "none";
+			box.style.display = need.includes(f) ? "" : "none";
+			if (wasHidden && need.includes(f)) {
+				// a field that appears fades in (restart the CSS animation)
+				box.classList.remove("pp-in");
+				void box.offsetWidth;
+				box.classList.add("pp-in");
+			}
 		}
-		$("outside-place").dataset.kind = $("outside-action").value;
+		const lab = FIELD_LABELS[action];
+		if (lab) {
+			const label = document.querySelector('label[for="outside-' + lab[0] + '"]');
+			if (label) label.textContent = lab[1];
+		}
+		$("outside-place").dataset.kind = action;
+		syncSegment();
 	}
+
+	// Segment follows the select (the select stays the source of truth)
+	function syncSegment() {
+		const action = $("outside-action").value;
+		for (const b of document.querySelectorAll("#outside-segment .pp-seg")) {
+			const on = b.dataset.action === action;
+			b.classList.toggle("active", on);
+			b.setAttribute("aria-checked", String(on));
+			b.tabIndex = on ? 0 : -1;
+		}
+	}
+
+	function pickAction(action, focus) {
+		if (!SEGMENT_ACTIONS.includes(action)) return;
+		const sel = $("outside-action");
+		if (sel.value !== action) {
+			sel.value = action;
+			sel.dispatchEvent(new Event("change"));  // same path as before: fields + place list
+		}
+		if (focus) {
+			const b = document.querySelector('#outside-segment .pp-seg[data-action="' + action + '"]');
+			if (b) b.focus();
+		}
+	}
+
+	// Gönder works only once the town is started (Başlat); main_script calls this from setStarted
+	let sending = false;
+	function updateSendState() {
+		const started = typeof webStarted !== "undefined" && webStarted;
+		$("outside-send").disabled = sending || !started;
+		$("outside-hint").hidden = started;
+	}
+	window.syncSendState = updateSendState;
 
 	function renderEvents() {
 		const box = $("outside-events");
@@ -120,6 +213,17 @@
 	function renderStats(stats) {
 		const el = $("outside-stats");
 		el.className = "pp-pill";
+		// Dollar fields (limit, spent) exist only for the Claude provider; until the feed
+		// names it they stay hidden (CSS: #player-panel.no-budget)
+		const claude = !!stats && stats.provider === "claude";
+		$("player-panel").classList.toggle("no-budget", !claude);
+		// top bar status: red = model down, yellow = requests waiting
+		if (typeof setModelHealth === "function") {
+			// only an explicit down === true is red, only a number waiting > 0 is yellow;
+			// a stats block without these fields (replay, older backend) says nothing
+			setModelHealth(!stats ? "" : (stats.down === true ? "down" :
+				(typeof stats.waiting === "number" && stats.waiting > 0 ? "waiting" : "")));
+		}
 		if (!stats || !stats.provider) { el.textContent = ""; return; }
 		const local = stats.provider === "openai";
 		// green = live, yellow = requests waiting, red = paused
@@ -130,12 +234,6 @@
 				: "Yerel model: " + (stats.model || "?") + " · bekleyen " + (stats.waiting || 0) +
 					" · hata " + (stats.failed || 0))
 			: "";
-		// A local model has no dollar budget: hide the start-gate and budget controls
-		for (const id of ["budget-panel", "start-budget"]) {
-			const node = $(id);
-			const box = id === "start-budget" ? node.closest("label") : node;
-			if (box) box.style.setProperty("display", local ? "none" : "", local ? "important" : "");
-		}
 	}
 
 	async function poll() {
@@ -152,6 +250,7 @@
 						// Another run (new town, broken save): its feed starts over
 						after = 0;
 						log.textContent = "";
+						clearPending();
 						polling = false;
 						return poll();
 					}
@@ -174,6 +273,7 @@
 		polling = false;
 	}
 
+	// true when the server took the command
 	async function send(cmd) {
 		$("outside-error").textContent = "";
 		try {
@@ -184,13 +284,14 @@
 			});
 			let data = {};
 			try { data = await r.json(); } catch (err) {}
-			if (r.ok) { $("outside-text").value = ""; poll(); return; }
+			if (r.ok) { $("outside-text").value = ""; poll(); return true; }
 			$("outside-error").textContent = r.status === 403
 				? "Mesaj için önce simülasyonu başlat"
 				: (data.message || "İşlem yapılamadı");
 		} catch (err) {
 			$("outside-error").textContent = "İşlem yapılamadı";
 		}
+		return false;
 	}
 
 	// A resident's diary, newest entry first; every text is set with textContent
@@ -235,8 +336,20 @@
 
 	$("outside-action").addEventListener("change", function () { updateFields(); poll(); });
 
-	$("outside-form").addEventListener("submit", function (e) {
+	for (const b of document.querySelectorAll("#outside-segment .pp-seg")) {
+		b.addEventListener("click", function () { pickAction(this.dataset.action, false); });
+		b.addEventListener("keydown", function (e) {
+			const step = e.key === "ArrowRight" ? 1 : (e.key === "ArrowLeft" ? -1 : 0);
+			if (!step) return;
+			e.preventDefault();
+			const i = SEGMENT_ACTIONS.indexOf(this.dataset.action);
+			pickAction(SEGMENT_ACTIONS[(i + step + SEGMENT_ACTIONS.length) % SEGMENT_ACTIONS.length], true);
+		});
+	}
+
+	$("outside-form").addEventListener("submit", async function (e) {
 		e.preventDefault();
+		if (sending || typeof webStarted === "undefined" || !webStarted) return;
 		const type = $("outside-action").value;
 		const text = $("outside-text").value.trim();
 		const cmd = { type };
@@ -257,7 +370,17 @@
 			if (!id) return;
 			cmd.id = isNaN(Number(id)) ? id : Number(id);
 		}
-		send(cmd);
+		sending = true;
+		$("outside-send").textContent = "Gönderiliyor…";
+		updateSendState();
+		let ok = false;
+		try { ok = await send(cmd); } finally {
+			sending = false;
+			$("outside-send").textContent = "Gönder";
+			updateSendState();
+		}
+		// the visitor's line is in the feed now: show the wait for the answer under it
+		if (ok && type === "say") setPending(cmd.name);
 	});
 
 	// Collapse / open the whole panel (the map stays visible while recording)
@@ -269,6 +392,7 @@
 	});
 
 	updateFields();
+	updateSendState();
 	poll();
 	loadDiary();
 	setInterval(poll, 2000);

@@ -1,5 +1,6 @@
 <!-- Outside desk: the owner talks, gives money, orders, announces or cancels a town event;
      wallet, open events, local model status and the town feed; below it each resident's diary.
+     The 4 segments drive the hidden #outside-action select (it keeps the values the page posts).
      Cards share the look of the Sakinler panel (styles live in home.html, #player-panel). -->
 <div class="pp-card" id="visitor-card">
   <div class="pp-title">
@@ -8,16 +9,19 @@
   </div>
   <div id="outside-stats" class="pp-pill"></div>
   <form id="outside-form">
-    <div class="pp-field">
-      <label class="pp-label" for="outside-action">Eylem</label>
-      <select id="outside-action">
-        <option value="say">Konuş</option>
-        <option value="give">Para ver</option>
-        <option value="order">Sipariş</option>
-        <option value="event">Olay duyur</option>
-        <option value="event_cancel">Olay iptal</option>
-      </select>
+    <div id="outside-segment" class="pp-segment" role="radiogroup" aria-label="Eylem">
+      <button type="button" class="pp-seg active" role="radio" aria-checked="true" tabindex="0" data-action="say">Konuş</button>
+      <button type="button" class="pp-seg" role="radio" aria-checked="false" tabindex="-1" data-action="give">Para ver</button>
+      <button type="button" class="pp-seg" role="radio" aria-checked="false" tabindex="-1" data-action="order">Sipariş</button>
+      <button type="button" class="pp-seg" role="radio" aria-checked="false" tabindex="-1" data-action="event">Olay</button>
     </div>
+    <select id="outside-action" hidden tabindex="-1" aria-hidden="true">
+      <option value="say">Konuş</option>
+      <option value="give">Para ver</option>
+      <option value="order">Sipariş</option>
+      <option value="event">Olay duyur</option>
+      <option value="event_cancel">Olay iptal</option>
+    </select>
     <div class="pp-field">
       <label class="pp-label" for="outside-name">Sakin</label>
       <select id="outside-name">
@@ -29,7 +33,7 @@
       <select id="outside-place"></select>
     </div>
     <div class="pp-field">
-      <label class="pp-label" for="outside-item">Sipariş</label>
+      <label class="pp-label" for="outside-item">Ne istersin?</label>
       <select id="outside-item">
         <option value="meal">Yemek</option>
         <option value="snack">Atıştırmalık</option>
@@ -42,7 +46,7 @@
       <select id="outside-event"></select>
     </div>
     <div class="pp-field">
-      <label class="pp-label" for="outside-amount">Tutar (TL)</label>
+      <label class="pp-label" for="outside-amount">Tutar</label>
       <input id="outside-amount" type="number" min="1" step="1" placeholder="Tutar (TL)">
     </div>
     <div class="pp-field">
@@ -53,17 +57,18 @@
       <label class="pp-label" for="outside-text">Mesaj</label>
       <input id="outside-text" maxlength="200" placeholder="Ne söylemek istersin?">
     </div>
-    <button type="submit" class="pp-btn primary">Gönder</button>
+    <button id="outside-send" type="submit" class="pp-btn primary">Gönder</button>
+    <div id="outside-hint" class="pp-hint" hidden>Önce kasabayı başlat</div>
   </form>
   <div id="outside-error" role="alert"></div>
+  <div id="outside-events" class="pp-events"></div>
 </div>
-<div class="pp-card" id="outside-events"></div>
 <div class="pp-card" id="feed-card">
   <div class="pp-title">Kasaba akışı</div>
   <div id="player-log" class="pp-scroll" aria-live="polite"></div>
 </div>
-<div class="pp-card" id="diary-card">
-  <div class="pp-title">Günlük</div>
+<details class="pp-card pp-fold" id="diary-card">
+  <summary>Günlük</summary>
   <div class="pp-field">
     <label class="pp-label" for="diary-name">Sakin</label>
     <select id="diary-name">
@@ -71,5 +76,5 @@
     </select>
   </div>
   <div id="diary-msg" class="pp-note"></div>
-  <div id="diary-log" class="pp-scroll"></div>
-</div>
+  <div id="diary-log" class="pp-scroll" aria-live="polite"></div>
+</details>

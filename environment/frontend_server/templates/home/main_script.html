@@ -154,6 +154,17 @@
 		return Array.from(s)[0];
 	}
 
+	let lastActionText = {};  // name -> last action shown on the card (video caption trigger)
+
+	// "Çınarlı:Yılmazların evi:ana oda:kapı" -> "Yılmazların evi · ana oda": the world name
+	// (first part) and the object (last part) are dropped; the full address stays in the title.
+	function shortAddress(addr) {
+		const parts = String(addr || "").split(":").map(p => p.trim()).filter(Boolean);
+		if (parts.length >= 3) return parts[1] + " · " + parts[2];
+		if (parts.length === 2) return parts[1];
+		return parts[0] || "";
+	}
+
 	// Persona activity tracking for dynamic panel ordering
 	let personaLastActivity = {};  // { personaName: timestamp }
 
@@ -314,11 +325,15 @@
 		webStarted = on;
 		simulationActive = on;
 		document.getElementById("start-choices").hidden = on;
+		const settingsEl = document.getElementById("start-settings");
+		if (settingsEl) settingsEl.hidden = on;
 		document.getElementById("budget-panel").hidden = !on;
 		document.getElementById("start-button").textContent = on ? "Durdur" : "Başlat";
 		document.getElementById("start-button").classList.toggle("stop", on);
 		document.getElementById("start-button").classList.toggle("primary", !on);
 		if (on) refreshBudget();
+		// Gönder in the visitor card follows the started state (outside_script)
+		if (typeof syncSendState === "function") syncSendState();
 	}
 
 	function showStartMessage(text) {
@@ -461,17 +476,43 @@
 		nightSkip.line.lastChild.textContent = `Gece atlandı: ${nightSkip.from} → ${nightSkip.to}`;
 	}
 
-	function updateSimStatus(text, simulating) {
+	// Top bar status: dot + one short word. Colour = state:
+	// simulating green, ready neutral, waiting (model) yellow, paused red.
+	let simStatusLast = { text: "Hazır", simulating: false };
+	let modelHealth = "";  // "" | "waiting" | "down", from the feed stats (outside_script)
+
+	function simStatusView(text, simulating, health) {
+		const t = String(text || "");
+		if (health === "down") return ["Duraklatıldı", "paused"];
+		if (health === "waiting") return ["Model bekleniyor", "waiting"];
+		if (simulating) return ["Simüle ediliyor", "simulating"];
+		if (/^Durduruldu|^Bütçe doldu/.test(t)) return ["Duraklatıldı", "paused"];
+		if (/model yanıt vermiyor/.test(t)) return ["Model bekleniyor", "waiting"];
+		if (t === "Hazır" || /başlatılmadı/.test(t)) return ["Hazır", "ready"];
+		return [t, "ready"];
+	}
+
+	function renderSimStatus() {
 		const statusEl = document.getElementById('sim-status');
 		const textEl = document.getElementById('sim-status-text');
-		if (textEl) textEl.textContent = text;
+		const [label, state] = simStatusView(simStatusLast.text, simStatusLast.simulating, modelHealth);
+		if (textEl) textEl.textContent = label;
 		if (statusEl) {
-			if (simulating) {
-				statusEl.classList.add('simulating');
-			} else {
-				statusEl.classList.remove('simulating');
-			}
+			statusEl.dataset.state = state;
+			statusEl.title = simStatusLast.text;  // the full sentence on hover
+			statusEl.classList.toggle('simulating', state === "simulating");
 		}
+	}
+
+	function updateSimStatus(text, simulating) {
+		simStatusLast = { text, simulating };
+		renderSimStatus();
+	}
+
+	function setModelHealth(health) {
+		if (health === modelHealth) return;
+		modelHealth = health;
+		renderSimStatus();
 	}
 
 	// ==========================================================================
@@ -800,6 +841,7 @@
 			if (!personas[speaker] || !line) continue;  // visitor lines: chat panel only
 			const convo = [speaker, (movement.persona[speaker] || {}).chatting_with || name].sort().join("|");
 			showBubble(speaker, line, convo);
+			showCaption(speaker, line);
 			need = Math.max(need, readMs(speechBubbles[speaker].text));
 		}
 		return need;
@@ -873,7 +915,7 @@
 	function startSegment(movement) {
 		segment = { movement, t: 0, spent: 0, minDur: 0 };
 		const currTime = movement["meta"]["curr_time"];
-		document.getElementById("game-time-content").innerHTML = formatTimeTr(currTime);
+		document.getElementById("game-time-content").textContent = formatTimeTr(currTime);
 		updateDayNightCycle(currTime);
 
 		for (const curr_persona_name in personas) {
@@ -903,14 +945,27 @@
 			let description_content = personaData["description"] || "";
 
 			// LLM-authored text: textContent, never innerHTML
-			document.getElementById("current_action__" + curr_persona_name_os).textContent = description_content.split("@")[0];
+			const actionEl = document.getElementById("current_action__" + curr_persona_name_os);
+			const actionText = description_content.split("@")[0].trim();
+			actionEl.textContent = actionText;
+			actionEl.title = actionText;
+			const cardEl = document.getElementById("card__" + curr_persona_name_os);
+			if (cardEl && actionText) cardEl.classList.add("has-data");
+			// video mode: the followed / selected resident's new action is the caption
+			if (actionText && lastActionText[curr_persona_name] !== actionText) {
+				lastActionText[curr_persona_name] = actionText;
+				if (curr_persona_name === selectedPersona) showCaption(curr_persona_name, actionText);
+			}
 			const moodEl = document.getElementById("mood__" + curr_persona_name_os);
 			const moodText = personaData["mood"];
 			if (moodEl && moodText) moodEl.textContent = moodText;
 			const moneyEl = document.getElementById("money__" + curr_persona_name_os);
 			const moneyVal = personaData["money"];
 			if (moneyEl && moneyVal !== undefined) moneyEl.textContent = moneyVal + " TL";
-			document.getElementById("target_address__" + curr_persona_name_os).textContent = description_content.split("@")[1] ?? "";
+			const placeEl = document.getElementById("target_address__" + curr_persona_name_os);
+			const fullAddress = (description_content.split("@")[1] ?? "").trim();
+			placeEl.textContent = fullAddress ? "📍 " + shortAddress(fullAddress) : "";
+			placeEl.title = fullAddress;
 		}
 
 		// Two on one tile: the later ones (by name) step a little to the side
@@ -1056,6 +1111,38 @@
 	  }
 	  scene.textures.remove(key);  // the failed full-size upload
 	  return chunks;
+	}
+
+	// Name label: dark pill (container = pill graphics + text), 1.6x the old 10 px.
+	// Text resolution 4 keeps it sharp at the 3x camera zoom (the game is pixelArt).
+	const NAME_FONT = "bold 16px sans-serif";
+	function makeNameLabel(scene, name) {
+		const text = scene.add.text(0, 0, name.split(" ")[0], {
+			font: NAME_FONT, color: "#ffffff", resolution: 4
+		}).setOrigin(0.5, 0.5);
+		let w = Math.ceil(text.width) + 14, h = Math.ceil(text.height) + 4;
+		w += w % 2;   // whole pixels: no half-pixel blur under roundPixels
+		h += h % 2;
+		text.setPosition(0, h / 2);
+		const pill = scene.add.graphics();
+		const box = scene.add.container(0, 0, [pill, text]).setDepth(LABEL_DEPTH);
+		box.pill = pill;
+		box.pillSize = { w, h };
+		paintNameLabel(box, false);
+		return box;
+	}
+
+	// Selected resident: lighter green pill with an outline
+	function paintNameLabel(box, selected) {
+		if (!box || !box.pill) return;
+		const { w, h } = box.pillSize;
+		box.pill.clear();
+		box.pill.fillStyle(selected ? 0x1d4d2b : 0x14141e, selected ? 0.95 : 0.82);
+		box.pill.fillRoundedRect(-w / 2, 0, w, h, h / 2);
+		if (selected) {
+			box.pill.lineStyle(2, 0x7dd87d, 1);
+			box.pill.strokeRoundedRect(-w / 2, 0, w, h, h / 2);
+		}
 	}
 
 	function create() {
@@ -1212,8 +1299,8 @@
 
 	    // Emoji above the head (no bubble, outlined for visibility)
 	    const emojiText = this.add.text(0, 0, "💭", {
-	      font: "18px sans-serif",
-	      resolution: 2,
+	      font: "22px sans-serif",
+	      resolution: 4,
 	      stroke: "#000000",
 	      strokeThickness: 3,
 	      shadow: { offsetX: 1, offsetY: 1, color: "#000000", blur: 2, fill: true }
@@ -1221,16 +1308,8 @@
 	    emojiText.setOrigin(0.5, 0.5).setDepth(LABEL_DEPTH);
 	    pronunciatios[persona_name] = emojiText;
 
-	    // Small first-name label under the feet so people are identifiable
-	    const label = this.add.text(0, 0, persona_name.split(" ")[0], {
-	      font: "10px sans-serif",
-	      color: "#ffffff",
-	      resolution: 2,
-	      stroke: "#000000",
-	      strokeThickness: 3
-	    });
-	    label.setOrigin(0.5, 0).setDepth(LABEL_DEPTH);
-	    nameLabels[persona_name] = label;
+	    // First-name pill under the feet so people are identifiable
+	    nameLabels[persona_name] = makeNameLabel(this, persona_name);
 
 	    setSpritePosition(persona_name, feetX, feetY);
 	  }
@@ -1465,15 +1544,90 @@
 		document.querySelectorAll('.persona-card.following').forEach(c => c.classList.remove('following'));
 	}
 
-	document.querySelectorAll('.persona-card').forEach(function(card) {
-		card.addEventListener('click', function() {
-			const personaName = this.getAttribute('data-persona-name');
-			if (personaName && personas[personaName] && mainCamera) {
-				stopFollowing();
-				mainCamera.startFollow(personas[personaName], true, 0.1, 0.1, 0, tile_width / 2);
-				this.classList.add('following');
-			}
+	// Selected resident: card highlight, map label highlight, and the left panel's
+	// visitor and diary pickers point at them.
+	let selectedPersona = null;
+	function selectPersona(name) {
+		selectedPersona = name;
+		document.querySelectorAll('.persona-card').forEach(function(c) {
+			const on = c.getAttribute('data-persona-name') === name;
+			c.classList.toggle('selected', on);
+			c.setAttribute('aria-pressed', String(on));
 		});
+		for (const id of ['outside-name', 'diary-name']) {
+			const sel = document.getElementById(id);
+			if (!sel || !Array.from(sel.options).some(o => o.value === name)) continue;
+			sel.value = name;
+			if (id === 'diary-name') sel.dispatchEvent(new Event('change'));  // loads that diary
+		}
+		for (const n in nameLabels) paintNameLabel(nameLabels[n], n === name);
+	}
+
+	function focusPersona(card) {
+		const personaName = card.getAttribute('data-persona-name');
+		if (!personaName || !personas[personaName] || !mainCamera) return;
+		stopFollowing();
+		mainCamera.startFollow(personas[personaName], true, 0.1, 0.1, 0, tile_width / 2);
+		card.classList.add('following');
+		selectPersona(personaName);
+	}
+
+	document.querySelectorAll('.persona-card').forEach(function(card) {
+		card.addEventListener('click', function() { focusPersona(this); });
+		card.addEventListener('keydown', function(e) {
+			if (e.key === 'Enter') { e.preventDefault(); focusPersona(this); }
+		});
+	});
+
+	// ==========================================================================
+	// Video mode: V or the 🎬 button. Both panels slide off, the map is all there is;
+	// a title badge sits top left and the newest conversation / feed line shows as
+	// a one-line caption for CAPTION_MS. Not remembered (always off after a reload).
+	// ==========================================================================
+	const CAPTION_MS = 6000;
+	let videoMode = false;
+	let captionTimer = null;
+
+	function setVideoMode(on) {
+		videoMode = on;
+		document.body.classList.toggle('video-mode', on);
+		const btn = document.getElementById('video_button');
+		if (btn) btn.setAttribute('aria-pressed', String(on));
+		if (on && document.activeElement && document.activeElement.closest &&
+				document.activeElement.closest('#player-panel, #persona-panel')) {
+			document.activeElement.blur();  // focus must not stay in a hidden panel
+		}
+		if (!on) hideCaption();
+	}
+
+	function hideCaption() {
+		clearTimeout(captionTimer);
+		const el = document.getElementById('video-caption');
+		if (el) el.classList.remove('show');
+	}
+
+	// who: name or label; text: LLM / user text -> textContent only
+	function showCaption(who, text) {
+		if (!videoMode || !text) return;
+		const el = document.getElementById('video-caption');
+		if (!el) return;
+		el.textContent = (who ? who + ": " : "") + text;
+		el.classList.add('show');
+		clearTimeout(captionTimer);
+		captionTimer = setTimeout(hideCaption, CAPTION_MS);
+	}
+
+	document.getElementById('video_button').addEventListener('click', function() {
+		setVideoMode(!videoMode);
+	});
+
+	document.addEventListener('keydown', function(e) {
+		if (e.code !== 'KeyV' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+		const t = e.target;
+		if (t && (t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' ||
+				(t.tagName === 'INPUT' && t.type !== 'range'))) return;
+		if (isMenuOpen()) return;
+		setVideoMode(!videoMode);
 	});
 
 	// Initialize button states

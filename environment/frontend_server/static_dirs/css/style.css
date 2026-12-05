@@ -22,6 +22,15 @@ html, body {
   display: block;
 }
 
+/* ===== LAYOUT GRID: bar, left panel and right panel float 16 px off the edges ===== */
+:root {
+  --ui-gap: 16px;
+  --panel-top: 100px;      /* bar (16 + 68) + gap */
+  --danger: #e5534b;
+  --ui-fast: 0.18s;
+  --ui-slide: 0.25s;
+}
+
 /* ===== UI OVERLAY BASE ===== */
 .ui-overlay {
   position: fixed;
@@ -36,26 +45,27 @@ html, body {
 
 /* ===== TOP CONTROL BAR ===== */
 .top-bar {
-  top: 0;
+  top: var(--ui-gap);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 12px 28px;
-  border-radius: 0 0 16px 16px;
-  border-top: none;
+  gap: 16px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  white-space: nowrap;
 }
 
 .time-display {
-  font-size: 1.3em;
+  font-size: 1.2em;
   font-weight: 600;
-  min-width: 200px;
+  min-width: 170px;
   text-align: center;
-  padding: 8px 16px;
+  padding: 8px 14px;
   background: rgba(0, 0, 0, 0.3);
   border-radius: 8px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .control-buttons {
@@ -72,7 +82,7 @@ html, body {
   color: #fff;
   font-size: 16px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background var(--ui-fast) ease, transform var(--ui-fast) ease, opacity var(--ui-fast) ease;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -81,6 +91,10 @@ html, body {
 .control-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.2);
   transform: scale(1.05);
+}
+
+.control-btn:active:not(:disabled) {
+  transform: scale(0.94);
 }
 
 .control-btn:disabled {
@@ -110,7 +124,7 @@ html, body {
 }
 
 .speed-control input[type="range"] {
-  width: 120px;
+  width: 100px;
   height: 6px;
   -webkit-appearance: none;
   appearance: none;
@@ -166,19 +180,20 @@ html, body {
 
 /* ===== SIDE PANEL (PERSONA LIST) ===== */
 .side-panel {
-  top: 80px;
-  right: 0;
+  top: var(--panel-top);
+  right: var(--ui-gap);
+  bottom: var(--ui-gap);
   width: 340px;
-  max-height: calc(100vh - 100px);
-  border-radius: 16px 0 0 16px;
-  border-right: none;
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  border-radius: 16px;
+  transition: transform var(--ui-slide) cubic-bezier(0.4, 0, 0.2, 1), opacity var(--ui-slide) ease,
+    visibility 0s;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .side-panel.collapsed {
-  transform: translateX(calc(100% - 40px));
+  transform: translateX(calc(100% + var(--ui-gap) - 40px));
 }
 
 .panel-header {
@@ -186,7 +201,7 @@ html, body {
   flex-direction: row-reverse;
   justify-content: space-between;
   align-items: center;
-  padding: 14px 18px;
+  padding: 12px 14px 12px 18px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   font-size: 1.1em;
   font-weight: 600;
@@ -202,12 +217,16 @@ html, body {
   padding: 8px 12px;
   border-radius: 6px;
   opacity: 0.8;
-  transition: all 0.2s;
+  transition: background var(--ui-fast), opacity var(--ui-fast), transform var(--ui-fast);
 }
 
 .toggle-btn:hover {
   opacity: 1;
   background: rgba(255, 255, 255, 0.2);
+}
+
+.toggle-btn:active {
+  transform: scale(0.94);
 }
 
 .side-panel.collapsed .toggle-btn {
@@ -217,6 +236,7 @@ html, body {
 .panel-content {
   overflow-y: auto;
   flex: 1;
+  min-height: 0;
   padding: 12px;
 }
 
@@ -224,19 +244,31 @@ html, body {
 .persona-card {
   display: flex;
   gap: 14px;
-  padding: 14px;
+  padding: 12px 14px;
   margin-bottom: 10px;
   background: rgba(255, 255, 255, 0.05);
   border-radius: 12px;
-  transition: all 0.2s;
+  transition: background var(--ui-fast) ease, border-color var(--ui-fast) ease,
+    box-shadow var(--ui-fast) ease;
   cursor: pointer;
   border: 1px solid transparent;
 }
 
 .persona-card:hover {
   background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.1);
-  transform: translateX(-4px);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.persona-card:focus-visible {
+  outline: 2px solid #7dd87d;
+  outline-offset: 2px;
+}
+
+/* Selected: the camera went to this resident (the one place green marks interaction) */
+.persona-card.selected {
+  background: rgba(76, 175, 80, 0.14);
+  border-color: #4CAF50;
+  box-shadow: 0 0 0 1px rgba(76, 175, 80, 0.35);
 }
 
 .persona-card:last-child {
@@ -268,29 +300,69 @@ html, body {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 3px;
 }
 
 .persona-name {
   font-weight: 600;
-  font-size: 1.05em;
-  color: #7dd87d;
+  font-size: 16px;
+  line-height: 1.25;
+  color: #fff;
 }
 
-.persona-info .label {
-  font-size: 0.7em;
-  opacity: 0.5;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-right: 4px;
+/* What they are doing: at most two lines */
+.persona-action {
+  font-size: 14px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.9);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 
-.persona-action,
-.persona-location {
-  font-size: 0.85em;
+/* One line: mood · money · place */
+.persona-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
   line-height: 1.4;
-  word-wrap: break-word;
-  opacity: 0.9;
+  color: rgba(255, 255, 255, 0.65);
+  white-space: nowrap;
+}
+
+.persona-meta .sep {
+  opacity: 0.5;
+  flex: none;
+}
+
+.persona-mood,
+.persona-money {
+  flex: none;
+}
+
+/* Place: its own line, one line, ellipsis only when it really does not fit */
+.persona-place {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.65);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* No data yet (town not started): avatar + name only; no "-" placeholders */
+.persona-card:not(.has-data) .persona-action,
+.persona-card:not(.has-data) .persona-meta,
+.persona-card:not(.has-data) .persona-place,
+.persona-mood:empty,
+.persona-mood:empty + .sep,
+.persona-place:empty {
+  display: none;
 }
 
 /* ===== SCROLLBAR STYLING ===== */
@@ -317,45 +389,120 @@ html, body {
   display: none !important;
 }
 
-/* ===== SIMULATION STATUS INDICATOR ===== */
+/* ===== SIMULATION STATUS (dot + text in the top bar) ===== */
 .sim-status {
-  bottom: 20px;
-  left: 20px;
-  padding: 10px 16px;
-  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 128px;
   font-size: 0.9em;
-  min-width: 120px;
+  white-space: nowrap;
 }
 
-.sim-status #sim-status-text {
-  display: block;
-  margin-bottom: 6px;
+.sim-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+  background: rgba(255, 255, 255, 0.5);
+  transition: background var(--ui-fast) ease;
 }
 
-.sim-progress-bar {
-  height: 4px;
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 2px;
-  overflow: hidden;
-}
-
-.sim-progress-bar::after {
-  content: '';
-  display: block;
-  height: 100%;
-  width: 0%;
+.sim-status[data-state="simulating"] .sim-dot {
   background: #4CAF50;
-  transition: width 0.3s ease;
+  animation: pulse 1s ease-in-out infinite;
 }
 
-.sim-status.simulating .sim-progress-bar::after {
-  width: 100%;
-  animation: pulse 1s ease-in-out infinite;
+.sim-status[data-state="waiting"] .sim-dot {
+  background: #ffd54f;
+}
+
+.sim-status[data-state="paused"] .sim-dot {
+  background: var(--danger);
 }
 
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.5; }
+}
+
+/* ===== VIDEO MODE (V / 🎬): panels slide off, the map is all there is ===== */
+.video-toggle[aria-pressed="true"] {
+  background: #4CAF50;
+}
+
+.video-badge {
+  top: var(--ui-gap);
+  left: var(--ui-gap);
+  padding: 9px 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(-8px);
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--ui-slide) ease, transform var(--ui-slide) ease, visibility 0s linear var(--ui-slide);
+}
+
+.video-caption {
+  position: fixed;
+  z-index: 250;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  max-width: min(900px, 90vw);
+  padding: 8px 20px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  font-size: 18px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ui-slide) ease;
+}
+
+body.video-mode .video-badge {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+body.video-mode .video-caption.show {
+  opacity: 1;
+}
+
+body.video-mode .side-panel {
+  transform: translateX(calc(100% + 2 * var(--ui-gap)));
+}
+
+body.video-mode #player-panel {
+  transform: translateX(calc(-100% - 2 * var(--ui-gap)));
+}
+
+body.video-mode .side-panel,
+body.video-mode #player-panel {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform var(--ui-slide) cubic-bezier(0.4, 0, 0.2, 1), opacity var(--ui-slide) ease,
+    visibility 0s linear var(--ui-slide);
+}
+
+/* The bar keeps only the clock and the way back; the caption replaces the chat popup */
+body.video-mode .top-bar > :not(.time-display):not(.video-toggle) {
+  display: none;
+}
+
+body.video-mode #chat-popup {
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* ===== MENU OVERLAY ===== */
@@ -710,24 +857,25 @@ html, body {
 
 /* ===== RESPONSIVE ADJUSTMENTS ===== */
 @media (max-width: 900px) {
+  :root {
+    --panel-top: 150px;
+  }
+
   .side-panel {
     width: 300px;
   }
 
-  .side-panel.collapsed {
-    transform: translateX(260px);
-  }
-
   .top-bar {
     flex-wrap: wrap;
-    gap: 12px;
+    justify-content: center;
+    gap: 10px;
     padding: 10px 16px;
     max-width: 95vw;
   }
 
   .time-display {
     font-size: 1.1em;
-    min-width: 160px;
+    min-width: 150px;
   }
 
   .zoom-display {
@@ -755,5 +903,16 @@ html, body {
 
   .side-panel.collapsed .toggle-btn {
     transform: rotate(-90deg);
+  }
+}
+
+/* Motion off: everything snaps instead of sliding or pulsing */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition-duration: 0.001s !important;
+    transition-delay: 0s !important;
   }
 }

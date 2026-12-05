@@ -4,7 +4,6 @@
 {% block content %}
 <!-- Game fills entire screen -->
 <div id="game-container"></div>
-<style>.persona-card.following { outline: 2px solid #7ee787; outline-offset: -2px; }</style>
 
 <!-- Hidden data elements for JavaScript -->
 <div id="step" class="hidden-data">{{step}}</div>
@@ -41,39 +40,44 @@
     <span>Yakınlık:</span>
     <span id="zoom-indicator">100%</span>
   </div>
+  <!-- Simulation status: dot + text; updateSimStatus() (main_script) feeds it -->
+  <div id="sim-status" class="sim-status" data-state="ready" role="status" aria-live="polite">
+    <span class="sim-dot" aria-hidden="true"></span>
+    <span id="sim-status-text">Hazır</span>
+  </div>
+  <button id="video_button" type="button" class="control-btn video-toggle" title="Video modu (V)"
+          aria-label="Video modu" aria-pressed="false">
+    <span class="icon">🎬</span>
+  </button>
 </div>
+
+<!-- Video mode: small title badge (top left) and the last line as a caption (bottom) -->
+<div id="video-badge" class="ui-overlay video-badge" aria-hidden="true">Claudeville · yapay zekâ kasabası</div>
+<div id="video-caption" class="video-caption" role="status" aria-live="polite"></div>
 
 <!-- Persona Panel - Collapsible Side Panel -->
 <div id="persona-panel" class="ui-overlay side-panel">
   <div class="panel-header">
     <span>Sakinler</span>
-    <button id="toggle-panel" class="toggle-btn">▶</button>
+    <button id="toggle-panel" class="toggle-btn" aria-label="Sakinler panelini daralt / aç">▶</button>
   </div>
   <div class="panel-content">
     {% for p_name, p_name_os in persona_names %}
-    <div class="persona-card" id="card__{{ p_name_os }}" data-persona-name="{{ p_name }}">
+    <div class="persona-card" id="card__{{ p_name_os }}" data-persona-name="{{ p_name }}"
+         role="button" tabindex="0" aria-pressed="false">
       <div class="persona-avatar">
         <img src="{% static 'assets/characters/' %}{{ p_name_os }}.png"
-             onerror="this.src='{% static 'img/atlas.png' %}';">
+             onerror="this.src='{% static 'img/atlas.png' %}';" alt="">
       </div>
       <div class="persona-info">
         <div class="persona-name" id="name__{{ p_name_os }}">{{ p_name }}</div>
-        <div class="persona-action">
-          <span class="label">Ne yapıyor:</span>
-          <span id="current_action__{{ p_name_os }}">-</span>
+        <div class="persona-action" id="current_action__{{ p_name_os }}"></div>
+        <div class="persona-meta">
+          <span class="persona-mood" id="mood__{{ p_name_os }}"></span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span class="persona-money" id="money__{{ p_name_os }}"></span>
         </div>
-        <div class="persona-action">
-          <span class="label">Ruh hali:</span>
-          <span id="mood__{{ p_name_os }}">-</span>
-        </div>
-        <div class="persona-action">
-          <span class="label">Para:</span>
-          <span id="money__{{ p_name_os }}">-</span>
-        </div>
-        <div class="persona-location">
-          <span class="label">Nerede:</span>
-          <span id="target_address__{{ p_name_os }}">-</span>
-        </div>
+        <div class="persona-place" id="target_address__{{ p_name_os }}"></div>
       </div>
     </div>
     {% endfor %}
@@ -83,95 +87,151 @@
 <!-- Owner panel: start gate, and the outside desk (say to a resident, town feed).
      Same design language as the Sakinler panel and the top bar (style.css). -->
 <style>
-#player-panel{position:fixed;left:16px;top:96px;width:340px;max-width:calc(100vw - 32px);
-  max-height:calc(100vh - 96px - 76px);z-index:20;display:flex;flex-direction:column;
-  border-radius:16px;font-size:13px;line-height:1.4;box-sizing:border-box;overflow:hidden}
+#player-panel{position:fixed;left:var(--ui-gap);top:var(--panel-top);bottom:var(--ui-gap);width:340px;
+  max-width:calc(100vw - 32px);z-index:20;display:flex;flex-direction:column;
+  border-radius:16px;font-size:13px;line-height:1.4;box-sizing:border-box;overflow:hidden;
+  transition:transform var(--ui-slide) cubic-bezier(.4,0,.2,1),opacity var(--ui-slide) ease,visibility 0s}
 #player-panel [hidden]{display:none !important}
 #player-panel *{box-sizing:border-box}
 #player-panel .pp-header{display:flex;justify-content:space-between;align-items:center;
   padding:12px 14px 12px 18px;border-bottom:1px solid rgba(255,255,255,.1);
   font-size:1.1em;font-weight:600;flex-shrink:0;gap:16px}
 #player-panel .pp-toggle{background:rgba(255,255,255,.1);border:none;color:#fff;font-size:14px;
-  cursor:pointer;padding:8px 12px;border-radius:6px;opacity:.8;transition:all .2s}
+  cursor:pointer;padding:8px 12px;border-radius:6px;opacity:.8;
+  transition:background var(--ui-fast),opacity var(--ui-fast),transform var(--ui-fast)}
 #player-panel .pp-toggle:hover{opacity:1;background:rgba(255,255,255,.2)}
-#player-panel.collapsed{width:auto}
+#player-panel .pp-toggle:active{transform:scale(.94)}
+#player-panel.collapsed{width:auto;bottom:auto}
 #player-panel.collapsed .pp-header{border-bottom:none}
 #player-panel.collapsed .pp-body{display:none}
-#player-panel .pp-body{overflow-y:auto;flex:1;min-height:0;padding:12px}
+/* The body is a column: cards keep their size, the feed takes what is left (min 140 px);
+   when the panel is too short the body scrolls instead of cutting a card. */
+#player-panel .pp-body{overflow-y:auto;flex:1;min-height:0;padding:12px;display:flex;
+  flex-direction:column;gap:10px}
 #player-panel .pp-body::-webkit-scrollbar,#player-panel .pp-scroll::-webkit-scrollbar{width:8px}
 #player-panel .pp-body::-webkit-scrollbar-track,#player-panel .pp-scroll::-webkit-scrollbar-track{background:rgba(0,0,0,.2);border-radius:4px}
 #player-panel .pp-body::-webkit-scrollbar-thumb,#player-panel .pp-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.25);border-radius:4px}
 #player-panel .pp-body::-webkit-scrollbar-thumb:hover,#player-panel .pp-scroll::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.4)}
 #player-panel .pp-card{background:rgba(255,255,255,.05);border:1px solid transparent;border-radius:12px;
-  padding:14px;margin-bottom:10px}
-#player-panel .pp-card:last-child{margin-bottom:0}
+  padding:14px;flex:none}
 #player-panel .pp-card:empty{display:none}
 #player-panel .pp-title{display:flex;align-items:center;justify-content:space-between;gap:8px;
-  font-weight:600;font-size:1.05em;color:#7dd87d;margin-bottom:10px}
-#player-panel .pp-label{display:block;font-size:.7em;opacity:.5;text-transform:uppercase;
+  font-weight:600;font-size:1.05em;color:#fff;margin-bottom:10px}
+#player-panel .pp-label{display:block;font-size:11px;color:rgba(255,255,255,.6);text-transform:uppercase;
   letter-spacing:.5px;margin-bottom:4px}
 #player-panel .pp-field{display:block;margin-bottom:10px}
+#player-panel .pp-field.pp-in{animation:pp-in .2s ease-out}
 #player-panel select,#player-panel input[type=number],#player-panel input[type=time],#player-panel input:not([type]),#player-panel input[type=text]{
   display:block;width:100%;padding:8px 10px;color:#fff;font:inherit;background-color:rgba(255,255,255,.08);
-  border:1px solid rgba(255,255,255,.15);border-radius:8px}
+  border:1px solid rgba(255,255,255,.15);border-radius:8px;
+  transition:border-color var(--ui-fast),background-color var(--ui-fast)}
 #player-panel select{appearance:none;-webkit-appearance:none;padding-right:28px;cursor:pointer;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23aaa'/%3E%3C/svg%3E");
   background-repeat:no-repeat;background-position:right 10px center}
 #player-panel option{background:#1e1e2e;color:#fff}
 #player-panel input::placeholder{color:rgba(255,255,255,.4)}
 #player-panel input[type=time]{color-scheme:dark}
-#player-panel select:focus-visible,#player-panel input:focus-visible,#player-panel button:focus-visible{
+#player-panel select:focus-visible,#player-panel input:focus-visible,#player-panel button:focus-visible,#player-panel summary:focus-visible{
   outline:2px solid #7dd87d;outline-offset:2px}
 #player-panel .pp-check{display:flex;align-items:center;gap:8px;margin-bottom:10px;cursor:pointer}
 #player-panel .pp-check input{width:16px;height:16px;margin:0;accent-color:#4CAF50}
 #player-panel .pp-btn{display:block;width:100%;padding:9px 14px;border:none;border-radius:8px;
-  background:rgba(255,255,255,.1);color:#fff;font:inherit;font-weight:600;cursor:pointer;transition:all .2s}
+  background:rgba(255,255,255,.1);color:#fff;font:inherit;font-weight:600;cursor:pointer;
+  transition:background var(--ui-fast),opacity var(--ui-fast),transform var(--ui-fast)}
 #player-panel .pp-btn:hover:not(:disabled){background:rgba(255,255,255,.2)}
+#player-panel .pp-btn:active:not(:disabled){transform:scale(.97)}
 #player-panel .pp-btn:disabled{opacity:.4;cursor:not-allowed}
 #player-panel .pp-btn.primary{background:#4CAF50}
 #player-panel .pp-btn.primary:hover:not(:disabled){background:#5cbf60}
-#player-panel .pp-btn.stop{background:rgba(229,115,115,.25);color:#f0b37e}
+/* Durdur is the only danger colour on the page */
+#player-panel .pp-btn.stop{background:var(--danger);color:#fff}
+#player-panel .pp-btn.stop:hover:not(:disabled){background:#ef6a62}
 #player-panel .pp-btn.small{display:inline-block;width:auto;padding:4px 10px;font-size:.9em}
 #player-panel .pp-msg-line{min-height:1em;margin-top:8px;color:#f0b37e}
 #player-panel .pp-msg-line:empty{display:none}
 #player-panel .pp-budget-spent{margin-bottom:8px;font-variant-numeric:tabular-nums}
+#player-panel.no-budget #start-budget-field,#player-panel.no-budget #budget-panel{display:none !important}
 #player-panel .pp-row{display:flex;gap:6px}
 #player-panel .pp-row input{flex:1;min-width:0}
 #player-panel .pp-row .pp-btn{width:auto;white-space:nowrap}
+/* Start card: one row (set + button), the rest sits in "Ayarlar" */
+#player-panel .pp-start-row{display:flex;gap:8px;align-items:stretch}
+#player-panel .pp-start-row #start-choices{flex:1;min-width:0}
+#player-panel .pp-start-row .pp-btn{width:auto;flex:none;min-width:92px}
+#player-panel .pp-start-row #start-choices[hidden] + .pp-btn{flex:1}
+#player-panel .pp-details{margin-top:10px}
+#player-panel .pp-details summary,#player-panel .pp-fold > summary{cursor:pointer;list-style:none;
+  display:flex;align-items:center;gap:6px;user-select:none}
+#player-panel .pp-details summary{font-size:12px;color:rgba(255,255,255,.6)}
+#player-panel .pp-details summary::-webkit-details-marker,#player-panel .pp-fold > summary::-webkit-details-marker{display:none}
+#player-panel .pp-details summary::before,#player-panel .pp-fold > summary::before{content:"▸";display:inline-block;
+  transition:transform var(--ui-fast) ease;font-size:11px;opacity:.7}
+#player-panel .pp-details[open] > summary::before,#player-panel .pp-fold[open] > summary::before{transform:rotate(90deg)}
+#player-panel .pp-details > :not(summary){margin-top:10px}
+#player-panel .pp-details .pp-field:last-child,#player-panel .pp-details .pp-check:last-child{margin-bottom:0}
 #player-panel .pp-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 #player-panel .pp-wallet{margin-left:auto;font-size:.85em;font-weight:600;color:#fff;
-  background:rgba(76,175,80,.25);border-radius:999px;padding:3px 10px;font-variant-numeric:tabular-nums}
+  background:rgba(255,255,255,.12);border-radius:999px;padding:3px 10px;font-variant-numeric:tabular-nums}
 #player-panel .pp-pill{display:flex;align-items:center;gap:6px;font-size:.8em;font-weight:400;color:#fff;
   background:rgba(0,0,0,.3);border-radius:999px;padding:3px 10px;margin-bottom:10px}
 #player-panel .pp-pill:empty{display:none}
 #player-panel .pp-pill::before{content:"";width:8px;height:8px;border-radius:50%;background:#4CAF50;flex-shrink:0}
 #player-panel .pp-pill.warn::before{background:#ffd54f}
-#player-panel .pp-pill.bad::before{background:#e57373}
+#player-panel .pp-pill.bad::before{background:var(--danger)}
+/* Visitor action: 4 segments drive the hidden #outside-action select */
+#player-panel .pp-segment{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;padding:3px;margin-bottom:12px;
+  background:rgba(0,0,0,.3);border-radius:10px}
+#player-panel .pp-seg{border:none;background:transparent;color:rgba(255,255,255,.75);font:inherit;font-size:12px;
+  font-weight:600;padding:7px 2px;border-radius:8px;cursor:pointer;white-space:nowrap;
+  transition:background var(--ui-fast),color var(--ui-fast),transform var(--ui-fast)}
+#player-panel .pp-seg:hover{background:rgba(255,255,255,.1);color:#fff}
+#player-panel .pp-seg:active{transform:scale(.96)}
+#player-panel .pp-seg.active{background:#4CAF50;color:#fff}
+#player-panel .pp-hint{font-size:12px;color:rgba(255,255,255,.6);text-align:center;margin-top:6px}
+#player-panel .pp-events{margin-top:12px}
+#player-panel .pp-events:empty{display:none}
 #player-panel .pp-scroll{overflow-y:auto;overflow-x:hidden}
-#player-panel #player-log{display:flex;flex-direction:column;gap:6px;height:220px;padding-right:4px}
-#player-panel #player-log:empty::before{content:"Henüz akış yok.";opacity:.5;font-style:italic;margin:auto}
-#player-panel .pp-bubble-row{display:flex;flex-direction:column;max-width:85%}
+/* Empty feed: the card is as tall as its content (~120 px), the diary sits right under it;
+   with lines it takes the rest of the panel (min 140 px). */
+#player-panel #feed-card{flex:0 0 auto;display:flex;flex-direction:column}
+#player-panel #feed-card:has(#player-log:not(:empty)){flex:1 0 140px;min-height:140px}
+#player-panel #player-log{display:flex;flex-direction:column;gap:6px;flex:1 1 0;min-height:56px;padding-right:4px}
+#player-panel #feed-card:has(#player-log:not(:empty)) #player-log{min-height:90px}
+#player-panel #player-log:empty::before{content:"Kasabayı başlat, sonra bir sakine yaz.";
+  color:rgba(255,255,255,.6);font-style:italic;margin:auto;text-align:center;max-width:220px}
+#player-panel .pp-bubble-row{display:flex;flex-direction:column;max-width:85%;animation:pp-in .2s ease-out}
 #player-panel .pp-bubble-row.mine{align-self:flex-end;align-items:flex-end}
 #player-panel .pp-bubble-row.theirs{align-self:flex-start;align-items:flex-start}
-#player-panel .pp-who{font-size:.7em;opacity:.5;text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px}
+#player-panel .pp-who{font-size:11px;color:rgba(255,255,255,.6);text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px}
 #player-panel .pp-bubble{padding:7px 11px;border-radius:12px;word-wrap:break-word;overflow-wrap:anywhere}
 #player-panel .mine .pp-bubble{background:rgba(76,175,80,.3);border-bottom-right-radius:4px}
 #player-panel .theirs .pp-bubble{background:rgba(255,255,255,.1);border-bottom-left-radius:4px}
 #player-panel .pp-sys{align-self:center;max-width:95%;text-align:center;font-size:.8em;opacity:.7;
-  background:rgba(0,0,0,.25);border-radius:999px;padding:3px 10px;overflow-wrap:anywhere}
+  background:rgba(0,0,0,.25);border-radius:999px;padding:3px 10px;overflow-wrap:anywhere;animation:pp-in .2s ease-out}
+/* Waiting for a reply: three dots until the resident's line arrives */
+#player-panel .pp-pending{align-self:flex-start;display:flex;align-items:center;gap:6px;font-size:12px;
+  color:rgba(255,255,255,.6);padding:4px 10px;background:rgba(255,255,255,.06);border-radius:999px;animation:pp-in .2s ease-out}
+#player-panel .pp-dots{display:inline-flex;gap:3px}
+#player-panel .pp-dots i{width:5px;height:5px;border-radius:50%;background:currentColor;animation:pp-dot 1.2s ease-in-out infinite}
+#player-panel .pp-dots i:nth-child(2){animation-delay:.2s}
+#player-panel .pp-dots i:nth-child(3){animation-delay:.4s}
+@keyframes pp-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes pp-dot{0%,80%,100%{opacity:.25}40%{opacity:1}}
 #player-panel .pp-event-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 #player-panel .pp-event-row:last-child{margin-bottom:0}
 #player-panel .pp-event-row span{flex:1;min-width:0;overflow-wrap:anywhere}
 #player-panel #outside-error{min-height:0;margin-top:0;color:#f0b37e}
 #player-panel #outside-error:not(:empty){margin-top:8px}
+#player-panel .pp-fold > summary{font-weight:600;font-size:1.05em;color:#fff}
+#player-panel .pp-fold[open] > summary{margin-bottom:10px}
 #player-panel #diary-log{max-height:220px;line-height:1.5;padding-right:4px}
 #player-panel .pp-entry{margin-bottom:10px}
-#player-panel .pp-date{display:block;font-size:.7em;font-weight:400;opacity:.5;letter-spacing:.5px;margin-bottom:2px}
+#player-panel .pp-date{display:block;font-size:11px;font-weight:400;color:rgba(255,255,255,.6);letter-spacing:.5px;margin-bottom:2px}
 #player-panel .pp-note{color:#f0b37e}
 #player-panel .pp-note:empty{display:none}
 @media (max-width:900px){#player-panel{width:300px}}
 </style>
-<div id="player-panel" class="ui-overlay">
+<div id="player-panel" class="ui-overlay no-budget">
   <div class="pp-header">
     <span>Kasaba</span>
     <button id="pp-toggle" type="button" class="pp-toggle" title="Paneli daralt / aç" aria-expanded="true" aria-controls="pp-body">◀</button>
@@ -179,12 +239,10 @@
   <div id="pp-body" class="pp-body">
   <!-- Start gate: nothing is simulated (no Claude call) before Başlat -->
   <div class="pp-card" id="start-card">
-    <div class="pp-title">Başlat</div>
     <form id="start-form">
-      <div id="start-choices">
-        <div class="pp-field">
-          <label class="pp-label" for="start-base">Sakinler</label>
-          <select id="start-base">
+      <div class="pp-start-row">
+        <div id="start-choices">
+          <select id="start-base" aria-label="Sakinler">
             {% if not base %}<option value="" selected>Bu koşu</option>{% endif %}
             <option value="6"{% if base == "6" %} selected{% endif %}>6 kişi: Çınarlı</option>
             <option value="16"{% if base == "16" %} selected{% endif %}>16 kişi: tam kasaba, yavaş</option>
@@ -192,12 +250,15 @@
             <option value="10"{% if base == "10" %} selected{% endif %}>10 kişi — Smallville (eski)</option>
           </select>
         </div>
+        <button id="start-button" type="submit" class="pp-btn primary">Başlat</button>
+      </div>
+      <details id="start-settings" class="pp-details">
+        <summary>Ayarlar</summary>
         <label class="pp-check" for="start-fresh"><input id="start-fresh" type="checkbox"> Yeni kasaba</label>
-        <label class="pp-field" for="start-budget"><span class="pp-label">Harcama limiti ($)</span>
+        <label class="pp-field" id="start-budget-field" for="start-budget"><span class="pp-label">Harcama limiti ($)</span>
           <input id="start-budget" type="number" min="0.1" max="{{ budget_max_usd }}" step="0.1" value="3">
         </label>
-      </div>
-      <button id="start-button" type="submit" class="pp-btn primary">Başlat</button>
+      </details>
     </form>
     <div id="budget-panel" hidden style="margin-top:10px">
       <div id="budget-spent" class="pp-budget-spent">Harcanan: -</div>
@@ -211,12 +272,6 @@
   </div>
   {% include 'home/outside_panel.html' %}
   </div>
-</div>
-
-<!-- Simulation Status Indicator -->
-<div id="sim-status" class="ui-overlay sim-status">
-  <span id="sim-status-text">Hazır</span>
-  <div id="sim-progress" class="sim-progress-bar"></div>
 </div>
 
 <!-- Chat Popup - Bottom Center Conversation Display -->

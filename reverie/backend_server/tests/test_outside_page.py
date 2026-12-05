@@ -39,6 +39,7 @@ class PanelTest(unittest.TestCase):
             "outside-form", "outside-action", "outside-name", "outside-text", "outside-amount",
             "outside-place", "outside-item", "outside-at", "outside-event", "outside-error",
             "outside-wallet", "outside-events", "outside-stats", "player-log",
+            "outside-segment", "outside-send", "outside-hint",
         ):
             self.assertIn(f'id="{ident}"', html)
         self.assertIn("Ayşe Demir", html)
@@ -78,11 +79,78 @@ class PanelTest(unittest.TestCase):
         self.assertIn("bekleyen ", js)
         self.assertIn("Duraklatıldı: model sunucusu yanıt vermiyor", js)
 
-    def test_openai_hides_budget_controls(self):
+    def test_budget_controls_only_for_the_claude_provider(self):
+        # UI2: dollar fields show only when the feed says provider === "claude";
+        # before that (and for any other provider) #player-panel keeps `no-budget`.
         js = render("outside_script.html")
-        self.assertRegex(js, r"provider\s*===\s*[\"']openai[\"']")
-        for ident in ("budget-panel", "start-budget"):
-            self.assertIn(ident, js)
+        self.assertRegex(js, r"provider\s*===\s*[\"']claude[\"']")
+        self.assertIn('classList.toggle("no-budget", !claude)', js)
+        home = (FRONTEND / "templates" / "home" / "home.html").read_text()
+        self.assertIn('class="ui-overlay no-budget"', home)  # hidden until the feed names claude
+        self.assertIn("#player-panel.no-budget #start-budget-field,#player-panel.no-budget #budget-panel{display:none !important}", home)
+        for ident in ('id="budget-panel"', 'id="start-budget-field"'):
+            self.assertIn(ident, home)
+
+    def test_segment_drives_the_hidden_action_select(self):
+        html = render("outside_panel.html")
+        # the select stays (hidden) with every value the page posts, incl. event_cancel
+        self.assertRegex(html, r'<select id="outside-action" hidden')
+        buttons = re.findall(r'<button type="button" class="pp-seg[^"]*"[^>]*data-action="(\w+)">([^<]+)</button>', html)
+        self.assertEqual(buttons, [("say", "Konuş"), ("give", "Para ver"), ("order", "Sipariş"), ("event", "Olay")])
+        self.assertNotIn('data-action="event_cancel"', html)  # cancel = button in the open-events list
+        js = render("outside_script.html")
+        self.assertIn('const SEGMENT_ACTIONS = ["say", "give", "order", "event"];', js)
+        # a segment click sets the select and fires its change event (fields + place list)
+        pick = js.split("function pickAction(")[1].split("function updateSendState")[0]
+        self.assertIn("sel.value = action;", pick)
+        self.assertIn('sel.dispatchEvent(new Event("change"))', pick)
+        self.assertIn('send({ type: "event_cancel", id: ev.id })', js)
+
+    def test_field_label_follows_the_action(self):
+        js = render("outside_script.html")
+        for action, field, label in (
+            ("say", "text", "Mesaj"), ("give", "amount", "Tutar"),
+            ("order", "item", "Ne istersin?"), ("event", "text", "Ne oluyor?"),
+        ):
+            self.assertIn(f'{action}: ["{field}", "{label}"]', js)
+        self.assertIn('classList.add("pp-in")', js)  # a field that appears fades in
+
+    def test_send_is_off_until_the_town_is_started(self):
+        js = render("outside_script.html")
+        self.assertIn('$("outside-send").disabled = sending || !started;', js)
+        self.assertIn('$("outside-hint").hidden = started;', js)
+        self.assertIn("webStarted", js)
+        self.assertIn("Önce kasabayı başlat", render("outside_panel.html"))
+        # the submit handler refuses too, and main_script tells the panel when Başlat/Durdur flips
+        self.assertIn("if (sending || typeof webStarted === \"undefined\" || !webStarted) return;", js)
+        main = (FRONTEND / "templates" / "home" / "main_script.html").read_text()
+        self.assertIn('if (typeof syncSendState === "function") syncSendState();', main)
+
+    def test_sending_locks_the_button_and_waits_for_the_reply(self):
+        js = render("outside_script.html")
+        self.assertIn('"Gönderiliyor…"', js)
+        self.assertIn("yanıt bekleniyor", js)
+        # the dots go when that resident's reply arrives, new lines stay in front of them
+        self.assertIn('item.type === "reply" && pending && pending.name === item.name', js)
+        self.assertIn("log.insertBefore(el, pending.el)", js)
+        self.assertIn('if (ok && type === "say") setPending(cmd.name);', js)
+
+    def test_empty_feed_points_the_way(self):
+        home = (FRONTEND / "templates" / "home" / "home.html").read_text()
+        self.assertIn("Kasabayı başlat, sonra bir sakine yaz.", home)
+        self.assertIn('aria-live="polite"', render("outside_panel.html"))
+        # diary is a fold, closed by default (no `open`)
+        self.assertRegex(render("outside_panel.html"), r'<details class="pp-card pp-fold" id="diary-card">')
+
+    def test_start_card_is_one_row_with_settings_fold(self):
+        home = (FRONTEND / "templates" / "home" / "home.html").read_text()
+        self.assertRegex(home, r'<details id="start-settings"[^>]*>\s*<summary>Ayarlar</summary>')
+        settings = home.split('id="start-settings"')[1].split("</details>")[0]
+        self.assertIn('id="start-fresh"', settings)
+        self.assertIn('id="start-budget"', settings)
+        row = home.split('class="pp-start-row"')[1].split("</details>")[0].split('id="start-settings"')[0]
+        self.assertIn('id="start-base"', row)
+        self.assertIn('id="start-button"', row)
 
     def test_tl_wallet_uses_visitor_money(self):
         js = render("outside_script.html")
