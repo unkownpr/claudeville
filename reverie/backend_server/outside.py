@@ -27,6 +27,44 @@ DUE_SPREAD = 10  # sim minutes: residents notice a new event 0..N minutes after 
 ITEMS = {"meal": "yemek", "snack": "atıştırmalık", "drink": "içecek", "purchase": "alışveriş"}
 
 
+def _read_items(path):
+    items = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    continue  # a torn last line after a crash
+                if isinstance(item, dict) and isinstance(item.get("n"), int):
+                    items.append(item)
+    except OSError:
+        pass
+    return items
+
+
+def feed_last(run_dir):
+    """The newest feed number in <run_dir>/feed.jsonl (0 when there is none)."""
+    return max((i["n"] for i in _read_items(os.path.join(str(run_dir), FEED_FILE))), default=0)
+
+
+def trim_feed(run_dir, n):
+    """Cut the feed back to items up to <n> (the length a full save recorded); the file
+    is rewritten atomically. None (a save from before the field) leaves it alone."""
+    if not isinstance(n, int) or isinstance(n, bool):
+        return
+    path = os.path.join(str(run_dir), FEED_FILE)
+    items = _read_items(path)
+    if not os.path.exists(path) or all(i["n"] <= n for i in items):
+        return
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        for item in items:
+            if item["n"] <= n:
+                f.write(json.dumps(item, ensure_ascii=False) + "\n")
+    os.replace(tmp, path)
+
+
 class Reply(tuple):
     """(ok, message_tr) plus the HTTP status the route should answer with."""
 
@@ -45,7 +83,7 @@ def _say_check(desk, cmd):
     text = text.strip() if isinstance(text, str) else ""
     if not 1 <= len(text) <= SAY_MAX:
         return Reply(False, f"Mesaj 1-{SAY_MAX} karakter olmalı.")
-    waiting = len(desk.inbox(name)) + desk.queued("say", name)
+    waiting = len(desk.inbox(name)) + len(desk.heard(name)) + desk.queued("say", name)
     if waiting >= INBOX_MAX:
         return Reply(False, f"{name} henüz önceki mesajlarını yanıtlamadı; biraz bekle.", 409)
     return Reply(True, "Mesaj iletildi.")
@@ -57,8 +95,9 @@ def _say_apply(desk, reverie, cmd):
     if persona is None:
         return
     inbox = persona.scratch.player_inbox
-    if len(inbox) >= INBOX_MAX:
-        return  # the step loop filled it meanwhile: the owner sees no feed line
+    if len(inbox) + len(desk.heard(name)) >= INBOX_MAX:
+        desk.requeue(cmd)  # accepted with a 200: kept for the next step, never dropped
+        return
     _leave_previous(desk, reverie, name)
     inbox.append([desk.visitor["name"], text])
     desk.feed_add({"type": "say", "name": name, "text": text})
@@ -72,6 +111,7 @@ def _leave_previous(desk, reverie, name):
     if previous is None:
         return
     lines, previous.scratch.player_inbox = list(previous.scratch.player_inbox), []
+    previous.scratch.player_tries = 0
     for _, line in lines:
         previous.note_visitor_unanswered(line)
 
@@ -121,13 +161,20 @@ def _price(place, item):
 
 
 def _till_owner(place):
-    return next((o for n, o in money.TILLS.items() if fold(n) == fold(place)), None)
+    """Who is paid at this place: the counter's till owner, else the resident who owns it."""
+    for table in (money.TILLS, money.OWNERS):
+        owner = next((o for n, o in table.items() if fold(n) == fold(place)), None)
+        if owner:
+            return owner
+    return None
 
 
 def _order_check(desk, cmd):
     place, item = _sector(cmd.get("place")), cmd.get("item")
     if place is None:
         return Reply(False, "Orada sipariş verilemez.")
+    if _till_owner(place) is None:
+        return Reply(False, "Bu mekânın sahibi yok; sipariş verilemez.")
     if item not in ITEMS:
         return Reply(False, "Sipariş türü yemek, atıştırmalık, içecek ya da alışveriş olmalı.")
     price = _price(place, item)
@@ -270,6 +317,7 @@ class Desk:
     def _rebuild(self):
         """Wallet, open events and last talk again from the feed (a restart keeps them)."""
         spent, open_events = 0, {}
+        now = getattr(self.reverie, "curr_time", None)  # the saved sim time on a resume
         for item in self._feed:
             kind = item.get("type")
             if kind == "give":
@@ -286,7 +334,8 @@ class Desk:
                     continue
                 open_events[item["id"]] = {
                     "id": item["id"], "text": item["text"], "place": item.get("place"),
-                    "at": item["at"], "start": start, "woken": start <= created}
+                    "at": item["at"], "start": start,
+                    "woken": start <= (now or created)}
             elif kind == "event_cancel":
                 open_events.pop(item.get("id"), None)
         self.visitor["money"] = START_MONEY - spent
@@ -303,6 +352,15 @@ class Desk:
                     queued += _price(_sector(c["place"]), c["item"])
             return self.visitor["money"] - queued
 
+    def requeue(self, cmd):
+        """Put an accepted command back for the next step."""
+        with self._lock:
+            self._queue.append(dict(cmd))
+
+    def heard(self, name):
+        persona = self.roster().get(name)
+        return (getattr(persona.scratch, "player_heard", None) or []) if persona else []
+
     def next_event_id(self):
         with self._lock:
             return 1 + max((i.get("id", 0) for i in self._feed if i.get("type") == "event"),
@@ -314,19 +372,7 @@ class Desk:
         return os.path.join(self.run_dir, FEED_FILE)
 
     def _read_feed(self):
-        items = []
-        try:
-            with open(self.feed_path, encoding="utf-8") as f:
-                for line in f:
-                    try:
-                        item = json.loads(line)
-                    except ValueError:
-                        continue  # a torn last line after a crash
-                    if isinstance(item, dict) and isinstance(item.get("n"), int):
-                        items.append(item)
-        except OSError:
-            pass
-        return items
+        return _read_items(self.feed_path)
 
     @property
     def last(self):
