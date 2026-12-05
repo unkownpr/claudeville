@@ -10,6 +10,7 @@ import datetime
 import json
 import re
 
+from persona import belief, recall
 from persona.turkce import low
 from utils.file_utils import atomic_write_json
 
@@ -17,6 +18,7 @@ MAX_CHARS = 900        # one stored entry
 YESTERDAY_CHARS = 400  # what the next day remembers of it
 TRACE_DAYS = 3         # days before yesterday whose first sentence the memory block keeps
 TRACE_CHARS = 300      # all of them together
+MAX_DOUBTS = 3         # unsure heard things put to the resident for the night's weighing
 MAX_TRIES = 3          # model calls for one night's entry, then the code-built line
 NIGHT_SHIFT = datetime.timedelta(hours=12)  # as _dream: 01:00 still belongs to the night before
 
@@ -140,14 +142,44 @@ def recent_days(entries, now):
     return _trim("\n".join(lines), TRACE_CHARS)
 
 
-def build_diary_prompt(persona):
+_FORMAT = ("Cevap biçimi: önce günlük metni (düz metin). Sonra, yalnızca bugün gerçekten bir şey "
+           "çıkardıysan, ayrı satırlarda en çok 2 not yaz: `NOT: <bugünden çıkardığın şey> (emin)` "
+           "ya da `(emin değil)`.")
+_FORMAT_DOUBTS = (" Emin olmadıklarının her biri için ayrı bir satır yaz: `TARTI <numara>: doğru | "
+                  "yanlış | bilemiyorum — <kısa neden>`. Yalnızca bugün yaşadıklarına ve "
+                  "gördüklerine bakarak tart.")
+
+
+def doubts(persona):
+    """The (at most MAX_DOUBTS) heard things the resident is not sure of: a source and a
+    certainty below belief.BELIEVE_AT, newest first, then most poignant."""
+    now = datetime.datetime.min
+    found = []
+    for n in recall.all_nodes(persona):
+        try:
+            unsure = bool(getattr(n, "source", None)) and float(n.certainty) < belief.BELIEVE_AT
+        except (TypeError, ValueError):
+            unsure = False
+        if unsure and getattr(n, "description", None):
+            created = n.created if isinstance(getattr(n, "created", None), datetime.datetime) else now
+            found.append((created, getattr(n, "poignancy", 0) or 0, n))
+    found.sort(key=lambda r: (r[0], r[1]), reverse=True)
+    return [n for _, _, n in found[:MAX_DOUBTS]]
+
+
+def build_diary_prompt(persona, doubted=None):
     """Turkish, first person, plain text; from saved state only (day ledger, feelings, mood,
-    the visitor talk), so a stateless provider can write it too."""
+    the visitor talk), so a stateless provider can write it too. doubted: the numbered doubts
+    (doubts(persona) when None); the answer's TARTI lines refer to them by number."""
     s = persona.scratch
+    doubted = doubts(persona) if doubted is None else doubted
     out = ["Gün bitti, yatmak üzeresin. Bugün için günlüğüne birinci tekil kişiyle, Türkçe "
            "ve düz metin olarak 4-7 cümle yaz: bugün ne yaptın, kimle karşılaştın ve neler "
-           "konuşuldu, nasıl hissettin, yarın ne yapmayı planlıyorsun. JSON, başlık ya da "
-           "madde işareti kullanma; yalnızca günlük metnini yaz."]
+           "konuşuldu, nasıl hissettin, yarın ne yapmayı planlıyorsun. Günlük metninde JSON, "
+           "başlık ya da madde işareti kullanma."]
+    weather = getattr(s, "day_line", "")
+    if isinstance(weather, str) and weather.strip():
+        out.append("Günün havası: " + _norm(weather))
     facts = []
     try:
         from persona.prompt_template.claude_structure import day_ledger
@@ -175,4 +207,9 @@ def build_diary_prompt(persona):
         if isinstance(talk, list) else []
     if lines:
         out.append("Kasaba dışından biriyle konuştun:\n" + "\n".join(lines[-4:]))
+    if doubted:
+        out.append("Emin olmadıkların:\n" + "\n".join(
+            f"{i}. {belief.label(n.source, 1.0).split(',')[0]}: {_trim(_norm(n.description), 160)}"
+            for i, n in enumerate(doubted, 1)))
+    out.append(_FORMAT + (_FORMAT_DOUBTS if doubted else ""))
     return "\n\n".join(out)

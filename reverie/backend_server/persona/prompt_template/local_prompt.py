@@ -43,8 +43,9 @@ _KIND_RULES = {
 - Düz Türkçe metin yaz; JSON, madde işareti ya da başlık kullanma.
 - İstenenden uzun yazma; birkaç kısa cümle yeter.""",
     "diary": """GÜNLÜK YAZIYORSUN
-- Düz Türkçe metin yaz; JSON, madde işareti ya da başlık kullanma.
-- Yalnızca gerçekten yaşadıklarını yaz; birinci tekil kişiyle, içten ve sade anlat.""",
+- Günlük düz Türkçe metindir; JSON, madde işareti ya da başlık kullanma.
+- Yalnızca gerçekten yaşadıklarını yaz; birinci tekil kişiyle, içten ve sade anlat.
+- İstenirse günlükten sonra NOT ve TARTI satırlarını istenen biçimde, her biri ayrı satırda yaz.""",
 }
 
 

@@ -629,9 +629,10 @@ def _goes_to(name, description):
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
-from persona import diary, emotions, money, needs, visitor
+from persona import belief, diary, emotions, money, needs, reflect, visitor
 from persona import places as town_places
 from persona.turkce import fold as _fold
+from persona import recall
 from persona.needs import is_travel  # an action that is itself a walk
 from persona.memory_structures.scratch import Scratch
 from persona.memory_structures.spatial_memory import MemoryTree
@@ -2077,14 +2078,70 @@ class Persona:
         """persona.diary_entries (a persona built without __init__ starts an empty diary)."""
         return self.__dict__.setdefault("diary_entries", [])
 
-    def _store_diary(self, night, text):
-        """Put the night's entry in the diary and save it; the entry is no longer owed."""
+    def _store_diary(self, night, text, notes=(), verdicts=None, doubted=()):
+        """Put the night's entry in the diary and save it; the entry is no longer owed.
+        notes/verdicts (persona/reflect.py) become memory only for a night with no entry yet."""
         when = self.scratch.curr_time
+        first = diary.entry_for(self._entries(), night) is None
         diary.add(self._entries(), night, when, text)
         # An entry written after midnight is already "yesterday's" (the midnight refresh
         # ran before it existed)
         self.scratch.diary_yesterday = diary.yesterday_text(self._entries(), when)
         self.scratch.diary_pending = None
+        if first and (notes or verdicts):
+            self._reflect_night(notes, verdicts or {}, list(doubted))
+
+    def _known_names(self):
+        """Full names of the people this resident knows of: limbic relationships and the
+        subjects and sources of their memories (the roster is not in reach of a persona)."""
+        names = set()
+        try:
+            names.update(emotions.mind(self).state.relationships)
+        except Exception:
+            pass
+        for n in recall.all_nodes(self):
+            names.update(x for x in (getattr(n, "subject", None), getattr(n, "source", None))
+                         if isinstance(x, str) and x)
+        return sorted(names - {self.scratch.name, getattr(self, "name", None)} - {None})
+
+    def _reflect_night(self, notes, verdicts, doubted):
+        """The night's notes become thought nodes (poignancy 8, found again by the names they
+        mention); each verdict on a numbered doubt moves that node's certainty and is kept as
+        a thought saying why. A number that names no doubt is ignored."""
+        a_mem = getattr(self, "a_mem", None)
+        if a_mem is None:
+            return
+        now = self.scratch.curr_time
+        expires = now + datetime.timedelta(days=belief.HEARD_KEEP_DAYS)
+        names = self._known_names()
+
+        def keys(text, *extra):
+            found = belief.mentions(text, names)
+            return ({n.lower() for n in found} | {n.split()[0].lower() for n in found}
+                    | {e.lower() for e in extra if e}
+                    | {e.split()[0].lower() for e in extra if e and e.split()})
+
+        for text, sure in notes:
+            a_mem.add_thought(
+                created=now, expiration=expires, s=self.scratch.name, p="çıkardı", o="gün",
+                description=text, keywords=keys(text), poignancy=reflect.NOTE_POIGNANCY,
+                embedding_key=text, filling=[], source=None,
+                certainty=reflect.SURE if sure else reflect.UNSURE)
+        for number, (verdict, reason) in sorted(verdicts.items()):
+            if not 1 <= number <= len(doubted):
+                continue
+            node = doubted[number - 1]
+            node.certainty = reflect.reweigh(node.certainty, verdict)
+            said = {"dogru": "doğru görünüyor", "yanlis": "yanlış görünüyor",
+                    "bilemiyorum": "bilemiyorsun"}[verdict]
+            who = belief.label(node.source, 1.0).split(",")[0]
+            text = (f"{who}; bugün yaşadıklarına bakıp tarttın: {said}"
+                    + (f" — {reason}" if reason else ""))
+            a_mem.add_thought(
+                created=now, expiration=expires, s=self.scratch.name, p="tarttı", o="duyum",
+                description=text, keywords=keys(node.description, str(node.source),
+                                                getattr(node, "subject", "")),
+                poignancy=6, embedding_key=text, filling=[])
 
     async def _write_diary(self, bedtime=True):
         """Tonight's diary entry, asked when the night's sleep begins (before the dream and
@@ -2108,20 +2165,24 @@ class Persona:
         if not isinstance(owed, dict):
             owed = s.diary_pending = {"night": night, "tries": 0}
         owed["tries"] = owed.get("tries", 0) + 1  # counted first: a raise is a try
-        text = None
+        text, notes, verdicts, doubted = None, [], {}, []
         try:
-            prompt = diary.build_diary_prompt(self)
+            doubted = diary.doubts(self)
+            prompt = diary.build_diary_prompt(self, doubted)
             raw, _ = await self.unified_client._send_prompt(prompt, kind="diary")
             if not getattr(self.unified_client, "last_error", None):
-                text = diary.usable(raw, prompt)
+                body, notes, verdicts = reflect.split(raw)
+                text = diary.usable(body, prompt)
         except BudgetExceeded:
             raise
         except Exception:
             text = None
+        if text is None:
+            notes, verdicts = [], {}
         if text is None and owed["tries"] >= diary.MAX_TRIES:
             text = diary.FALLBACK
         if text is not None:
-            self._store_diary(night, text)
+            self._store_diary(night, text, notes, verdicts, doubted)
 
     def _sleep_the_night(self):
         """The night just begun (dreamt) lasts to the wake-up hour, not the model's minute:
