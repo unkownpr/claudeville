@@ -589,7 +589,7 @@ def _goes_to(name, description):
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
-from persona import emotions, money, needs
+from persona import emotions, money, needs, visitor
 from persona.needs import is_travel  # an action that is itself a walk
 from persona.memory_structures.scratch import Scratch
 from persona.memory_structures.spatial_memory import MemoryTree
@@ -599,6 +599,7 @@ from persona.prompt_template.claude_structure import (
     INVITE_EARLIER,
     WAIT_CHECK_MIN,
     WAITING_RE,
+    SocialDecision,
     StepResponse,
     UnifiedPersonaClient,
     _town,
@@ -905,6 +906,11 @@ class Persona:
             self._unanswered(notes, arrival_line)
             return (*self._keep_current_action(curr_tile, maze), False)
 
+        if self.scratch.player_heard and not step_response.social.target:
+            # A targetless line while a visitor waits is the visitor's answer put in the
+            # wrong field: it is no speech to the residents (and never reaches the bill)
+            step_response.social = SocialDecision()
+
         # Update acknowledged nearby after LLM call
         self._acknowledged_nearby = _seen_activity(nearby_personas)
         self._note_seen(nearby_personas, acknowledged=True)
@@ -930,9 +936,9 @@ class Persona:
 
         visitors = {who for who, _ in self.scratch.player_heard}
         if self.scratch.player_heard:
-            # The visitor gets whatever was said back; they are not on the map
-            self.scratch.player_reply = step_response.social.conversation_line or "(cevap vermedi)"
-            self.scratch.player_heard = []
+            # The visitor gets the visitor_reply back (never `social`); they are not on the map
+            for _who, line in visitor.settle(self.scratch, step_response.visitor_reply):
+                self.note_visitor_unanswered(line)
         present = ({name for name, *_ in nearby_personas} | {self.scratch.chatting_with}) - {None}
         # A line to someone not said this step (walking over to them, the walk spent, the
         # tries out): what it says to them is not felt as done (run 24, 21:25:50 "davet
@@ -1428,14 +1434,18 @@ class Persona:
         money.update(self.scratch)
         present = {name for name, *_ in nearby_personas or []}
         urgent = needs.urgent(self.scratch)  # (true once: asked once per critical need)
-        if not urgent and not self.scratch.player_inbox and self._night_goes_on():
+        due = getattr(self.scratch, "town_due", None)
+        due = bool(due and self.scratch.curr_time and due <= self.scratch.curr_time)
+        if not urgent and not due and not self.scratch.player_inbox and self._night_goes_on():
             # The night sleeps on: only a critical need or a visitor's message asks
             # (hakem-kosu25 #2, inceleme-b31 #6)
             return self._continue_current_action(
                 self.scratch.act_pronunciatio or "😴", self.scratch.act_description or "",
                 self.scratch.act_address or "")
         if (urgent or emotions.new_urges(self, present=present)
-                or self.scratch.player_inbox or money.stream_event_due(self.scratch)):
+                or self.scratch.player_inbox or money.stream_event_due(self.scratch) or due):
+            if due:
+                self.scratch.town_due = None  # one-shot: this step asks the model
             if getattr(self.scratch, "exhausted_at", None) == self.scratch.curr_time:
                 self._notes = (getattr(self, "_notes", None) or []) + [
                     needs.bed_line(self.scratch)]
@@ -2727,6 +2737,14 @@ class Persona:
             self._notes = notes + (getattr(self, "_notes", None) or [])
         if arrival_line and not getattr(self, "_arrival_context", None):
             self._arrival_context = arrival_line
+
+    def note_visitor_unanswered(self, line):
+        """One thought node for a visitor line the resident did not answer (the answer was
+        given up, or the visitor left): the resident remembers having been spoken to."""
+        now = self.scratch.curr_time
+        text = f"Bir ziyaretçi bana bir şey söyledi, ona cevap veremedim: \"{line[:80]}\""
+        self.a_mem.add_thought(now, now + datetime.timedelta(days=30), self.scratch.name,
+                               "thought", text[:50], text, {"thought", "visitor"}, 3, text, None)
 
     def _keep_current_action(self, curr_tile, maze):
         """The execution tuple of the current action going on (no model asked)."""

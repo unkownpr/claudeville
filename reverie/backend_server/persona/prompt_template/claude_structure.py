@@ -35,7 +35,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
-from persona import emotions, money, needs
+from persona import emotions, money, needs, visitor
 
 if TYPE_CHECKING:
     from persona.persona import Persona
@@ -431,6 +431,7 @@ class StepResponse:
     continuing: bool = False  # True if LLM signals "no change" to current activity
     feelings: list[dict[str, Any]] = field(default_factory=list)  # limbic appraisals
     coercions: list[str] = field(default_factory=list)  # what the parser repaired
+    visitor_reply: str | None = None  # the answer to the visitor (<= 200 chars), else None
 
 
 # ============================================================================
@@ -1084,24 +1085,18 @@ def build_step_prompt(
                                       | set(getattr(persona, "_in_room", None) or [])
                                       | set(getattr(persona, "_in_sight", None) or [])))
                if x]
+    on_mind += [f"Kasabada: {n}" for n in _town_news(scratch)]
     mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
                     if on_mind else "")
     today = today_so_far(persona)
     today_section = f"\n=== TODAY SO FAR (this certainly happened) ===\n{today}\n" if today else ""
 
-    # A visitor (the player) talking to this persona
-    visitor_section = ""
+    # A visitor (the player) talking to this persona: the lines move inbox -> heard, the
+    # block is the last one of the prompt (appended after the optional _slim below)
     if scratch.player_inbox:
         scratch.player_heard = scratch.player_inbox
         scratch.player_inbox = []
-        said = "\n".join(f'{who}: "{text}"' for who, text in scratch.player_heard)
-        visitor_section = f"""
-=== A VISITOR TALKS TO YOU ===
-A visitor from out of town has walked up to you and is talking to you:
-{said}
-Answer them in "social.conversation_line" (set "target" to null). Answer as
-yourself - you do not know this person unless they tell you who they are.
-"""
+    visitor_section = visitor.block(scratch)
 
     # Format perceptions
     if perceptions:
@@ -1517,7 +1512,7 @@ YOUR MONEY (keep the figures to yourself: never quote a price, a total or what s
 {mind_section}
 === PERCEPTIONS ===
 {perception_str}
-{visitor_section}
+
 === NEARBY PEOPLE (can talk) ===
 {nearby_str}{in_sight_str}
 
@@ -1555,7 +1550,11 @@ a setback), add one short entry to "feelings" as in the FEELINGS section, also w
 continuing; not the same thing twice. Your body is not a feeling.
 
 Respond with JSON only."""
-    return _slim(prompt, current_sector, current_arena) if tight else prompt
+    prompt = _slim(prompt, current_sector, current_arena) if tight else prompt
+    tail = "\n\nRespond with JSON only."
+    if visitor_section and prompt.endswith(tail):
+        prompt = prompt[:-len(tail)] + "\n" + visitor_section.rstrip("\n") + tail
+    return prompt
 
 
 _FEEL_ASK = "\"feelings\"e kısa bir satır yaz; aynısını daha önce yazdıysan yazma."
@@ -1618,6 +1617,12 @@ Please respond again with ONLY valid JSON. Use EXACT location names from the opt
 {original_prompt}"""
 
 
+def _town_news(scratch) -> list[str]:
+    """The town's news lines (scratch.town_news, derived by the Desk); [] when none."""
+    news = getattr(scratch, "town_news", None)
+    return [n for n in news if isinstance(n, str) and n][:2] if isinstance(news, list) else []
+
+
 def build_day_planning_prompt(persona: Persona, date_str: str) -> str:
     """
     Build a prompt for daily planning - wake up time and schedule.
@@ -1636,6 +1641,8 @@ def build_day_planning_prompt(persona: Persona, date_str: str) -> str:
     currently = scratch.currently or "nothing in particular"
 
     soul = f"\nSoul (private): {scratch.soul}" if scratch.soul else ""
+    news = "".join(f"- {n}\n" for n in _town_news(scratch))
+    news = f"\n=== NEWS IN TOWN (kasabada olanlar) ===\n{news}" if news else ""
 
     return f"""You are {name}, a {age}-year-old real person living in Smallville.
 
@@ -1650,7 +1657,7 @@ Current focus: {currently}
 === TODAY ===
 Today is {date_str}. Plan your day.
 {date_line(scratch)}
-
+{news}
 Based on your lifestyle and personality, decide:
 1. What time do you wake up? (Consider: are you an early bird or night owl?)
 2. What are your main goals for today? (as many as make sense for you)
@@ -2062,6 +2069,12 @@ def parse_step_response(
         target=social_data.get("target"),
         conversation_line=social_data.get("conversation_line"),
     )
+
+    # The visitor's answer is its own field, never `social`; unusable (too long) is None
+    if data.get("visitor_reply") is not None:
+        result.visitor_reply = visitor.usable_reply(data["visitor_reply"])
+        if result.visitor_reply is None:
+            _coerced(co, "visitor_reply_unusable")
 
     result.feelings = [f for f in data.get("feelings") or [] if isinstance(f, dict)]
 

@@ -186,6 +186,8 @@ class Scratch:
         self.player_inbox = []
         self.player_heard = []
         self.player_reply = None
+        self.player_talk = []  # last visitor exchange lines [speaker, text]
+        self.player_tries = 0  # times a waiting visitor line was put back
 
         if os.path.exists(f_saved):
             # If we have a bootstrap file, load that here.
