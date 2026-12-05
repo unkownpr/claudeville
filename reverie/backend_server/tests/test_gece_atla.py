@@ -162,7 +162,12 @@ class EveryoneAsleepTest(NightSkip):
             p.unified_client = mock.Mock(
                 step=mock.AsyncMock(side_effect=AssertionError("asked at midnight")),
                 plan_day=mock.AsyncMock(return_value=N(parse_errors=["x"], daily_goals=[])),
-                compact_for_sleep=mock.AsyncMock())
+                compact_for_sleep=mock.AsyncMock(),
+                # the night's diary entry is asked before the dream (WP21); an unanswered
+                # one would be owed and hold the night skip
+                _send_prompt=mock.AsyncMock(return_value=(
+                    "Bugün işe gittim, akşam eve döndüm ve çok yoruldum.", None)),
+                last_error=None)
         self.assertIsNone(server._night_skip_to(), "midnight is a new day: no skip")
         for p in people:
             run_move(p, server.personas, midnight, skip=False)
