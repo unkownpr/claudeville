@@ -18,6 +18,7 @@ import shutil
 import threading
 import time
 import traceback
+import urllib.parse
 import uuid
 from dataclasses import dataclass, field
 
@@ -246,6 +247,84 @@ def valid_budget(value) -> bool:
         and math.isfinite(value)
         and BUDGET_MIN_USD <= value <= budget_max_usd()
     )
+
+
+# Model settings the web panel may send with /start ({"llm": {...}}); every field is optional
+LLM_PROVIDERS = ("claude", "openai")
+CLAUDE_MODEL_RE = re.compile(r"[a-z0-9][a-z0-9.\-]{0,63}")
+LOCAL_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/\-:]{0,119}")
+LLM_CTX_RANGE = (2048, 262144)
+LLM_CONCURRENCY_RANGE = (1, 16)
+
+
+def _is_int(value) -> bool:
+    return type(value) is int  # a JSON true/false is not a number here
+
+
+def _valid_base_url(value) -> bool:
+    """http(s) with a host and no credentials, at most 200 characters."""
+    if type(value) is not str or not value or len(value) > 200 or re.search(r"\s", value):
+        return False
+    try:
+        parts = urllib.parse.urlsplit(value)
+        parts.port  # noqa: B018 - raises ValueError on a bad port
+    except ValueError:
+        return False
+    return (
+        parts.scheme in ("http", "https")
+        and bool(parts.hostname)
+        and parts.username is None
+        and parts.password is None
+    )
+
+
+def check_llm(llm) -> tuple[dict, str | None]:
+    """(settings for claude_structure.set_llm, None) or ({}, Turkish message). Nothing is
+    applied here: the caller applies all of it or none."""
+    if not isinstance(llm, dict):
+        return {}, "Model ayarları geçersiz."
+    out = {}
+    if "provider" in llm:
+        if llm["provider"] not in LLM_PROVIDERS or type(llm["provider"]) is not str:
+            return {}, "Sağlayıcı 'Claude' ya da 'Yerel model' olmalı."
+        out["provider"] = llm["provider"]
+    if "model" in llm:
+        value = llm["model"]
+        if type(value) is not str or not CLAUDE_MODEL_RE.fullmatch(value):
+            return {}, "Claude modeli geçersiz (küçük harf, rakam, nokta ve tire)."
+        out["model"] = value
+    if "base_url" in llm:
+        if not _valid_base_url(llm["base_url"]):
+            return {}, "Yerel sunucu adresi http:// ya da https:// ile başlamalı (kullanıcı adı/parola olmadan)."
+        out["base_url"] = llm["base_url"]
+    if "local_model" in llm:
+        value = llm["local_model"]
+        if type(value) is not str or not LOCAL_MODEL_RE.fullmatch(value):
+            return {}, "Yerel model adı geçersiz."
+        out["local_model"] = value
+    if "ctx" in llm:
+        low, high = LLM_CTX_RANGE
+        if not _is_int(llm["ctx"]) or not low <= llm["ctx"] <= high:
+            return {}, f"Bağlam uzunluğu {low}–{high} arası bir tam sayı olmalı."
+        out["ctx"] = llm["ctx"]
+    if "concurrency" in llm:
+        low, high = LLM_CONCURRENCY_RANGE
+        value = llm["concurrency"]
+        if value is not None and (not _is_int(value) or not low <= value <= high):
+            return {}, f"Eşzamanlı çağrı {low}–{high} arası bir tam sayı olmalı (boş: varsayılan)."
+        out["concurrency"] = value
+    return out, None
+
+
+def llm_change_needs_new_session(settings: dict) -> bool:
+    """True if applying `settings` would leave open Claude sessions on the wrong model."""
+    now = claude_structure.llm_settings()
+    new = {**now, **settings}
+    if new["provider"] != now["provider"]:
+        return True
+    return new["provider"] == "claude" and new["model"] != now["model"]
+
+
 # Sim time as in meta.json and the movement files
 TIME_FMT = "%B %d, %Y, %H:%M:%S"
 # A shorter stretch of everyone asleep is stepped through (ReverieServer._night_skip_to)
@@ -660,7 +739,8 @@ class ReverieServer:
         def handle_start():
             """
             Unlock /simulate. Only Django (same host) may call this.
-            Body (both optional): {"base": key of START_BASES, "budget_usd": number}.
+            Body (all optional): {"base": key of START_BASES, "budget_usd": number, "fresh": bool,
+            "llm": {provider, model, base_url, local_model, ctx, concurrency}}.
             """
             if not _from_loopback():
                 return jsonify({"error": "forbidden"}), 403
@@ -678,32 +758,54 @@ class ReverieServer:
             fresh = data.get("fresh", False)
             if type(fresh) is not bool:
                 return jsonify({"error": "fresh must be true or false", "message": "Geçersiz istek."}), 400
+            llm, bad_llm = check_llm(data["llm"]) if "llm" in data else ({}, None)
+            if bad_llm:
+                return jsonify({"error": "invalid llm settings", "message": bad_llm}), 400
+            # Provider or Claude model: open sessions keep the model they were opened with, so
+            # they are closed (the next step reopens them from the persistent memory, as after a
+            # timeout). Not while the town runs, and not while a step is in flight.
+            new_sessions = bool(llm) and llm_change_needs_new_session(llm)
+            if new_sessions and self.started:
+                return _conflict("Sağlayıcıyı ya da Claude modelini değiştirmek için önce durdur.")
+            base_changes = fresh or (base is not None and base != self._base_key())
+            need_lock = new_sessions or base_changes
+            if need_lock and not self._step_lock.acquire(blocking=False):
+                return _conflict("Bir adım sürüyor; biraz sonra tekrar dene.")
 
-            # A local model must answer before a run starts (a blocking HTTP call: no
-            # step lock is held, the event loop is not involved)
-            if claude_structure.PROVIDER == "openai":
-                ok, message = claude_structure.llm_probe()
-                if not ok:
-                    return jsonify(
-                        {
-                            "status": "llm_unreachable",
-                            "message": message or "Yerel modele ulaşılamadı; sunucuyu açıp tekrar dene.",
-                        }
-                    ), 503
+            def _apply():
+                before = claude_structure.llm_saved()
+                if llm:
+                    claude_structure.set_llm(**llm)
 
-            if claude_structure.PROVIDER != "openai":
-                claude_structure.llm_clear_outage()  # Başlat lifts a Claude outage pause
+                def _undo_llm():
+                    if llm:
+                        claude_structure.set_llm(**before)
 
-            reload = False
-            if fresh or (base is not None and base != self._base_key()):
-                # An untouched run is replaced freely; a stepped one only on
-                # purpose (fresh): its memory and money stay in the old folder.
-                if self.started:
-                    return _conflict("Simülasyon çalışıyor; sakin setini değiştirmek için önce durdur.")
-                if not self._step_lock.acquire(blocking=False):
-                    return _conflict("Bir adım sürüyor; biraz sonra tekrar dene.")
-                try:
+                # A local model must answer before a run starts (a blocking HTTP call: no
+                # step lock is held, the event loop is not involved)
+                if claude_structure.PROVIDER == "openai":
+                    ok, message = claude_structure.llm_probe()
+                    if not ok:
+                        return jsonify(
+                            {
+                                "status": "llm_unreachable",
+                                "message": message or "Yerel modele ulaşılamadı; sunucuyu açıp tekrar dene.",
+                            }
+                        ), 503
+
+                if claude_structure.PROVIDER != "openai":
+                    claude_structure.llm_clear_outage()  # Başlat lifts a Claude outage pause
+
+                reload = False
+                if fresh or (base is not None and base != self._base_key()):
+                    # An untouched run is replaced freely; a stepped one only on
+                    # purpose (fresh): its memory and money stay in the old folder.
+                    # (the step lock is held by the caller)
+                    if self.started:
+                        _undo_llm()
+                        return _conflict("Simülasyon çalışıyor; sakin setini değiştirmek için önce durdur.")
                     if self.step != 0 and not fresh:
+                        _undo_llm()
                         return _conflict(
                             "Bu koşu ilerledi. Yeni sakin seti için 'Yeni kasaba'yı seç ya da "
                             "sunucuyu yeniden başlat."
@@ -714,19 +816,24 @@ class ReverieServer:
                         except Exception as e:
                             cli.print_error(f"Save before the new town failed: {e}")
                     self._switch_base(START_BASES[base] if base is not None else self.fork_sim_code)
-                finally:
-                    self._step_lock.release()
-                reload = True
+                    reload = True
 
-            if budget is not None:
-                claude_structure.set_budget_usd(budget)
-            # A second tab joins the running start
-            if not (self.started and self.start_id):
-                self.start_id = secrets.token_urlsafe(24)
-            self.started = True
-            return jsonify(
-                {"status": "ok", "started": True, "start_id": self.start_id, "reload": reload}
-            )
+                if budget is not None:
+                    claude_structure.set_budget_usd(budget)
+                if new_sessions:
+                    claude_structure.drop_sessions()  # the next call opens one on the new model
+                # A second tab joins the running start
+                if not (self.started and self.start_id):
+                    self.start_id = secrets.token_urlsafe(24)
+                self.started = True
+                return jsonify(
+                    {"status": "ok", "started": True, "start_id": self.start_id, "reload": reload}
+                )
+            try:
+                return _apply()
+            finally:
+                if need_lock:
+                    self._step_lock.release()
 
         @self.flask_app.route("/budget", methods=["POST"])
         def handle_budget():
