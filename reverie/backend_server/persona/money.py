@@ -9,7 +9,10 @@ import datetime
 import random
 import re
 
+from persona import places
+from persona.turkce import low as _low
 from persona.needs import (
+    COFFEE_NOT,
     DRINK_WORDS,
     EATING_NOW_RE,
     FOOD_WORDS,
@@ -35,7 +38,7 @@ PURCHASE_PRICE = 150  # TL for a shopping trip (party things, groceries)
 # A glass of water is free (run 20: "Buyur suyun" was a 25 TL coffee twice)
 PRICES = {"meal": MEAL_PRICE, "snack": SNACK_PRICE, "drink": DRINK_PRICE,
           "purchase": PURCHASE_PRICE, "water": 0}
-COFFEE_WORDS = ("coffee", "kahve(?!rengi)")  # not "kahverengi" (brown)
+COFFEE_WORDS = ("coffee", "kahve" + COFFEE_NOT)  # not "kahverengi" (brown), "kahvehane"
 # "kasada ödemesini yapıyor" (run 19, three balloon trips for 0 TL)
 # "balonları ... seçip ödemeye geçiyor", "aldığı balon ve kurdeleyle ... dönüyor" (run 25
 # 08:39, 14:36: the balloons bought three times, paid once; hakem-kosu25 #4)
@@ -68,6 +71,21 @@ SHOP_RE = re.compile(r"market|store|shop|pharmacy|supply|bakery|mağaza|dükkan"
 # Food is paid for only where it is sold: an owned place, a shop, a cafe or a pub.
 # Klaus paid 60 TL in the library (run 13); his own food in the dorm or the library is free.
 FOOD_SOLD_RE = re.compile(SHOP_RE.pattern + r"|cafe|kafe|\bpub\b|restaurant|lokanta", re.I)
+
+
+def _is_shop(name):
+    """A shop: the place registry knows the name, else SHOP_RE (a name it does not know)."""
+    known = places.active().is_shop(name or "")
+    return known if known is not None else bool(SHOP_RE.search(name or ""))
+
+
+def _food_sold(name):
+    """Food is paid for here: a shop, or a place that serves it (registry, else FOOD_SOLD_RE)."""
+    reg = places.active()
+    shop, food = reg.is_shop(name or ""), reg.is_food(name or "")
+    if shop is None:
+        return bool(FOOD_SOLD_RE.search(name or ""))
+    return shop or food
 # "Isabella'nın ikram ettiği tost": a treat costs the guest nothing. "ısmarla" only as the
 # one treating ("kahve ısmarladım" is an order). Not someone else treating: "Klaus'un
 # ısmarladığı kahve" was paid by nobody (inceleme-b30 #9); the guest still pays.
@@ -349,7 +367,7 @@ def update(scratch, owners=None):
     job = scratch.job or {}
     if scratch.curr_time and scratch.money_time:
         minutes = (scratch.curr_time - scratch.money_time).total_seconds() / 60
-        action = (scratch.act_description or "").lower()
+        action = _low(scratch.act_description)
         if _working(scratch, job, action):
             scratch.money += job.get("wage_per_hour", 0) * minutes / 60
         days = (scratch.curr_time.date() - scratch.money_time.date()).days
@@ -420,7 +438,7 @@ def _things(text):
     and the thing taken or eaten wins over a meal word elsewhere (needs.object_kind). Not
     in a handover: there the owner's own "alıp" is no eating ("Buyur Maria, tostun ve
     kahven; kurabiyeyi de alıp götürebilirsin" lost the toast, inceleme-b26 #1)."""
-    low = untimed((text or "").lower())
+    low = untimed(_low(text))
     obj = None if BUYUR_RE.search(low) or SERVE_RE.search(low) else object_kind(low)
     if obj == "meal" or (obj is None and _matches(MEAL_WORDS + FOOD_WORDS, low)):
         return ["a meal"]
@@ -482,7 +500,7 @@ def _visit(scratch, action, address):
         if left and left[0][0] == venue and now and left[1] and _on_site(scratch) \
                 and (now - left[1]).total_seconds() <= VISIT_GRACE_MIN * 60:
             visit = left[0]
-        elif _on_site(scratch) and (not is_travel(action) or SHOP_RE.search(venue)):
+        elif _on_site(scratch) and (not is_travel(action) or _is_shop(venue)):
             # In a shop on arriving: "balon ve kurdele almaya Harvey Oak Supply Store'a
             # gidiyor" was the only caption there, and the walk out bought nothing
             visit = (venue, now)
@@ -490,7 +508,7 @@ def _visit(scratch, action, address):
             scratch.money_visit_left = None
     # Taking or paying, not looking: "balon fiyatlarına bakıp pahalı bulup almıyor" was
     # kept as bought, "zaten aldın" and no balloons (inceleme-b31 #7)
-    if visit and SHOP_RE.search(visit[0] or "") and GOODS_RE.search(action or "") \
+    if visit and _is_shop(visit[0]) and GOODS_RE.search(action or "") \
             and _buying(action or ""):
         scratch.money_shop_goods = (visit, action)
     scratch.money_visit = visit
@@ -546,7 +564,7 @@ def _note_guest(scratch, visit, address, owners):
 
 def _came_for(action):
     """ "akşam yemeği" when the guest's action says they came to eat, else None."""
-    low = (action or "").lower()
+    low = _low(action)
     if not _matches(MEAL_WORDS, low):
         return None
     for stem, label in (("akşam", "akşam yemeği"), ("öğle", "öğle yemeği"),
@@ -709,7 +727,7 @@ def served(scratch, text, to=None, owners=None):
 
 def _foods_named(text):
     """The food or drink words a text names (FOOD_THING_RE, not the vessels)."""
-    found = [m.group(0).lower() for m in FOOD_THING_RE.finditer(text or "")]
+    found = [_low(m.group(0)) for m in FOOD_THING_RE.finditer(text or "")]
     return [f for f in found if f not in _VESSELS]
 
 
@@ -1233,7 +1251,7 @@ def may_eat(scratch, kind, action=None, owners=None):
         return True
     action = getattr(scratch, "act_description", None) if action is None else action
     entry = (_guests.get(place) or {}).get(scratch.name)
-    taken = _counter_take((action or "").lower(), kind, entry) \
+    taken = _counter_take(_low(action), kind, entry) \
         and not _not_ready(entry, kind, getattr(scratch, "curr_time", None))
     if taken or kind in _paid(scratch) or BROUGHT_RE.search(action or ""):
         return True  # paid this visit (served, whatever the entry says now), or brought
@@ -1269,7 +1287,7 @@ def _his(word):
 
 def _waiting_for(action, kind):
     """ "sandviçini bekliyor": the thing of `kind` the action names (else the first)."""
-    things = [m.group(0).lower() for m in FOOD_THING_RE.finditer(action or "")]
+    things = [_low(m.group(0)) for m in FOOD_THING_RE.finditer(action or "")]
     things = [t for t in things if t not in _VESSELS]
     pick = next((t for t in things if _kind_of(_named(t) or "") == kind),
                 things[0] if things else None)
@@ -1285,7 +1303,7 @@ def _unserved_kind(scratch, owners):
     place = _host(scratch, owners)[0]
     if not place or not _on_site(scratch) or is_travel(action):
         return None
-    low = action.lower()
+    low = _low(action)
     kind = hunger_kind(action) or (
         "drink" if _matches(COFFEE_WORDS, low) and EATING_NOW_RE.search(low) else None)
     entry = (_guests.get(place) or {}).get(scratch.name)
@@ -1308,7 +1326,7 @@ def _hold_caption(scratch, guest, owners):
     """
     held = guest.get("held_caption")
     if held and scratch.act_description == held[0]:
-        if may_eat(scratch, held[2], held[1].lower(), owners):
+        if may_eat(scratch, held[2], _low(held[1]), owners):
             scratch.act_description = held[1]  # served now: the meal as decided
             guest.pop("held_caption")
         return
@@ -1434,7 +1452,7 @@ def _pay(scratch, action, owners):
     guest = _note_guest(scratch, visit, address, owners)
     if guest is not None:
         _hold_caption(scratch, guest, owners)
-        action = (scratch.act_description or "").lower()
+        action = _low(scratch.act_description)
         if not _on_site(scratch) or is_travel(action):
             _taken_on_the_way(scratch, guest, action)
     if not _on_site(scratch) or is_travel(action):
@@ -1508,7 +1526,7 @@ def _pay(scratch, action, owners):
                     _charge(scratch, _kind_of(w), w, place, owner)
         return
     if kind:
-        if not (owner or FOOD_SOLD_RE.search(sector)):
+        if not (owner or _food_sold(sector)):
             return  # own food in the library or the dorm kitchen
         if not may_eat(scratch, kind, action, owners):
             if guest is not None and not _unasked(scratch.act_description, kind, guest):
@@ -1518,7 +1536,7 @@ def _pay(scratch, action, owners):
             return  # the coffee with the meal is part of it
         what = {"meal": "a meal", "snack": "a snack"}.get(kind) or _drink(action) or "coffee"
         _bill(scratch, kind, what, _gift(action), place, owner)
-    elif _buying(action) and SHOP_RE.search(sector):
+    elif _buying(action) and _is_shop(sector):
         _purchase(scratch, place, owner)
 
 
@@ -1546,15 +1564,15 @@ def _walk_out_purchase(scratch, action, owners):
         return
     now = getattr(scratch, "curr_time", None)
     visit, left = getattr(scratch, "money_visit", None), getattr(scratch, "money_visit_left", None)
-    if not (visit and SHOP_RE.search(visit[0] or "")):
-        visit = left[0] if left and left[0] and SHOP_RE.search(left[0][0] or "") and now \
+    if not (visit and _is_shop(visit[0])):
+        visit = left[0] if left and left[0] and _is_shop(left[0][0]) and now \
             and left[1] and (now - left[1]).total_seconds() <= VISIT_GRACE_MIN * 60 else None
     if not visit:
         return
     # On the way to another shop, what the walk names is bought there: "Harvey Oak Supply
     # Store'a gidip balon alıyor" out of the market was billed at both (inceleme-b28 #2)
     dest = (getattr(scratch, "act_address", None) or "").split(":")[1:2]
-    if dest and dest[0] != visit[0] and SHOP_RE.search(dest[0]):
+    if dest and dest[0] != visit[0] and _is_shop(dest[0]):
         return
     owner = next((o for place, o in owners.items() if place in visit[0]), None)
     if owner != scratch.name:
@@ -1618,7 +1636,7 @@ STREAM_REGULARS = (
 
 
 def _streaming(scratch):
-    action = (getattr(scratch, "act_description", None) or "").lower()
+    action = _low(getattr(scratch, "act_description", None))
     job = getattr(scratch, "job", None) or {}
     return _matches(STREAM_WORDS, action) and _working(scratch, job, action)
 
