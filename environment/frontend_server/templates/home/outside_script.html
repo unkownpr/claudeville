@@ -8,6 +8,7 @@
 	const outsideUrl = "{% url 'api_outside' %}";
 	const diaryUrl = "/api/diary/";
 	let after = 0;
+	let runId = null;
 	let polling = false;
 	let openEvents = [];
 
@@ -114,6 +115,17 @@
 			const r = await fetch(feedUrl + "?after=" + after);
 			if (r.ok) {
 				const data = await r.json();
+				if (data.run !== undefined && data.run !== runId) {
+					const switched = runId !== null;
+					runId = data.run;
+					if (switched) {
+						// Another run (new town, broken save): its feed starts over
+						after = 0;
+						log.textContent = "";
+						polling = false;
+						return poll();
+					}
+				}
 				for (const item of data.items || []) show(item);
 				if (typeof data.last === "number") after = data.last;
 				const visitor = data.visitor || {};

@@ -134,7 +134,8 @@ class RunLifeTest(unittest.TestCase):
         self.assertEqual(b.step, saved_step)
         self.assertEqual(b.personas[ISA].scratch.money, 777.5)
         self.assertEqual(money._pending_income["Tom Moreno"], [("Klaus Mueller", 12.0, "Hobbs Cafe")])
-        self.assertTrue(stale.exists())  # later movement files are ignored, not deleted
+        self.assertFalse(stale.exists())  # R2a: movement files after the save are removed
+        self.assertTrue(Path(self.runs, sim_code, "movement", f"{saved_step - 1}.json").exists())
 
     def test_resume_picks_the_newest_run(self):
         a = self.new_server("run_a")

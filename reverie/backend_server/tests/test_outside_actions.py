@@ -110,10 +110,12 @@ class OrderTest(ActionsBase):
         self.assertEqual(money._pending_income["Ayşe"][0][1], money.PRICES["drink"])
 
     def test_table_place_without_till_owner(self):
-        self.run_cmd({"type": "order", "place": "Kıraathane", "item": "drink"})
-        self.assertEqual(self.desk.visitor["money"], 985)
+        # R2a: a place nobody owns takes no order (the money used to vanish)
+        reply = self.run_cmd({"type": "order", "place": "Kıraathane", "item": "drink"})
+        self.assertFalse(reply[0])
+        self.assertEqual(self.desk.visitor["money"], 1000)
         self.assertEqual(money._pending_income, {})
-        self.assertIsNone(self.feed("order")[0]["owner"])
+        self.assertEqual(self.feed("order"), [])
 
     def test_owner_elsewhere_gets_no_note(self):
         self.A.scratch.act_address = "t:Park:bank"

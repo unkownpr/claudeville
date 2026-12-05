@@ -266,6 +266,8 @@ def _reset_modules():
     emotions._store = None
 
 
+_DESK_LOCK = threading.Lock()
+
 META_KEYS = ("start_date", "curr_time", "sec_per_step", "maze_name", "persona_names", "step")
 
 
@@ -346,6 +348,23 @@ class ReverieServer:
         # Maps group_id -> ConversationGroup
         self.active_conversations: dict[str, ConversationGroup] = {}
 
+    @staticmethod
+    def _trim_to_save(sim_folder, meta):
+        """On a resume: cut feed.jsonl to the length the save recorded and drop movement
+        files of steps after the save (their numbers are >= the saved step)."""
+        outside.trim_feed(sim_folder, meta.get("feed_n"))
+        folder = f"{sim_folder}/movement"
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return
+        for name in names:
+            stem, ext = os.path.splitext(name)
+            path = os.path.join(folder, name)
+            if ext == ".json" and stem.isascii() and stem.isdigit() and os.path.isfile(path) and (
+                    int(stem) >= meta["step"]):
+                os.remove(path)
+
     def _load_run(self, fork_sim_code, sim_code):
         """Copy the fork into storage/runs/<sim_code> if new, load its world and personas."""
         # FORKING FROM A PRIOR SIMULATION:
@@ -382,6 +401,9 @@ class ReverieServer:
         # Also stamps the run as the newest one (latest_run orders by this file)
         reverie_meta["fork_sim_code"] = fork_sim_code
         atomic_write_json(f"{sim_folder}/reverie/meta.json", reverie_meta, indent=2)
+
+        # Feed and movement files go back to the saved moment (wallet, events, replay)
+        self._trim_to_save(sim_folder, reverie_meta)
 
         # LOADING REVERIE'S GLOBAL VARIABLES
         # The start datetime of the Reverie:
@@ -950,10 +972,11 @@ class ReverieServer:
     def _get_desk(self):
         """The owner's desk of the current run (a new one after a resident-set switch)."""
         run_dir = f"{fs_storage_runs}/{self.sim_code}"
-        desk = self.__dict__.get("_desk")
-        if desk is None or desk.run_dir != run_dir:
-            desk = self._desk = outside.Desk(run_dir, self)
-        return desk
+        with _DESK_LOCK:  # the first /feed and /outside may arrive together
+            desk = self.__dict__.get("_desk")
+            if desk is None or desk.run_dir != run_dir:
+                desk = self._desk = outside.Desk(run_dir, self)
+            return desk
 
     def _take_player_reply(self, name):
         persona = self.personas[name]
@@ -2543,6 +2566,9 @@ class ReverieServer:
         reverie_meta["maze_name"] = self.maze.maze_name
         reverie_meta["persona_names"] = list(self.personas.keys())
         reverie_meta["step"] = self.step
+        # The feed up to here: a resume cuts feed.jsonl back so the owner's wallet, the
+        # open events and the feed agree with the residents saved now
+        reverie_meta["feed_n"] = outside.feed_last(sim_folder)
         # Save persona positions directly in meta (avoids needing environment files)
         reverie_meta["persona_tiles"] = {
             name: list(tile) for name, tile in self.personas_tile.items()
