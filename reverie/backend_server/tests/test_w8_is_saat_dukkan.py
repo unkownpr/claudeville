@@ -179,7 +179,7 @@ class OwnerAbsenceCostsIncomeTest(Town):
     def test_an_owner_at_home_for_the_whole_shift_loses_most_of_it(self):
         s = self.run_day(lambda t: HOME)
         self.assertEqual(round(s.money), 1000 + 30 - 60)  # LATE_FLOOR of 100 TL stays
-        self.assertIn("till is 70 TL short", s.money_note)
+        self.assertIn("Kasa 70 TL eksik", s.money_note)
 
     def test_a_late_owner_loses_in_proportion(self):
         s = self.run_day(lambda t: HOME if t < at(6, 35) else BAKERY)  # shut 60 of 420 min

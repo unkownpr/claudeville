@@ -14,13 +14,15 @@ No model call. Two halves, both in code:
   every few hours.
 
 Only for a resident of a town (a place registry is active); the old Smallville clusters have
-neither. State lives on the persona object (persona._heart), not in the save: a resumed run
-may seed the same kind again once that day.
+neither. The seed book lives on the scratch (scratch.heart_book, saved by persist.STATE_KEYS)
+and persona._heart points at the same dict, so a resumed run does not file a kind twice a day.
+Also seeded: the body (an illness begins, is at its worst, ends; someone close is ill) and the
+goals (reached, given up).
 """
 
 import datetime
 
-from persona import almanac, emotions, needs, places
+from persona import almanac, emotions, health, needs, places
 from persona.turkce import fold
 
 NEG_PER_DAY = 2
@@ -48,13 +50,17 @@ def _first(name):
 
 
 def _st(persona):
-    """Today's seed book: kinds done, bad and good counts."""
-    now = persona.scratch.curr_time
-    st = getattr(persona, "_heart", None)
-    if not st or st["day"] != now.date():
+    """Today's seed book: kinds done, bad and good counts. `res` (last resentments) and `body`
+    (the illness last seen) carry over from day to day."""
+    s = persona.scratch
+    now = s.curr_time
+    st = getattr(persona, "_heart", None) or getattr(s, "heart_book", None)
+    if not isinstance(st, dict) or st.get("day") != now.date():
+        prev = st if isinstance(st, dict) else {}
         st = {"day": now.date(), "done": set(), "neg": 0, "pos": 0,
-              "outdoor_since": None, "res": (st or {}).get("res", {}), "worked": set()}
-        persona._heart = st
+              "outdoor_since": None, "res": prev.get("res", {}), "worked": set(),
+              "body": prev.get("body", "")}
+    persona._heart = s.heart_book = st
     return st
 
 
@@ -115,9 +121,12 @@ def shifts_today(scratch):
     """[(start, end, place)] of the resident's shifts today (days empty = every day)."""
     now = scratch.curr_time
     out = []
+    holiday = (now.month, now.day) in almanac.HOLIDAYS
     for sh in (getattr(scratch, "job", None) or {}).get("shifts") or []:
         if not isinstance(sh, dict) or (sh.get("days") and now.weekday() not in sh["days"]):
             continue
+        if holiday and not places.active().holiday_open(sh.get("at")):
+            continue  # a school's shift does not run on a public day (money._shift_windows)
         a, b = _clock(now.date(), sh.get("from")), _clock(now.date(), sh.get("to"))
         if a and b and b > a:
             out.append((a, b, str(sh.get("at") or "")))
@@ -130,6 +139,8 @@ def late_for_shift(scratch):
     the walk to it too); None otherwise. Own helper: Persona's shift state is not read."""
     now = scratch.curr_time
     here = fold(_sector(scratch))
+    if health.stays_home(scratch):
+        return None  # too ill to leave the house is no lateness
     for start, end, place in shifts_today(scratch):
         late = (now - start).total_seconds() / 60
         if late >= LATE_MIN and now < end - LATE_STOP and here != fold(place):
@@ -208,6 +219,48 @@ def _shift_seeds(persona, st, now, present):
                 "success", "İş günün yolunda geçti", 0.35, 0.3), present)
 
 
+def _body_seeds(persona, st, now, present):
+    """An illness begins (worry), is at its worst (sadness), the body mends or it is over
+    (relief): filed once per change of the body's state. Someone close who is ill (health.refresh
+    names who the resident has seen ill): worry, by how close they are (affection, or a shared
+    home)."""
+    s = persona.scratch
+    cur = health.body_mark(s)
+    if cur != st.get("body"):
+        prev, st["body"] = st.get("body"), cur
+        stage = cur.split("|")[1] if cur else ""
+        if stage == "belirti":
+            seed(persona, f"body@{cur}", _item(
+                "worry", "Kendini rahatsız hissetmeye başladın", -0.3, 0.3), present)
+        elif stage == "hasta":
+            seed(persona, f"body@{cur}", _item(
+                "sadness", "Hastasın, kendini kötü hissediyorsun", -0.45, 0.45), present)
+        elif stage == "nekahet" or (not cur and prev and prev.split("|")[1] != "nekahet"):
+            seed(persona, f"body-end@{cur or prev}", _item(
+                "relief", "Hastalığı atlattın, kendini daha iyi hissediyorsun", 0.4, 0.35), present)
+    for who, household in getattr(s, "health_sick_seen", None) or []:
+        rel = emotions.relation(persona, who)
+        close = max(rel["affection"] if rel else 0.0, 0.3 if household else 0.0)
+        if close >= WARM_AFFECTION:
+            close = min(close, 1.0)
+            seed(persona, f"sick@{who}", _item(
+                "worry", f"{_first(who)} hasta, içini bir endişe sardı", -(0.2 + 0.3 * close),
+                0.25 + 0.3 * close, who), present)
+
+
+def seed_goal(persona, reached):
+    """A long-term goal was reached (pride) or given up (sadness). Caller: goals._record."""
+    if not places.active().sectors or not persona.scratch.curr_time:
+        return False
+    if reached:
+        item = _item("pride", "Uzun zamandır istediğin bir hedefe ulaştın", 0.6, 0.5,
+                     agency="self")
+    else:
+        item = _item("sadness", "Uzun zamandır peşinde olduğun bir hedeften vazgeçtin", -0.3,
+                     0.35, agency="self")
+    return seed(persona, "goal@done" if reached else "goal@gaveup", item)
+
+
 def _carry(persona, now, present):
     """The feeling the night's diary handed on (scratch.night_feeling), filed once the next
     morning; its line stays in ON YOUR MIND for CARRY_SHOWN."""
@@ -247,6 +300,7 @@ def tick(persona, present=()):
     st = _st(persona)
     lines = _carry(persona, now, present)
     _shift_seeds(persona, st, now, present)
+    _body_seeds(persona, st, now, present)
     _weather_seed(persona, st, now, present)
     _bond_seeds(persona, st, now, present)
     social = emotions.mind(persona).state.drives.get("social", 0.0)

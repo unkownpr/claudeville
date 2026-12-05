@@ -350,7 +350,7 @@ class LedgerTest(FreshMinds):
         self.assertIn("60 TL", s.money_ledger[0][1])
         owner = wallet(ISA, "tezgâhta bekliyor")
         money.update(owner, {"Hobbs Cafe": ISA})
-        self.assertIn("Maria Lopez paid you 60 TL", owner.money_ledger[-1][1])
+        self.assertIn("Maria Lopez sana 60 TL ödedi", owner.money_ledger[-1][1])
         body = N(curr_time=T0, needs_time=T0, act_description="öğle yemeğini yiyor",
                  needs={"hunger": 60.0, "fatigue": 10.0, "bladder": 10.0},
                  on_site=True, planned_path=[])

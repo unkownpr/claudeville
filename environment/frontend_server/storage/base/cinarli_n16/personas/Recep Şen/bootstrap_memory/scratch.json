@@ -117,7 +117,7 @@
         "wage": 0
       }
     ],
-    "daily_income": 90,
+    "daily_income": 120,
     "rent_per_day": 100
   },
   "money": 1500,
@@ -132,7 +132,7 @@
     {
       "text": "D\u00fckk\u00e2n\u0131 b\u00fcy\u00fctmek i\u00e7in yeni raf ve so\u011futucu paras\u0131 biriktirmek",
       "kind": "money",
-      "target": 2800
+      "target": 2900
     },
     {
       "text": "Hasan'la f\u0131r\u0131n ve bakkal i\u00e7in ortak sipari\u015f d\u00fczeni kurmak",

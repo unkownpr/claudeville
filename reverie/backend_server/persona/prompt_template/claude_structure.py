@@ -805,9 +805,9 @@ def _own_life_lines(scratch) -> str:
 def _paid_after(scratch, guest, since):
     """'60 TL' the guest paid this owner from `since` on (the till's ledger), or ''."""
     for t, text in getattr(scratch, "money_ledger", None) or []:
-        paid = re.match(rf"{re.escape(guest)} paid you (\d+) TL", text or "")
-        if paid and t and since and t >= since - datetime.timedelta(minutes=1):
-            return f"{paid.group(1)} TL"
+        paid = money.parse_paid_you(text)
+        if paid and paid[0] == guest and t and since and t >= since - datetime.timedelta(minutes=1):
+            return f"{paid[1]} TL"
     return ""
 
 
@@ -1403,7 +1403,7 @@ def build_step_prompt(
         feel_str += "\nUrges:\n" + "\n".join(f"- {u}" for u in urges)
     moment = emotions.moment_line(persona)  # asks for a feeling: _feel_now adds none
     on_mind = [x for x in (_toilet_line(persona), moment, _shopped_here(scratch), *heart_lines)
-               + tuple(_promise_lines(scratch)) + tuple(_appointment_lines(persona))
+               + tuple(_promise_lines(scratch, persona)) + tuple(_appointment_lines(persona))
                + tuple(_unasked_plan_lines(persona)) + tuple(_unbooked_plan_lines(persona))
                + tuple(_plan_slot_lines(persona)) + tuple(_hedged_hour_lines(persona))
                + tuple(_invite_lines(persona))
@@ -4151,8 +4151,9 @@ def _shopped_here(scratch) -> str:
     return ""
 
 
-def _promise_lines(scratch) -> list[str]:
-    """Each open promise, once, PROMISE_REMIND after it was made (same day)."""
+def _promise_lines(scratch, persona=None) -> list[str]:
+    """Each open promise, once, PROMISE_REMIND after it was made (same day). A resident's
+    forgetting follows their temper and how close they are to the one promised to."""
     now = getattr(scratch, "curr_time", None)
     out = []
     for promise in getattr(scratch, "promises", None) or []:
@@ -4160,7 +4161,9 @@ def _promise_lines(scratch) -> list[str]:
         if (not now or promise["done"] or promise["reminded"] or at.date() != now.date()
                 or now - at < PROMISE_REMIND):
             continue
-        slipped = forgetting.forgets(getattr(scratch, "name", ""), promise)
+        rel = emotions.relation(persona, promise.get("to")) if persona is not None else None
+        slipped = forgetting.forgets(getattr(scratch, "name", ""), promise, scratch,
+                                     rel["affection"] if rel else 0.0)
         if slipped and now - at < forgetting.LATE_RECALL:
             continue  # out of mind for now (forgetting.py); it comes back late
         promise["reminded"] = True
@@ -4309,10 +4312,10 @@ def _day_visitors(persona: Persona) -> str:
         for name, seen in (getattr(persona, "_seen_people", None) or {}).items():
             came[name] = [list(v) for v in seen.get("visits") or [[seen["first"], seen["last"]]]]
     for t, text in getattr(s, "money_ledger", None) or []:
-        paid = re.match(r"(.+?) paid you ", text or "")
+        paid = money.parse_paid_you(text)
         if not (paid and t and now and t.date() == now.date()):
             continue
-        spans = came.setdefault(paid.group(1), [])
+        spans = came.setdefault(paid[0], [])
         if not any(a - VISIT_SLACK <= t <= b + VISIT_SLACK for a, b in spans):
             spans.append([t, t])
     if not came:
@@ -4935,11 +4938,10 @@ def _debt_lines(persona: Persona, conversation_context=None) -> list[str]:
         told.add(key)
         first = _first(who)
         if me in mine:
-            times = [t for t, x in ledger if re.match(rf"{re.escape(who)} paid you ", x or "")]
+            times = [t for t, x in ledger if (m := money.parse_paid_you(x)) and m[0] == who]
         else:
             times = [t for t, x in ledger
-                     if (m := re.match(r"you paid \d+ TL for .+ at (.+)$", x or ""))
-                     and money.OWNERS.get(m.group(1)) == who]
+                     if (m := money.parse_you_paid(x)) and money.OWNERS.get(m[2]) == who]
         when = ", ".join(_at_clock(t) for t in times[-3:])
         count = {1: "bir kez", 2: "iki kez", 3: "üç kez"}.get(len(times), f"{len(times)} kez")
         if me in mine:

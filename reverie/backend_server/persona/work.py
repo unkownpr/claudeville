@@ -6,7 +6,7 @@ being open is money.shop_open; this module only tells and acts on it.
 
 import datetime
 
-from persona import almanac, money, places
+from persona import almanac, health, money, places
 from persona.turkce import fold
 
 LATE_AFTER_MIN = 10  # a shift this old with its worker elsewhere is told as late
@@ -26,8 +26,8 @@ def late_minutes(scratch) -> tuple[str, int]:
     now = getattr(scratch, "curr_time", None)
     job = getattr(scratch, "job", None) or {}
     here = fold(_sector(getattr(scratch, "act_address", None)))
-    if not now or not job.get("shifts"):
-        return "", 0
+    if not now or not job.get("shifts") or health.stays_home(scratch):
+        return "", 0  # too ill to leave the house is no lateness
     for at in dict.fromkeys(s.get("at") or "" for s in job["shifts"]):
         for w_from, _, _ in money._shift_windows(job, at, now, now + _MICRO):
             late = int((now - w_from).total_seconds() // 60)
@@ -61,7 +61,7 @@ def closed_shops(town, now, skip=()) -> list[tuple[str, str]]:
             opens = datetime.datetime.combine(now.date(), datetime.time.fromisoformat(note[:5]))
             if opens - now > datetime.timedelta(minutes=SOON_MIN):
                 continue
-        elif note != "sahibi henüz gelmedi":
+        elif note not in ("sahibi henüz gelmedi", "sahibi hasta"):
             continue
         out.append((name, note))
     return out
@@ -98,10 +98,27 @@ def closed_door(scratch, address, description):
 
 
 def holiday_line(scratch) -> str:
-    """ "Bugün resmî tatil (Yılbaşı): vardiya yok, dükkânlar kapalı." on a public day."""
+    """ "Bugün resmî tatil (Yılbaşı): okul ve resmî kurumlar kapalı, esnaf açık; vardiyan yok."
+    on a public day. What is open is the town file's `holiday_open` (money._shift_windows)."""
     now = getattr(scratch, "curr_time", None)
     name = almanac.HOLIDAYS.get((now.month, now.day)) if now else None
-    return f"Bugün resmî tatil ({name}): vardiya yok, dükkânlar kapalı." if name else ""
+    if not name:
+        return ""
+    reg = places.active()
+    text = f"Bugün resmî tatil ({name}): "
+    job = getattr(scratch, "job", None) or {}
+    ats = list(dict.fromkeys(x.get("at") or "" for x in job.get("shifts") or []))
+    if not any(reg.holiday_open(n) for n in reg.sectors):
+        return text + "vardiya yok, dükkânlar kapalı."
+    text += "okul ve resmî kurumlar kapalı, esnaf açık"
+    day0 = datetime.datetime.combine(now.date(), datetime.time())
+    if health.stays_home(scratch):
+        pass  # the body's line already says they cannot go to work
+    elif any(money._shift_windows(job, at, day0, day0 + datetime.timedelta(days=1)) for at in ats):
+        text += "; vardiyan sürüyor"
+    elif any(not reg.holiday_open(at) for at in ats):
+        text += "; vardiya yok"
+    return text + "."
 
 
 def bad_weather(now, town) -> bool:
