@@ -15,6 +15,8 @@ from utils.file_utils import atomic_write_json
 
 MAX_CHARS = 900        # one stored entry
 YESTERDAY_CHARS = 400  # what the next day remembers of it
+TRACE_DAYS = 3         # days before yesterday whose first sentence the memory block keeps
+TRACE_CHARS = 300      # all of them together
 MAX_TRIES = 3          # model calls for one night's entry, then the code-built line
 NIGHT_SHIFT = datetime.timedelta(hours=12)  # as _dream: 01:00 still belongs to the night before
 
@@ -117,6 +119,25 @@ def yesterday_text(entries, now):
         return ""
     e = entry_for(entries, (now.date() - datetime.timedelta(days=1)).isoformat())
     return _trim(e["text"], YESTERDAY_CHARS) if e else ""
+
+
+def recent_days(entries, now):
+    """'DD.MM: first sentence' for each of the TRACE_DAYS days before yesterday that has an
+    entry, oldest first, at most TRACE_CHARS in all; '' when there is none. Yesterday is left
+    out: it already comes whole through yesterday_text."""
+    if not now:
+        return ""
+    days = [(now.date() - datetime.timedelta(days=n)) for n in range(TRACE_DAYS + 1, 1, -1)]
+    found = [(d, entry_for(entries, d.isoformat())) for d in days]
+    found = [(d, e) for d, e in found if e and e.get("text")]
+    if not found:
+        return ""
+    share = TRACE_CHARS // len(found) - 1  # one newline between lines
+    lines = []
+    for d, e in found:
+        first = re.split(r"(?<=[.!?…])\s", _norm(e["text"]), maxsplit=1)[0]
+        lines.append(_trim(f"{d:%d.%m}: {first}", share))
+    return _trim("\n".join(lines), TRACE_CHARS)
 
 
 def build_diary_prompt(persona):

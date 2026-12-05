@@ -35,7 +35,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
-from persona import emotions, money, needs, places, visitor
+from persona import emotions, money, needs, places, recall, visitor
 from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
 
@@ -1176,6 +1176,8 @@ def build_step_prompt(
                + tuple(_company_lines(persona, {n for n, *_ in nearby_personas or []}
                                       | set(getattr(persona, "_in_room", None) or [])
                                       | set(getattr(persona, "_in_sight", None) or [])))
+               + tuple(_recall_lines(persona, [n for n, *_ in nearby_personas or []]
+                                     + [e[0] for e in conversation_context or [] if e]))
                if x]
     on_mind += [f"Kasabada: {n}" for n in _town_news(scratch)]
     mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
@@ -1710,6 +1712,25 @@ def build_retry_prompt(original_prompt: str, errors: list[str]) -> str:
 Please respond again with ONLY valid JSON. Use EXACT location names from the options.
 
 {original_prompt}"""
+
+
+RECALL_LINES = 3
+
+
+def _recall_lines(persona, names) -> list[str]:
+    """'Aklına geldi: 3 gün önce: …' for what the memory holds about the people here or in
+    the open talk (recall.pick, WP22): at most RECALL_LINES, only memories older than today
+    (today's are in the session already), none when nothing matches."""
+    s = persona.scratch
+    now = getattr(s, "curr_time", None)
+    cues = list(dict.fromkeys(n for n in [*names, getattr(s, "chatting_with", None)]
+                              if isinstance(n, str) and n and n != persona.name))
+    if not now or not cues:
+        return []
+    todays = [n for n in recall.all_nodes(persona)
+              if getattr(getattr(n, "created", None), "date", lambda: None)() == now.date()]
+    return ["Aklına geldi: " + local_prompt._old_line(persona, n)[2:]
+            for n in recall.pick(persona, cues, RECALL_LINES, relevant_only=True, skip=todays)]
 
 
 def _town_news(scratch) -> list[str]:

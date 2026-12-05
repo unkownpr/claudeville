@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
-from persona import needs
+from persona import diary, needs, recall
 
 RULES_MAX_CHARS = 3000
 MEMORY_MAX_CHARS = 3000
@@ -137,11 +137,52 @@ def _talks_section(persona, count: int = 3, lines: int = 4) -> str:
     return "\n".join(["SON KONUŞMALAR"] + out) if out else ""
 
 
+VISITOR_CUE = "Ziyaretçi"
+OLD_MEMORIES = 5
+TALK_QUOTE_CHARS = 80
+
+
+def recall_cues(persona) -> list[str]:
+    """Who and what is around now: people in sight or in the room, the open talk's partner,
+    the visitor when one is talking, the sector, and today's goals."""
+    sc = persona.scratch
+    cues: list[str] = []
+    for name in (list(getattr(persona, "_in_room", None) or [])
+                 + list(getattr(persona, "_in_sight", None) or [])
+                 + [getattr(sc, "chatting_with", None)]):
+        if isinstance(name, str) and name and name not in cues:
+            cues.append(name)
+    if any(getattr(sc, a, None) for a in ("player_heard", "player_inbox", "player_talk")):
+        cues.append(VISITOR_CUE)
+    parts = (getattr(sc, "act_address", None) or "").split(":")
+    if len(parts) > 1 and parts[1]:
+        cues.append(parts[1])
+    goals = getattr(sc, "daily_req", None)
+    cues += [g for g in goals if isinstance(g, str) and g.strip()][:5] \
+        if isinstance(goals, list) else []
+    return cues
+
+
+def _old_line(persona, node) -> str:
+    """'- 3 gün önce: …' for a node older than today; a talk reads as Turkish prose."""
+    now = getattr(persona.scratch, "curr_time", None)
+    when = recall.when_phrase(getattr(node, "created", None), now)
+    filling = getattr(node, "filling", None)
+    if getattr(node, "type", None) == "chat":
+        who = _s(getattr(node, "object", None)) or "biri"
+        last = filling[-1] if isinstance(filling, list) and filling else None
+        said = f': "{_s(last[1])[:TALK_QUOTE_CHARS]}"' if last and len(last) >= 2 else ""
+        text = f"{who} ile konuşmuştun{said}"
+    else:
+        text = _s(node.description)
+    return f"- {when}: {text}" if when else f"- {text}"
+
+
 def memory_block(persona, budget_chars: int = MEMORY_MAX_CHARS, diary_line: str = "") -> str:
     """Priority-ordered memory from saved state; cut from the end when over budget.
 
-    Order: ŞU AN, DÜNKÜ GÜNLÜĞÜN (diary_line, WP21), SON ANLAR, SON KONUŞMALAR,
-    ESKİ ANILAR. Whatever does not fit is lost from the tail, so the oldest goes first.
+    Order: ŞU AN, DÜNKÜ GÜNLÜĞÜN (diary_line, WP21), SON ANLAR, SON KONUŞMALAR, Önceki
+    günler (WP22, <= 300 chars), ESKİ ANILAR (recall.pick by the cues of recall_cues). Whatever does not fit is lost from the tail, so the oldest goes first.
     """
     if budget_chars <= 0:
         return ""
@@ -159,14 +200,44 @@ def memory_block(persona, budget_chars: int = MEMORY_MAX_CHARS, diary_line: str 
     talks = _talks_section(persona)
     if talks:
         sections.append(talks)
-    older = sorted((n for n in nodes if n not in recent),
-                   key=lambda n: getattr(n, "poignancy", 0) or 0, reverse=True)[:5]
+    trace = diary.recent_days(getattr(persona, "diary_entries", None) or [],
+                              getattr(sc, "curr_time", None))
+    if trace:
+        sections.append("Önceki günler\n" + trace)
+    # Today is above (SON ANLAR, SON KONUŞMALAR); what is older comes by the cues
+    todays = [n for n in recall.all_nodes(persona)
+              if today and getattr(getattr(n, "created", None), "date", lambda: None)() == today]
+    older = recall.pick(persona, recall_cues(persona), OLD_MEMORIES, skip=todays)
     if older:
-        sections.append("ESKİ ANILAR\n" + "\n".join(f"- {_s(n.description)}" for n in older))
+        sections.append("ESKİ ANILAR\n" + "\n".join(_old_line(persona, n) for n in older))
     text = "\n\n".join(sections)
     if len(text) <= budget_chars:
         return text
-    return text[:budget_chars - 1].rstrip() + "…"
+    return _fit(sections, budget_chars)
+
+
+def _fit(sections: list[str], budget: int) -> str:
+    """Whole lines from the front until the budget is full; what does not fit is lost from the
+    tail, so the oldest goes first and no line is cut in the middle. A section keeps its
+    header only with at least one line under it (the first, ŞU AN, may stand alone)."""
+    out: list[str] = []
+    used = 0
+    for index, section in enumerate(sections):
+        kept: list[str] = []
+        lines = section.split("\n")
+        for line in lines:
+            cost = len(line) + (1 if kept else (2 if out else 0))
+            if used + cost > budget:
+                break
+            kept.append(line)
+            used += cost
+        if len(kept) < len(lines):  # cut here: nothing older follows
+            if len(kept) > 1 or (index == 0 and kept):
+                out.append("\n".join(kept))
+            break
+        out.append("\n".join(kept))
+    text = "\n\n".join(out)
+    return text if text else sections[0][:budget - 1].rstrip() + "…"
 
 
 def build_messages(persona, kind: str, user_prompt: str, ctx_tokens: int, max_tokens: int,

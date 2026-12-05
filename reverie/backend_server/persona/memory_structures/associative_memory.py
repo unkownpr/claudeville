@@ -33,6 +33,8 @@ class ConceptNode:
         poignancy,
         keywords,
         filling,
+        source=None,
+        certainty=1.0,
     ):
         self.node_id = node_id
         self.node_count = node_count
@@ -53,6 +55,9 @@ class ConceptNode:
         self.poignancy = poignancy
         self.keywords = keywords
         self.filling = filling
+        # Memory contract (WP22): None = lived it myself, else who told me; belief 0..1
+        self.source = source
+        self.certainty = certainty
 
     def spo_summary(self):
         return (self.subject, self.predicate, self.object)
@@ -104,6 +109,9 @@ class AssociativeMemory:
             poignancy = node_details["poignancy"]
             keywords = set(node_details["keywords"])
             filling = node_details["filling"]
+            # Older files carry neither field: lived it myself, fully believed
+            extra = dict(source=node_details.get("source"),
+                         certainty=node_details.get("certainty", 1.0))
 
             if node_type == "event":
                 self.add_event(
@@ -117,6 +125,7 @@ class AssociativeMemory:
                     poignancy,
                     embedding_key,
                     filling,
+                    **extra,
                 )
             elif node_type == "chat":
                 self.add_chat(
@@ -130,6 +139,7 @@ class AssociativeMemory:
                     poignancy,
                     embedding_key,
                     filling,
+                    **extra,
                 )
             elif node_type == "thought":
                 self.add_thought(
@@ -143,6 +153,7 @@ class AssociativeMemory:
                     poignancy,
                     embedding_key,
                     filling,
+                    **extra,
                 )
 
         kw_strength_load = json.load(open(f_saved + "/kw_strength.json"))
@@ -177,6 +188,8 @@ class AssociativeMemory:
             r[node_id]["poignancy"] = node.poignancy
             r[node_id]["keywords"] = list(node.keywords)
             r[node_id]["filling"] = node.filling
+            r[node_id]["source"] = node.source
+            r[node_id]["certainty"] = node.certainty
 
         atomic_write_json(out_json + "/nodes.json", r)
 
@@ -199,6 +212,8 @@ class AssociativeMemory:
         poignancy,
         embedding_key,
         filling,
+        source=None,
+        certainty=1.0,
     ):
         # Setting up the node ID and counts.
         node_count = len(self.id_to_node.keys()) + 1
@@ -233,6 +248,8 @@ class AssociativeMemory:
             poignancy,
             keywords,
             filling,
+            source,
+            certainty,
         )
 
         # Creating various dictionary cache for fast access.
@@ -269,6 +286,8 @@ class AssociativeMemory:
         poignancy,
         embedding_key,
         filling,
+        source=None,
+        certainty=1.0,
     ):
         # Setting up the node ID and counts.
         node_count = len(self.id_to_node.keys()) + 1
@@ -300,6 +319,8 @@ class AssociativeMemory:
             poignancy,
             keywords,
             filling,
+            source,
+            certainty,
         )
 
         # Creating various dictionary cache for fast access.
@@ -336,6 +357,8 @@ class AssociativeMemory:
         poignancy,
         embedding_key,
         filling,
+        source=None,
+        certainty=1.0,
     ):
         # Setting up the node ID and counts.
         node_count = len(self.id_to_node.keys()) + 1
@@ -362,6 +385,8 @@ class AssociativeMemory:
             poignancy,
             keywords,
             filling,
+            source,
+            certainty,
         )
 
         # Creating various dictionary cache for fast access.

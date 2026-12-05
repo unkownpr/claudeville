@@ -9,23 +9,107 @@ Claudeville: Poignancy scoring simplified - the unified prompt system handles
 importance via model judgment in the thoughts response.
 """
 
+import datetime
 import math
+import re
 from operator import itemgetter
 
+from persona.turkce import fold
 
-def generate_poig_score(persona, event_type, description):
-    """
-    Generate a poignancy (importance) score for an event.
 
-    Claudeville: Returns a default score since the unified prompting system
-    handles importance assessment via the model's thought.importance field.
-    """
+# Poignancy (1-10) from the situation, no model call (WP22). Formula:
+#   event = BASE_EVENT(2) | IDLE(1) | + PERSON(2) if the subject is another resident
+#           + KNOWN(1) if limbic holds a relationship with them
+#           + TOWARD_ME(2) if I am the object  + MONEY(2) if my ledger booked a payment now
+#           + VISITOR(3) if the subject is the visitor or the visitor talked this step
+#           + TOWN(1) if the description shares a long word with a town news line
+#           + MOOD(0-2): my mood label's distance from neutral // 2
+#   chat  = BASE_CHAT(4) + EXCHANGE(1) if the other side spoke at least twice
+#           + LONG(1) from 6 lines + the same PERSON/KNOWN/VISITOR/MONEY/MOOD bonuses
+BASE_EVENT, IDLE, BASE_CHAT = 2, 1, 4
+PERSON, KNOWN, TOWARD_ME, MONEY, VISITOR, TOWN = 2, 1, 2, 2, 3, 1
+EXCHANGE, LONG_TALK = 1, 6  # LONG_TALK: lines from which a talk counts as long
+MONEY_WINDOW = datetime.timedelta(minutes=5)
+VISITOR_NAMES = ("ziyaretci", "visitor")
+
+
+def _mood_bonus(persona):
+    """0-2 from the mood label persona._mood_seen (read only): how far from neutral."""
+    from persona.emotions import TR_MOOD
+    label = (getattr(persona, "_mood_seen", None) or (None,))[0]
+    ladder = list(TR_MOOD)
+    return abs(ladder.index(label) - ladder.index("neutral")) // 2 if label in ladder else 0
+
+
+def _is_visitor(name):
+    return fold(str(name or "")).split(":")[-1].strip() in VISITOR_NAMES
+
+
+def _knows(persona, name):
+    """True when limbic holds a relationship with `name` (read only); False when unreadable."""
+    try:
+        from persona import emotions
+        return name in emotions.mind(persona).state.relationships
+    except Exception:
+        return False
+
+
+def _paid_now(persona):
+    now = getattr(persona.scratch, "curr_time", None)
+    return bool(now) and any(
+        isinstance(t, datetime.datetime) and datetime.timedelta(0) <= now - t <= MONEY_WINDOW
+        for t, _ in getattr(persona.scratch, "money_ledger", None) or [])
+
+
+def _visitor_talked(persona):
+    s = persona.scratch
+    return bool(getattr(s, "player_heard", None) or getattr(s, "player_inbox", None))
+
+
+def _town_hit(persona, description):
+    news = getattr(persona.scratch, "town_news", None)
+    words = {w for w in re.findall(r"\w+", fold(description)) if len(w) >= 5}
+    return any(words & {w for w in re.findall(r"\w+", fold(str(n))) if len(w) >= 5}
+               for n in news if isinstance(n, str)) if isinstance(news, list) else False
+
+
+def generate_poig_score(persona, event_type, description, s=None, p=None, o=None,
+                        partner=None, lines=None):
+    """Poignancy 1-10 for an event or a talk from what the simulation knows (formula above).
+
+    s/p/o are the event's triple (the subject of a resident event has no ':' in it);
+    partner/lines describe a talk. Missing signals only lower the score."""
+    me = getattr(persona, "name", None) or getattr(persona.scratch, "name", "")
+    if event_type == "chat":
+        who = partner or o
+        score = BASE_CHAT
+        mine = [e for e in lines or [] if isinstance(e, (list, tuple)) and len(e) >= 2]
+        if sum(1 for e in mine if e[0] != me) >= 2:
+            score += EXCHANGE
+        if len(mine) >= LONG_TALK:
+            score += 1
+        if _is_visitor(who):
+            score += VISITOR
+        elif who:
+            score += PERSON - 1 + (KNOWN if _knows(persona, who) else 0)
+        score += (MONEY if _paid_now(persona) else 0) + _mood_bonus(persona)
+        return max(1, min(10, score))
     if "is idle" in description:
-        return 1
-
-    # Default importance - the model will assess actual importance
-    # through the unified response's thoughts field
-    return 5
+        return IDLE
+    score = BASE_EVENT
+    subject = str(s or "")
+    other = subject and ":" not in subject and subject != me
+    if _is_visitor(subject) or _visitor_talked(persona):
+        score += VISITOR
+    elif other:
+        score += PERSON + (KNOWN if _knows(persona, subject) else 0)
+    if o and str(o) == me:
+        score += TOWARD_ME
+    if _paid_now(persona):
+        score += MONEY
+    if _town_hit(persona, description):
+        score += TOWN
+    return max(1, min(10, score + _mood_bonus(persona)))
 
 
 def perceive(persona, maze):
@@ -151,7 +235,8 @@ def perceive(persona, maze):
                 )
 
             # Get event poignancy.
-            event_poignancy = generate_poig_score(persona, "event", desc_embedding_in)
+            event_poignancy = generate_poig_score(
+                persona, "event", desc_embedding_in, s=sub, p=p_event[1], o=obj)
 
             # If we observe the persona's self chat, we include that in the memory
             # of the persona here.
@@ -160,7 +245,8 @@ def perceive(persona, maze):
                 curr_event = persona.scratch.act_event
                 # NOTE: Embedding generation removed - using description key only
                 chat_poignancy = generate_poig_score(
-                    persona, "chat", persona.scratch.act_description
+                    persona, "chat", persona.scratch.act_description,
+                    partner=obj, lines=persona.scratch.chat
                 )
                 chat_node = persona.a_mem.add_chat(
                     persona.scratch.curr_time,

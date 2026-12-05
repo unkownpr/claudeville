@@ -39,6 +39,7 @@ from utils import (
 from utils.file_utils import atomic_write_json
 
 from persona import emotions, money, needs, persist, places
+from persona.cognitive_modules import perceive
 from persona.persona import CONVERSATION_INIT_RANGE, LINE_KEEPS_TALK, Persona
 
 # A conversation ends after this much sim time with nobody speaking. It was
@@ -2475,8 +2476,9 @@ class ReverieServer:
         p = "chat with"
         o = partner
 
-        # Calculate poignancy based on conversation length
-        poignancy = min(5 + num_lines, 10)
+        # Poignancy from who it was with and what was around, not the line count alone
+        poignancy = perceive.generate_poig_score(
+            persona, "chat", description, partner=partner, lines=chat_lines)
 
         persona.a_mem.add_chat(
             created=created,

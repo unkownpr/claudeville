@@ -297,7 +297,8 @@ class RecallTest(DiaryTestCase):
         block = local_prompt.memory_block(p, diary_line=yesterday)
         self.assertIn("DÜNKÜ GÜNLÜĞÜN\nDÜN ", block)
         self.assertNotIn("BUGÜN günlük", block)
-        self.assertNotIn("ESKİ", block)
+        self.assertNotIn("ESKİ ANILAR", block)
+        self.assertIn("Önceki günler", block)  # WP22: older days leave a one-sentence trail
 
     def test_no_entry_for_yesterday_is_empty(self):
         self.assertEqual(diary.yesterday_text(self.ENTRIES[:1], at(9, 0) + datetime.timedelta(days=5)), "")
