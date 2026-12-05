@@ -35,7 +35,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
-from persona import belief, character, emotions, money, needs, places, recall, visitor
+from persona import belief, character, emotions, money, needs, places, recall, visitor, work
 from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
 
@@ -751,7 +751,8 @@ def _town_work_line(scratch) -> str:
     shifts = [t for t in (_shift_text(x) for x in job.get("shifts") or []) if t]
     if shifts:
         parts.append(f"Vardiyaların: {'; '.join(shifts)}.")
-    return "KASABA VE İŞİN: " + " ".join(parts)
+    parts.append(work.holiday_line(scratch))
+    return "KASABA VE İŞİN: " + " ".join(p for p in parts if p)
 
 
 def _humor(scratch) -> str:
@@ -1370,6 +1371,7 @@ def build_step_prompt(
                + tuple(_invite_lines(persona))
                + tuple(_debt_lines(persona, conversation_context))
                + tuple(_done_chore_lines(scratch))
+               + tuple(work.shift_lines(scratch)) + tuple(work.closed_shop_lines(scratch))
                + tuple(_evening_lines(persona))
                + tuple(_told_lines(persona, {n for n, *_ in nearby_personas or []}
                                    | set(getattr(persona, "_in_room", None) or [])
@@ -4332,7 +4334,7 @@ def _errand_text(persona: Persona) -> str:
     if things and shops and not bought:
         out.append(f"Listende {', '.join(things)} var ve bugün henüz almadın: "
                    f"{' ya da '.join(shops[:2])} satıyor. Burası sessizken gidip alabilirsin.")
-    if parks:
+    if parks and not work.bad_weather(now, _town_name()):  # no stroll in rain or snow
         out.append(f"Ya da biraz hava al: {parks[0]}'ta kısa bir yürüyüş.")
     return "".join(f"\n- {x}" for x in out)
 
@@ -5448,7 +5450,16 @@ DONE_CHORES = (
                 r"|oluştur|\bwrit|\bmak(e|ing)", re.I)),
     # ... and the homework finished at 11:39 and again at 13:47
     (FINISH_THING_RE, FINISH_VERB_RE),
+    # Getting ready, a class each: told only when it repeats (a plan-slot hunt in one room
+    # was dressing again and again: Hasan, 16 times in 100 minutes) and by class, not by
+    # the words around it (_PREP_CHORES)
+    (re.compile(r"giyin|\bgiy(iyor|ip|erek|meye|mek)|kıyafet|elbise|\bsırt|üzerine geç", re.I),
+     re.compile(r"")),
+    (re.compile(r"\bduş\b|\bduş[ua]|yıkan|yüzünü yıka|dişlerini", re.I), re.compile(r"")),
+    (re.compile(r"yastı[ğk]\w*\s+(baş|yüz)|yastığa|yatağ\w+\s+(geri|dön|uzan|yat)"
+                r"|yatağa\s+(geri|dön|uzan|yat)|tekrar yat", re.I), re.compile(r"")),
 )
+_PREP_CHORES = range(len(DONE_CHORES) - 3, len(DONE_CHORES))  # indices into DONE_CHORES
 # Looking it over is no doing it again: "kurabiye listesini gözden geçiriyor"
 # ... nor what was made before ("hazırlanan kurabiye hamurunu fırına koyuyor", run 26 13:21);
 # a message telling of it is written ("Sofia'ya partiyi anlatan bir mesaj yazıyor", 15:19)
@@ -5668,6 +5679,8 @@ def _chore(what):
         if m and verb.search(what) and not _NOT_DONE_RE.search(what):
             if thing is BAKED_RE:  # cookies baked are their dough's chore ("kurabiye hamuru")
                 return 0, thing, verb, (m.group(1) or m.group(2)).lower()[:4]
+            if i in _PREP_CHORES:
+                return i, thing, verb, ""
             before = re.findall(r"\w+", what[:m.start()])
             word = before[-1].lower() if before else ""
             return i, thing, verb, "" if word in _CHORE_PLAIN else word[:4]
@@ -5693,16 +5706,21 @@ def _done_chore_lines(scratch) -> list[str]:
         if not chore:
             continue
         i, thing, verb, word = chore
+        if i in _PREP_CHORES and not 4 <= when.hour < 11:
+            continue  # getting ready is a morning matter; bedtime is no repeat
         for group in groups:
             j, _, _, other = group[0]
             first = group[1][0][1]
-            if i == j and (not word or not other or word == other) \
-                    and _same_work(first, what, thing, verb, _objects(first, thing, verb)):
+            if i == j and (i in _PREP_CHORES or (
+                    (not word or not other or word == other)
+                    and _same_work(first, what, thing, verb, _objects(first, thing, verb)))):
                 group[1].append((when, what))
                 break
         else:
             groups.append([chore, [(when, what)]])
     out = []
+    # getting ready is told only from the second time on
+    groups = [g for g in groups if g[0][0] not in _PREP_CHORES or len(g[1]) >= 2]
     for _chore_key, done in sorted(groups, key=lambda g: g[1][-1][0])[-CHORE_LINES:]:
         times = f"{_at_clock(done[0][0])} yaptın" + "".join(
             f", {_at_clock(t)} yine yaptın" for t, _ in done[1:])

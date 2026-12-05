@@ -9,7 +9,7 @@ import datetime
 import random
 import re
 
-from persona import places
+from persona import almanac, places
 from persona.turkce import fold as _fold
 from persona.turkce import low as _low
 from persona.needs import (
@@ -346,7 +346,8 @@ def _till_owner(sector):
 
 def _shift_windows(job, at, start, end):
     """(from, to) datetimes of the job's shifts at sector `at` that touch [start, end].
-    A shift past midnight (to <= from) runs into the next day; days count from its start."""
+    A shift past midnight (to <= from) runs into the next day; days count from its start.
+    No shift starts on a public holiday (almanac.HOLIDAYS): no work, no wage, shops shut."""
     out = []
     for shift in job.get("shifts") or []:
         if _fold(shift.get("at") or "") != _fold(at or ""):
@@ -355,7 +356,8 @@ def _shift_windows(job, at, start, end):
         t_to = datetime.time.fromisoformat(shift["to"])
         for back in (1, 0):
             day = end.date() - datetime.timedelta(days=back)
-            if day.weekday() not in shift.get("days", range(7)):
+            if day.weekday() not in shift.get("days", range(7)) \
+                    or (day.month, day.day) in almanac.HOLIDAYS:
                 continue
             w_from = datetime.datetime.combine(day, t_from)
             w_to = datetime.datetime.combine(day, t_to)
@@ -364,6 +366,100 @@ def _shift_windows(job, at, start, end):
             if w_to > start and w_from < end:
                 out.append((w_from, w_to, shift))
     return out
+
+
+LATE_FLOOR = 0.3  # share of daily_income an owner keeps when their place stood shut all shift
+ATTEND_MIN = 5  # minutes late before an owner counts as absent from the place
+
+
+def _at_post(scratch, place):
+    """Standing in `place` (a sector) now: not on the way, not asleep."""
+    address = getattr(scratch, "act_address", None) or ""
+    sector = address.split(":")[1] if address.count(":") >= 1 else ""
+    return bool(sector and _fold(sector) == _fold(place) and _on_site(scratch)
+                and not is_asleep(scratch, _low(getattr(scratch, "act_description", None))))
+
+
+def _owner_of(shop):
+    return next((o for place, o in OWNERS.items() if _fold(place) == _fold(shop or "")), None)
+
+
+def shop_open(town, shop, now, present=None):
+    """Is the shop (a sector) open at `now`? The one place that says it.
+
+    Open when its owner is within a shift of theirs at that sector and actually there:
+    `present` None looks where the owner was last seen, True/False is the caller's word
+    (the illness branch passes False for a sick owner). A holiday has no shift, so no
+    shop. Open without a question where nothing says otherwise: no town (old maps), no
+    owner, an owner never seen, or an owner with no shift at that sector.
+    """
+    owner = _owner_of(shop)
+    seen = _people.get(owner) if owner else None
+    job = getattr(seen, "job", None) or {}
+    if not town or not now or seen is None \
+            or not any(_fold(x.get("at") or "") == _fold(shop) for x in job.get("shifts") or []):
+        return True
+    if not _shift_windows(job, shop, now, now + datetime.timedelta(microseconds=1)):
+        return False
+    return _at_post(seen, shop) if present is None else bool(present)
+
+
+def shop_closed_note(shop, now):
+    """Why the shop is shut and when it opens, in Turkish: "08:00'de açılır", "bugün tatil",
+    "sahibi henüz gelmedi"; "" while it is open (or nothing is known of it)."""
+    owner = _owner_of(shop)
+    seen = _people.get(owner) if owner else None
+    if seen is None or shop_open(places.active().town, shop, now):
+        return ""
+    job = seen.job or {}
+    if _shift_windows(job, shop, now, now + datetime.timedelta(microseconds=1)):
+        return "sahibi henüz gelmedi"
+    ahead = []
+    for offset in range(3):  # a window query looks around its end: ask day by day
+        midnight = datetime.datetime.combine(now.date() + datetime.timedelta(days=offset),
+                                             datetime.time())
+        ahead += [w_from for w_from, _, _ in
+                  _shift_windows(job, shop, midnight, midnight + datetime.timedelta(days=1))
+                  if w_from > now]
+    ahead.sort()
+    if (now.month, now.day) in almanac.HOLIDAYS and (not ahead or ahead[0].date() != now.date()):
+        return "bugün tatil"
+    if not ahead:
+        return "bugün açılmaz"
+    when = ahead[0]
+    return f"{when:%H:%M}'de açılır" if when.date() == now.date() else f"yarın {when:%H:%M}'de açılır"
+
+
+def _note_attend(scratch, job, start, end, action):
+    """scratch.shift_attend (day, minutes due, minutes there): an owner's shift minutes at
+    their own places; the day's rollover pays less income for the minutes the place stood shut."""
+    owned = job.get("owns") or []
+    if not owned or end <= start:
+        return
+    due = here = 0.0
+    for place in owned:
+        for w_from, w_to, _ in _shift_windows(job, place, start, end):
+            minutes = max((min(end, w_to) - max(start, w_from)).total_seconds() / 60, 0)
+            due += minutes
+            if _at_post(scratch, place) and not is_travel(action):
+                here += minutes
+    day, was_due, was_here = getattr(scratch, "shift_attend", None) or (start.date(), 0.0, 0.0)
+    if day != start.date():
+        day, was_due, was_here = start.date(), 0.0, 0.0
+    scratch.shift_attend = (day, was_due + due, was_here + here)
+
+
+def _income_lost(scratch, job, day):
+    """(TL, shut minutes) of `day`'s daily_income an owner loses for not being at their
+    place during their shifts; LATE_FLOOR of it stays."""
+    attend = getattr(scratch, "shift_attend", None)
+    if not job.get("owns") or not attend or attend[0] != day or attend[1] <= 0:
+        return 0.0, 0
+    shut = max(attend[1] - attend[2], 0.0)
+    if shut < ATTEND_MIN:
+        return 0.0, 0
+    kept = LATE_FLOOR + (1 - LATE_FLOOR) * attend[2] / attend[1]
+    return job.get("daily_income", 0) * (1 - kept), round(shut)
 
 
 def _on_shift(scratch, sector):
@@ -433,6 +529,7 @@ def update(scratch, owners=None):
     owners = OWNERS if owners is None else owners
     _people[scratch.name] = scratch
     job = scratch.job or {}
+    lost = shut = 0
     if scratch.curr_time and scratch.money_time:
         minutes = (scratch.curr_time - scratch.money_time).total_seconds() / 60
         action = _low(scratch.act_description)
@@ -440,8 +537,11 @@ def update(scratch, owners=None):
             scratch.money += _shift_wage(scratch, job, action)  # silent: no ledger line
         elif _working(scratch, job, action):
             scratch.money += job.get("wage_per_hour", 0) * minutes / 60
+        _note_attend(scratch, job, scratch.money_time, scratch.curr_time, action)
         days = (scratch.curr_time.date() - scratch.money_time.date()).days
         scratch.money += days * (job.get("daily_income", 0) - job.get("rent_per_day", 0))
+        lost, shut = _income_lost(scratch, job, scratch.money_time.date()) if days > 0 else (0, 0)
+        scratch.money -= lost
         _pay(scratch, action, owners)
         if _on_site(scratch):
             # Walking it over is not handing it over: run 19, "Maria'ya akşam yemeğini
@@ -469,6 +569,10 @@ def update(scratch, owners=None):
         shown = getattr(scratch, "money_shown", None)
         if not notes and shown is not None:
             scratch.money_shown = shown + round(total)
+    if shut and lost:
+        note = f"the till is {round(lost)} TL short: your place stood shut {shut} min of your hours yesterday"
+        kept = getattr(scratch, "money_note", None)
+        scratch.money_note = f"{kept}; {note}" if kept else note
 
 
 def _note_open(scratch, owners):
@@ -1627,6 +1731,8 @@ def _pay_at_till(scratch, action, sector, owner, place):
     kind per visit, and credited to the owner. The owner and the shift staff eat free."""
     if owner == scratch.name or _on_shift(scratch, sector):
         return
+    if not shop_open(places.active().town, sector, getattr(scratch, "curr_time", None), True):
+        return  # outside its hours or a holiday: nothing is sold (no flapping on the owner's walks)
     kind = hunger_kind(scratch.act_description or action) or (
         "drink" if _matches(COFFEE_WORDS, action) and EATING_NOW_RE.search(action) else None)
     if kind:

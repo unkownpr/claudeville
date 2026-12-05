@@ -253,7 +253,8 @@ ilişkileri (limbic), ihtiyaçları (açlık, yorgunluk, tuvalet), parası, rüy
 olarak onlara mesaj yazabilirsin; herkes uyuyunca gece atlanır.
 
 Bu fork'un eklediği büyük parçalar: Çınarlı kasabası (6 ya da 16 sakin; fırın, bakkal, eczane, nalbur,
-lokanta, kıraathane, okul, yurt; meslekler, vardiyalar ve tezgâhlar), "Kasabaya gir" paneli (konuş, para
+lokanta, kıraathane, okul, yurt; meslekler, vardiyalar ve tezgâhlar; dükkânlar sahibinin vardiyasında ve
+yerindeyken açıktır, resmî tatilde vardiya olmaz, yağmurda ve karda gezinti önerilmez), "Kasabaya gir" paneli (konuş, para
 ver, sipariş ver, olay duyur ya da iptal et; her koşuda 1000 TL cüzdan), her gece her sakinin yazdığı
 günlük (panelde "Günlük" bölümü, `/api/diary/`) ve Claude yerine yerel model (`make yerel`, `make llm-olc`,
 `.env` içinde `CLAUDEVILLE_LLM_PROVIDER=openai`). Sakinler duyduklarını kimden duyduklarıyla birlikte
