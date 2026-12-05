@@ -431,7 +431,7 @@ class N10ResidentSetTest(unittest.TestCase):
         os.makedirs(temp)
         cls.prompts = []
 
-        async def fake_send(client, prompt, timeout=120.0, check_compaction=True):
+        async def fake_send(client, prompt, timeout=120.0, check_compaction=True, **kw):
             cls.prompts.append(client.persona_name)
             return (PLAN if "wake_up_hour" in prompt else STEP), None
 

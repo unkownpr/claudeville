@@ -135,11 +135,19 @@ class TimeoutTest(SessionTestBase):
         self.assertEqual(json.loads(text)["echo"], "P2")
         self.assertTrue(stale.disconnected)
 
-    def test_step_retry_after_timeout_reinitializes_session(self):
+    def test_step_after_timeout_is_not_retried_and_the_next_step_reinitializes(self):
+        # A failed call (last_error) is not asked again in the same step; the dropped
+        # session is rebuilt (INIT first) by the next step.
         first = FakeClient(slow={"STEP"}, slow_raises=True)
         self.install(first)
         with mock.patch.object(cs, "build_step_prompt", lambda *a, **k: "STEP"), \
                 mock.patch.object(cs, "build_initial_prompt", lambda *a, **k: "INIT"):
+            timed_out = asyncio.run(self.client.step([], [], {}, [], {}, {}))
+            self.assertEqual(self.client.last_error, "timeout")
+            self.assertEqual(first.prompts, ["STEP"])
+            self.assertEqual(len(self.created), 0)
+            self.assertTrue(timed_out.parse_errors)
+
             result = asyncio.run(self.client.step([], [], {}, [], {}, {}))
 
         self.assertEqual(len(self.created), 1)
@@ -147,6 +155,7 @@ class TimeoutTest(SessionTestBase):
         self.assertEqual(fresh.prompts[0], "INIT")
         self.assertEqual(len(fresh.prompts), 2)
         self.assertEqual(result.parse_errors, [])
+        self.assertIsNone(self.client.last_error)
         self.assertTrue(cs._persona_initialized[NAME])
 
 

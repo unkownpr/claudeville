@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import collections
 import datetime
 import json
 import os
 import re
 import threading
 import time
+import weakref
 import zlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -70,6 +72,136 @@ def _record_cost(persona_name: str, session_total: float | None) -> None:
     seen = _session_cost_seen.get(persona_name, 0.0)
     _spent_usd += max(0.0, session_total - seen)
     _session_cost_seen[persona_name] = session_total
+
+
+# ---------------------------------------------------------------------------
+# Model-call seam: every model call goes through UnifiedPersonaClient._send_prompt
+# -> _call_model. Counters, the call log and last_error live here, below the
+# provider, so a fake model (tests/fakes.py) is accounted like the real one.
+# ---------------------------------------------------------------------------
+# Output caps per call kind. The Claude path does not use them (local models do).
+MAX_TOKENS = {"step": 320, "plan": 700, "text": 200, "diary": 600}
+# 'claude' (default) or 'openai' (recognised here; its call path is not built yet)
+PROVIDER = (os.environ.get("CLAUDEVILLE_LLM_PROVIDER") or "claude").strip().lower()
+DOWN_AFTER = 5  # consecutive timeout/transport failures that mean "model is away"
+CALL_LOG = "llm_calls.jsonl"
+FAULTS = ("timeout", "transport", "api", "context")
+
+
+@dataclass
+class ModelReply:
+    """What _call_model returns. It never raises for a model fault: `error` is
+    None or one of FAULTS and `text` is then ""."""
+
+    text: str
+    usage: dict[str, Any] | None = None
+    finish: str | None = None
+    error: str | None = None
+
+
+_stats = {"calls": 0, "failed": 0, "waiting": 0, "streak": 0, "last_error": None}
+parse_coercions: collections.Counter = collections.Counter()  # tag -> times coerced
+_run_dir: str | None = None
+_log_lock = threading.Lock()
+_semaphores: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # loop -> {limit: sem}
+
+
+def _model_name() -> str:
+    if PROVIDER == "openai":
+        return os.environ.get("CLAUDEVILLE_LLM_MODEL", "")
+    return os.environ.get("CLAUDEVILLE_MODEL", "opus")
+
+
+def llm_stats() -> dict[str, Any]:
+    return {"provider": PROVIDER, "model": _model_name(), "calls": _stats["calls"],
+            "failed": _stats["failed"], "waiting": _stats["waiting"], "down": llm_down(),
+            "last_error": _stats["last_error"]}
+
+
+def llm_down() -> bool:
+    """True after DOWN_AFTER timeout/transport failures in a row; one success clears it."""
+    return _stats["streak"] >= DOWN_AFTER
+
+
+def llm_reset() -> None:
+    """Zero the counters, the outage streak and the coercion counter."""
+    _stats.update(calls=0, failed=0, waiting=0, streak=0, last_error=None)
+    parse_coercions.clear()
+
+
+def set_run_dir(path: str | None) -> None:
+    """Where llm_calls.jsonl goes. Unset, it follows the limbic.db folder of the run."""
+    global _run_dir
+    _run_dir = path or None
+
+
+def _call_log_path() -> str | None:
+    folder = _run_dir
+    if not folder and emotions.DB_PATH.endswith("limbic.db"):
+        folder = os.path.dirname(emotions.DB_PATH)
+    return os.path.join(folder, CALL_LOG) if folder else None
+
+
+def _concurrency() -> int:
+    """CLAUDEVILLE_LLM_CONCURRENCY; default 8 for claude, 4 for openai; 0 = unlimited."""
+    default = 4 if PROVIDER == "openai" else 8
+    raw = os.environ.get("CLAUDEVILLE_LLM_CONCURRENCY", "").strip()
+    try:
+        return max(0, int(raw)) if raw else default
+    except ValueError:
+        return default
+
+
+def _slot_semaphore() -> asyncio.Semaphore | None:
+    """The slot semaphore of the running loop for the current limit (None: unlimited)."""
+    limit = _concurrency()
+    if limit <= 0:
+        return None
+    per_loop = _semaphores.setdefault(asyncio.get_running_loop(), {})
+    if limit not in per_loop:
+        per_loop[limit] = asyncio.Semaphore(limit)
+    return per_loop[limit]
+
+
+def _usage_tokens(usage: dict | None) -> tuple[int, int]:
+    """(in, out) tokens of a Claude or OpenAI-style usage dict."""
+    if not isinstance(usage, dict):
+        return 0, 0
+    tokens_in = sum(_to_int(usage.get(k), 0) for k in (
+        "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
+        "prompt_tokens"))
+    return tokens_in, _to_int(usage.get("output_tokens", usage.get("completion_tokens")), 0)
+
+
+def _log_call(row: dict[str, Any]) -> None:
+    """One JSON line per call; never the prompt or the answer. Failing to write is silent."""
+    path = _call_log_path()
+    if not path:
+        return
+    try:
+        with _log_lock:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def _account_call(persona_name: str, kind: str, reply: ModelReply, ms: int) -> None:
+    error = reply.error
+    _stats["calls"] += 1
+    _stats["last_error"] = error
+    if error:
+        _stats["failed"] += 1
+        if error in ("timeout", "transport"):
+            _stats["streak"] += 1
+    else:
+        _stats["streak"] = 0
+    tokens_in, tokens_out = _usage_tokens(reply.usage)
+    _log_call({"ts": datetime.datetime.now().isoformat(timespec="seconds"),
+               "persona": persona_name, "kind": kind, "provider": PROVIDER,
+               "model": _model_name(), "ms": ms, "ok": error is None, "error": error,
+               "finish": reply.finish, "in_tokens": tokens_in, "out_tokens": tokens_out})
 
 
 def _to_int(value: Any, default: int) -> int:
@@ -298,6 +430,7 @@ class StepResponse:
     parse_errors: list[str] = field(default_factory=list)
     continuing: bool = False  # True if LLM signals "no change" to current activity
     feelings: list[dict[str, Any]] = field(default_factory=list)  # limbic appraisals
+    coercions: list[str] = field(default_factory=list)  # what the parser repaired
 
 
 # ============================================================================
@@ -1558,32 +1691,138 @@ class DayPlanResponse:
     schedule: list[tuple[str, int]] = field(default_factory=list)
     raw_json: dict[str, Any] = field(default_factory=dict)
     parse_errors: list[str] = field(default_factory=list)
+    coercions: list[str] = field(default_factory=list)  # what the parser repaired
+
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_FENCE_RE = re.compile(r"```[\w-]*[ \t]*\n?(.*?)```", re.DOTALL)
+
+
+def _coerced(coercions: list[str], tag: str) -> None:
+    """Record one repair the parser made instead of failing or asking again."""
+    coercions.append(tag)
+    parse_coercions[tag] += 1
+
+
+def _drop_trailing_commas(text: str) -> str:
+    """Remove commas right before } or ] (outside strings)."""
+    out, in_str, escaped = [], False, False
+    for i, ch in enumerate(text):
+        if in_str:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+        elif ch == "," and re.match(r"\s*[}\]]", text[i + 1:i + 40] or ""):
+            continue
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _load_json_object(text: str, coercions: list[str]) -> tuple[dict | None, str | None]:
+    """The JSON object in a model answer, as (data, None) or (None, error).
+
+    Takes the first object and tolerates what small models add around it: a
+    <think> block, a ```json fence, prose after the object, trailing commas.
+    """
+    text = text or ""
+    cleaned = _THINK_RE.sub("", text)
+    if "</think>" in cleaned.lower():  # the opening tag was lost
+        cleaned = re.split(r"</think>", cleaned, flags=re.IGNORECASE)[-1]
+    if cleaned != text:
+        _coerced(coercions, "think")
+    fence = _FENCE_RE.search(cleaned)
+    if fence and "{" in fence.group(1):
+        cleaned = fence.group(1)
+        _coerced(coercions, "fence")
+    elif "```" in cleaned:
+        _coerced(coercions, "fence")
+    start = cleaned.find("{")
+    if start < 0:
+        return None, "No JSON object found in response"
+    decoder = json.JSONDecoder()
+    try:
+        data, end = decoder.raw_decode(cleaned, start)
+    except json.JSONDecodeError as first:
+        cleaned = _drop_trailing_commas(cleaned[start:])
+        start = 0
+        try:
+            data, end = decoder.raw_decode(cleaned, start)
+        except json.JSONDecodeError:
+            return None, f"Invalid JSON: {first}"
+        _coerced(coercions, "trailing_comma")
+    if cleaned[end:].strip("` \t\r\n"):
+        _coerced(coercions, "trailing_text")
+    if not isinstance(data, dict):
+        return None, "Invalid JSON: not an object"
+    return data, None
+
+
+def _as_bool(value: Any, coercions: list[str], tag: str) -> bool:
+    """A model's flag: null is False, "true"/"false" strings are read as words."""
+    if isinstance(value, bool):
+        return value
+    if value is not None:
+        _coerced(coercions, f"bool:{tag}")
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "yes", "evet", "1")
+    return bool(value)
+
+
+def _dict_field(parent: dict, key: str, coercions: list[str]) -> dict:
+    """parent[key] when it is an object; null or any other type reads as {}."""
+    value = parent.get(key)
+    if isinstance(value, dict):
+        return value
+    if key in parent:
+        _coerced(coercions, f"null:{key}" if value is None else f"type:{key}")
+    return {}
+
+
+def _text_field(parent: dict, key: str, default: str, coercions: list[str]) -> str:
+    value = parent.get(key)
+    if value is None:
+        if key in parent:
+            _coerced(coercions, f"null:{key}")
+        return default
+    return str(value)
+
+
+def _minutes(value: Any, default: int, coercions: list[str], present: bool) -> int:
+    """A duration in minutes: quoted numbers read, junk takes the default, negative is 0."""
+    if value is None:
+        if present:
+            _coerced(coercions, "null:duration_minutes")
+        return default
+    minutes = _to_int(value, default)
+    if minutes < 0:
+        minutes = 0
+    if minutes != value:
+        _coerced(coercions, "duration")
+    return minutes
 
 
 def parse_day_planning_response(response_text: str) -> DayPlanResponse:
     """Parse the JSON response from day planning prompt."""
     result = DayPlanResponse()
 
-    # Try to extract JSON from response
-    json_match = re.search(r"\{.*\}", response_text, re.DOTALL)
-    if not json_match:
-        result.parse_errors.append("No JSON object found in response")
+    data, error = _load_json_object(response_text, result.coercions)
+    if error:
+        result.parse_errors.append(error)
         return result
-
-    try:
-        data = json.loads(json_match.group())
-        result.raw_json = data
-    except json.JSONDecodeError as e:
-        result.parse_errors.append(f"Invalid JSON: {e}")
-        return result
+    result.raw_json = data
 
     # Parse wake up hour
-    result.wake_up_hour = data.get("wake_up_hour", 7)
-    if not isinstance(result.wake_up_hour, int):
-        try:
-            result.wake_up_hour = int(result.wake_up_hour)
-        except (ValueError, TypeError):
-            result.wake_up_hour = 7
+    if "wake_up_hour" in data and data["wake_up_hour"] is None:
+        _coerced(result.coercions, "null:wake_up_hour")
+    result.wake_up_hour = _to_int(data.get("wake_up_hour"), 7)
 
     # Clamp to valid range
     result.wake_up_hour = max(0, min(23, result.wake_up_hour))
@@ -1592,21 +1831,27 @@ def parse_day_planning_response(response_text: str) -> DayPlanResponse:
     goals = data.get("daily_goals", [])
     if isinstance(goals, list):
         result.daily_goals = [str(g) for g in goals if g]
+    elif goals is not None:
+        _coerced(result.coercions, "type:daily_goals")
+    else:
+        _coerced(result.coercions, "null:daily_goals")
 
     # Parse schedule
     schedule_data = data.get("schedule", [])
+    if schedule_data is None:
+        _coerced(result.coercions, "null:schedule")
     if isinstance(schedule_data, list):
         for item in schedule_data:
             if isinstance(item, dict):
-                activity = item.get("activity", "idle")
-                duration = item.get("duration_minutes", 60)
-                try:
-                    duration = int(duration)
-                except (ValueError, TypeError):
-                    duration = 60
-                result.schedule.append((str(activity), duration))
+                activity = _text_field(item, "activity", "idle", result.coercions)
+                duration = _minutes(item.get("duration_minutes", 60), 60, result.coercions,
+                                    "duration_minutes" in item)
+                result.schedule.append((activity, duration))
             elif isinstance(item, (list, tuple)) and len(item) >= 2:
-                result.schedule.append((str(item[0]), int(item[1])))
+                result.schedule.append(
+                    (str(item[0]), _minutes(item[1], 60, result.coercions, True)))
+            else:
+                _coerced(result.coercions, "schedule_item")
 
     if not result.schedule:
         result.parse_errors.append("Schedule is empty")
@@ -1718,47 +1963,61 @@ def parse_step_response(
     valid_sectors: list[str],
     valid_arenas: dict[str, list[str]],
     valid_objects: dict[str, dict[str, list[str]]],
+    current_sector: str | None = None,
 ) -> StepResponse:
     """
     Parse and validate the JSON response from a step prompt.
 
-    Returns a StepResponse with parsed data and any parse errors.
+    Returns a StepResponse with parsed data and any parse errors. What can be
+    repaired is repaired and recorded in `coercions` (null fields, a plain-string
+    action, an unknown sector -> current_sector when given, ...).
     """
     result = StepResponse()
+    co = result.coercions
 
-    # Try to extract JSON from response
-    json_match = re.search(r"\{.*\}", response_text, re.DOTALL)
-    if not json_match:
-        result.parse_errors.append("No JSON object found in response")
+    data, error = _load_json_object(response_text, co)
+    if error:
+        result.parse_errors.append(error)
         return result
-
-    try:
-        data = json.loads(json_match.group())
-        result.raw_json = data
-    except json.JSONDecodeError as e:
-        result.parse_errors.append(f"Invalid JSON: {e}")
-        return result
+    result.raw_json = data
 
     # Check for continuing flag first
-    result.continuing = data.get("continuing", False)
+    result.continuing = _as_bool(data.get("continuing"), co, "continuing")
 
     # Parse action (only required if not continuing)
-    action_data = data.get("action", {})
+    action_data = data.get("action")
+    if isinstance(action_data, str):
+        _coerced(co, "action_string")
+        action_data = {"description": action_data.strip()} if action_data.strip() else {}
+    elif not isinstance(action_data, dict):
+        if "action" in data:
+            _coerced(co, "null:action" if action_data is None else "type:action")
+        action_data = {}
     if not action_data and not result.continuing:
         result.parse_errors.append(
             "Missing 'action' field (required when not continuing)"
         )
     elif action_data:
-        location = action_data.get("location", {})
-        sector = location.get("sector", "")
-        arena = location.get("arena", "")
-        obj = location.get("object", "")
+        location = action_data.get("location")
+        if isinstance(location, str):
+            _coerced(co, "location_string")
+            location = {"sector": location}
+        else:
+            location = _dict_field(action_data, "location", co)
+        sector = _text_field(location, "sector", "", co)
+        arena = _text_field(location, "arena", "", co)
+        obj = _text_field(location, "object", "", co)
 
         # Validate location (with fuzzy matching)
         if sector and sector not in valid_sectors:
             closest = _fuzzy_match(sector, valid_sectors)
             if closest:
                 sector = closest
+            elif current_sector and current_sector in valid_sectors:
+                _coerced(co, "sector_unknown")
+                sector = current_sector
+                if arena not in valid_arenas.get(sector, []):
+                    arena, obj = "", ""
             else:
                 result.parse_errors.append(f"Invalid sector: {sector}")
 
@@ -1769,11 +2028,13 @@ def parse_step_response(
                     arena = closest
 
         # Parse event triple
-        event_data = action_data.get("event", [persona_name, "is", "idle"])
-        if len(event_data) >= 3:
+        event_data = action_data.get("event")
+        if isinstance(event_data, (list, tuple)) and len(event_data) >= 3:
             # The subject is always the persona: the ghost purge keys on its name
             event = (persona_name, str(event_data[1]), str(event_data[2]))
         else:
+            if "event" in action_data:
+                _coerced(co, "null:event" if event_data is None else "type:event")
             event = (persona_name, "is", "idle")
 
         description = str(action_data.get("description") or "idle")
@@ -1785,18 +2046,19 @@ def parse_step_response(
                 "(third person, present tense), never in the first person")
         result.action = ActionDecision(
             description=description,
-            duration_minutes=_to_int(action_data.get("duration_minutes", 30), 30),
+            duration_minutes=_minutes(action_data.get("duration_minutes", 30), 30, co,
+                                      "duration_minutes" in action_data),
             sector=sector,
             arena=arena,
             game_object=obj,
-            emoji=action_data.get("emoji", "💭"),
+            emoji=_text_field(action_data, "emoji", "💭", co),
             event=event,
         )
 
     # Parse social
-    social_data = data.get("social", {})
+    social_data = _dict_field(data, "social", co)
     result.social = SocialDecision(
-        wants_to_talk=social_data.get("wants_to_talk", False),
+        wants_to_talk=_as_bool(social_data.get("wants_to_talk"), co, "wants_to_talk"),
         target=social_data.get("target"),
         conversation_line=social_data.get("conversation_line"),
     )
@@ -1804,7 +2066,11 @@ def parse_step_response(
     result.feelings = [f for f in data.get("feelings") or [] if isinstance(f, dict)]
 
     # Parse thoughts
-    thoughts_data = data.get("thoughts", [])
+    thoughts_data = data.get("thoughts")
+    if not isinstance(thoughts_data, list):
+        if "thoughts" in data:
+            _coerced(co, "null:thoughts" if thoughts_data is None else "type:thoughts")
+        thoughts_data = []
     for thought in thoughts_data:
         if isinstance(thought, dict):
             result.thoughts.append(
@@ -1854,6 +2120,7 @@ class UnifiedPersonaClient:
         self.persona_name = persona.name
         self._initialized = False
         self._compaction_summary: str | None = None
+        self.last_error: str | None = None  # of the latest model call, see FAULTS
 
     async def _get_or_create_client(self) -> ClaudeSDKClient:
         """Get existing client or create new one for this persona."""
@@ -1884,14 +2151,79 @@ class UnifiedPersonaClient:
             return _persona_clients[self.persona_name]
 
     async def _send_prompt(
-        self, prompt: str, timeout: float = 120.0, check_compaction: bool = True
+        self, prompt: str, timeout: float = 120.0, check_compaction: bool = True,
+        *, kind: str = "step", schema: dict | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
-        """Send a prompt and return (response_text, usage_stats)."""
+        """The one call site for the model: (response_text, usage_stats).
+
+        Order: budget, slot, _call_model, slot released, counters + call log +
+        last_error, then the compaction check. The slot is held for the model call
+        only: compaction re-enters this method, and a held slot would deadlock it
+        at concurrency 1. A failed call (self.last_error set) returns ("", None).
+        """
         if over_budget():
             raise BudgetExceeded(f"${_spent_usd:.2f} of ${BUDGET_USD:.2f} spent")
+        sem = _slot_semaphore()
+        if sem is not None:
+            _stats["waiting"] += 1
+            try:
+                await sem.acquire()
+            finally:
+                _stats["waiting"] -= 1
+        try:
+            if over_budget():  # the budget may have run out while waiting for the slot
+                raise BudgetExceeded(f"${_spent_usd:.2f} of ${BUDGET_USD:.2f} spent")
+            started = time.monotonic()
+            reply = await self._call_model(prompt, timeout, kind, schema)
+            ms = round((time.monotonic() - started) * 1000)
+        finally:
+            if sem is not None:
+                sem.release()
+
+        self.last_error = reply.error
+        _account_call(self.persona_name, kind, reply, ms)
+        if reply.error:
+            return "", None
+        result_text, usage = reply.text or "", reply.usage
+
+        # Update token tracking
+        if usage:
+            context_tokens = _persona_usage.get(self.persona_name, {}).get("context_tokens", 0)
+
+            # Check for compaction (not for the summary call itself, and not once
+            # the budget is gone: this step's answer is already paid for)
+            if (
+                check_compaction
+                and not over_budget()
+                and self._compaction_due(context_tokens, result_text)
+            ):
+                now = getattr(getattr(self.persona, "scratch", None), "curr_time", None)
+                if now:
+                    _compacted_at[self.persona_name] = now
+                await self._trigger_compaction()
+
+        return result_text, usage
+
+    async def _call_model(
+        self, prompt: str, timeout: float, kind: str, schema: dict | None
+    ) -> ModelReply:
+        """One model call, by provider. Never raises for a model fault: the fault
+        comes back as ModelReply.error."""
+        if PROVIDER == "openai":
+            # The OpenAI-compatible call path comes with the local-model work.
+            return ModelReply("", None, None, "transport")
+        return await self._call_claude(prompt, timeout)
+
+    async def _call_claude(self, prompt: str, timeout: float) -> ModelReply:
         if DEBUG_VERBOSITY >= 2:
             print(f"    {self.persona_name}: getting client...", flush=True)
-        client = await self._get_or_create_client()
+        try:
+            client = await self._get_or_create_client()
+        except asyncio.TimeoutError:
+            return ModelReply("", None, None, "timeout")  # the connect timeout printed itself
+        except Exception as e:
+            cli.print_error(f"  ⚠ {self.persona_name} connection error: {e}")
+            return ModelReply("", None, None, "transport")
         if DEBUG_VERBOSITY >= 2:
             print(f"    {self.persona_name}: sending query...", flush=True)
 
@@ -1901,6 +2233,8 @@ class UnifiedPersonaClient:
                 print(f"    {self.persona_name}: receiving response...", flush=True)
             result_text = ""
             usage = None
+            finish = None
+            is_error = False
             calls, last_call = 1, None  # API calls in the turn, the last one's usage
             msg_count = 0
             last_event_type = None
@@ -1921,6 +2255,8 @@ class UnifiedPersonaClient:
                 if isinstance(message, ResultMessage):
                     result_text = message.result or ""
                     usage = message.usage
+                    finish = getattr(message, "stop_reason", None)
+                    is_error = bool(message.is_error)
                     calls = _to_int(message.num_turns, 1)
                     _record_cost(self.persona_name, message.total_cost_usd)
                     if DEBUG_VERBOSITY >= 2:
@@ -1936,10 +2272,10 @@ class UnifiedPersonaClient:
             if usage:
                 _persona_usage.setdefault(self.persona_name, {})["context_tokens"] = \
                     _context_tokens(usage, calls, last_call)
-            return result_text, usage
+            return result_text, usage, finish, is_error
 
         try:
-            result_text, usage = await asyncio.wait_for(
+            result_text, usage, finish, is_error = await asyncio.wait_for(
                 do_query_and_receive(), timeout=timeout
             )
         except asyncio.TimeoutError:
@@ -1947,28 +2283,17 @@ class UnifiedPersonaClient:
             # The turn keeps running in the CLI and its answer would be read as
             # the next prompt's answer; drop the session instead.
             await self._drop_session()
-            return "", None
+            return ModelReply("", None, None, "timeout")
         except Exception as e:
             cli.print_error(f"  ⚠ {self.persona_name} error: {e}")
-            return "", None
-
-        # Update token tracking
-        if usage:
-            context_tokens = _persona_usage[self.persona_name]["context_tokens"]
-
-            # Check for compaction (not for the summary call itself, and not once
-            # the budget is gone: this step's answer is already paid for)
-            if (
-                check_compaction
-                and not over_budget()
-                and self._compaction_due(context_tokens, result_text)
-            ):
-                now = getattr(getattr(self.persona, "scratch", None), "curr_time", None)
-                if now:
-                    _compacted_at[self.persona_name] = now
-                await self._trigger_compaction()
-
-        return result_text, usage
+            # The stream may be half read: the next call starts a fresh session
+            await self._drop_session()
+            return ModelReply("", None, None, "transport")
+        if is_error:
+            # The CLI's error text ("API Error: ...") is not the persona's answer
+            cli.print_error(f"  ⚠ {self.persona_name} API error: {result_text[:120]}")
+            return ModelReply("", usage, finish, "api")
+        return ModelReply(result_text, usage, finish, None)
 
     def _compaction_due(self, context_tokens: int, answer: str = "") -> bool:
         """Over the limit, and not with company (a live talk, a talk partner in the
@@ -2381,7 +2706,7 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
                 "\n\nThese things certainly happened today; your summary must not "
                 f"contradict them:\n{ledger}")
 
-        summary, _ = await self._send_prompt(summary_prompt, check_compaction=False)
+        summary, _ = await self._send_prompt(summary_prompt, check_compaction=False, kind="text")
         self._compaction_summary = summary
 
         await self._drop_session()
@@ -2436,7 +2761,7 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         if getattr(self, "_dream_night", None) == night:
             return
         self._dream_night = night
-        dream, _ = await self._send_prompt(dream_prompt(self.persona))
+        dream, _ = await self._send_prompt(dream_prompt(self.persona), kind="text")
         dream = dream.strip()
         if not dream:
             return
@@ -2524,6 +2849,7 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         self._note_prompt_size(prompt)
 
         # Send and parse
+        current_sector = self._current_sector()
         response_text, usage = await self._send_prompt(prompt)
         result = parse_step_response(
             response_text,
@@ -2531,10 +2857,11 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
             valid_sectors,
             valid_arenas,
             valid_objects,
+            current_sector=current_sector,
         )
 
-        # Retry once if parse errors
-        if result.parse_errors:
+        # Retry once on a real parse error, never after a failed call (last_error)
+        if result.parse_errors and not self.last_error:
             retry_prompt = build_retry_prompt(prompt, result.parse_errors)
             await self._ensure_initialized(nearby_personas)  # session may have been dropped
             response_text, usage = await self._send_prompt(retry_prompt)
@@ -2544,12 +2871,19 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
                 valid_sectors,
                 valid_arenas,
                 valid_objects,
+                current_sector=current_sector,
             )
 
         # Debug output using CLI colors
         self._print_step_result(result)
 
         return result
+
+    def _current_sector(self) -> str | None:
+        """The sector of the persona's current action address (world:sector:arena:object)."""
+        address = getattr(getattr(self.persona, "scratch", None), "act_address", None) or ""
+        parts = str(address).split(":")
+        return parts[1] if len(parts) > 1 and parts[1] else None
 
     async def plan_day(self, date_str: str) -> DayPlanResponse:
         """
@@ -2561,15 +2895,16 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         await self._ensure_initialized()
 
         prompt = build_day_planning_prompt(self.persona, date_str)
-        response_text, usage = await self._send_prompt(prompt)
+        response_text, usage = await self._send_prompt(prompt, kind="plan")
         result = parse_day_planning_response(response_text)
         errors = result.parse_errors + plan_style_errors(result)
 
-        # Ask once more if the plan is broken or the English template
-        if errors:
+        # Ask once more if the plan is broken or the English template; a failed
+        # call (last_error) is not asked again in this step
+        if errors and not self.last_error:
             retry_prompt = build_retry_prompt(prompt, errors)
             await self._ensure_initialized()  # session may have been dropped
-            response_text, usage = await self._send_prompt(retry_prompt)
+            response_text, usage = await self._send_prompt(retry_prompt, kind="plan")
             result = parse_day_planning_response(response_text)
             result.parse_errors += plan_style_errors(result)
 
