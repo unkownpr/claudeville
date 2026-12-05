@@ -104,7 +104,7 @@ class FailedStepTest(Loop):
         p = self.resident()
         p.scratch.player_inbox = [("Ziyaretçi", "Merhaba")]
         with FakeLLM([fail("api"), json.dumps(
-                {"continuing": True, "social": {"conversation_line": "Buyurun!"}})]):
+                {"continuing": True, "visitor_reply": "Buyurun!"})]):
             self.move(p)
             self.move(p)
         self.assertEqual(p.scratch.player_reply, "Buyurun!")
