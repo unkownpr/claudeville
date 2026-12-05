@@ -92,6 +92,11 @@ def chat(
         return Reply("", None, None, "api")
 
 
+# The warm-up answers with the real step schema: a smaller limit cuts the object short
+# (finish 'length') and a healthy server looks schema-incapable (measured: 76 tokens).
+WARM_MAX_TOKENS = 320
+
+
 def probe(*, base_url: str, model: str, ctx_needed: int, schema: dict) -> tuple[bool, str, dict]:
     """Check the server before a run: model listed, context big enough, one
     short schema-constrained warm-up call returns valid JSON."""
@@ -115,7 +120,7 @@ def probe(*, base_url: str, model: str, ctx_needed: int, schema: dict) -> tuple[
         [{"role": "user", "content": 'Kısaca "hazırım" de. Cevabı JSON olarak ver.'}],
         model=model,
         base_url=base_url,
-        max_tokens=64,
+        max_tokens=WARM_MAX_TOKENS,
         schema=schema,
         temperature=0.0,
         timeout=60,

@@ -257,5 +257,13 @@ class DiaryNews(unittest.TestCase):
         self.assertEqual(self.prompt([]), self.prompt(None))
 
 
+class ProbeWarmUpBudgetTest(unittest.TestCase):
+    def test_warm_up_has_room_for_a_whole_step_object(self):
+        # 64 tokens cut the schema's object short on the real server: /start answered 503
+        from persona.prompt_template import claude_structure as cs
+        from persona.prompt_template import llm_openai
+        self.assertGreaterEqual(llm_openai.WARM_MAX_TOKENS, cs.MAX_TOKENS["step"])
+
+
 if __name__ == "__main__":
     unittest.main()
