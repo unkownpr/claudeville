@@ -65,7 +65,8 @@ class TellingAndVisitingArePromisesTest(Town):
         klaus = self.klaus()
         self.promises(YURTTA, klaus=klaus)
         klaus.scratch.curr_time = at(18, 31)
-        lines = cs._promise_lines(klaus.scratch)
+        with mock.patch.object(cs.forgetting, "forgets", return_value=False):  # a kept promise
+            lines = cs._promise_lines(klaus.scratch)
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("Maria, 18:01", lines[0])
 
