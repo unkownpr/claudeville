@@ -148,6 +148,22 @@ class NewsTest(ActionsBase):
         reborn.apply_pending(self.server)
         self.assertEqual(self.B.scratch.day_line, saved)  # rebuilt at the first step
 
+class DateLineTest(unittest.TestCase):
+    """The weather rides on the prompt's date line; without it the line is byte-identical."""
+
+    def _scratch(self, **kw):
+        import datetime
+        import types
+        return types.SimpleNamespace(curr_time=datetime.datetime(2023, 11, 8, 9, 0),
+                                     currently="", daily_req=[], **kw)
+
+    def test_weather_follows_the_date(self):
+        from persona.prompt_template import claude_structure as cs
+        bare = cs.date_line(self._scratch())
+        self.assertEqual(cs.date_line(self._scratch(day_line="")), bare)
+        self.assertEqual(cs.date_line(self._scratch(day_line="Bugün hava bulutlu ve serin, sonbahar.")),
+                         bare + " Bugün hava bulutlu ve serin, sonbahar.")
+
 
 if __name__ == "__main__":
     unittest.main()

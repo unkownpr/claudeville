@@ -4867,7 +4867,8 @@ def date_line(scratch) -> str:
     if named:
         line += " Planlarında geçen: " + ", ".join(
             f"{d.day} {TR_MONTHS[d.month - 1]} = {relative_day(d, today)}" for d in named) + "."
-    return line
+    weather = getattr(scratch, "day_line", "")  # the Desk derives it (almanac); "" off-town
+    return f"{line} {weather}" if isinstance(weather, str) and weather else line
 
 
 def _last_dream(persona: Persona) -> str:
