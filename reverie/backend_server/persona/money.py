@@ -10,6 +10,7 @@ import random
 import re
 
 from persona import places
+from persona.turkce import fold as _fold
 from persona.turkce import low as _low
 from persona.needs import (
     COFFEE_NOT,
@@ -25,6 +26,7 @@ from persona.needs import (
     toilet_trip,
     fed_served,
     hunger_kind,
+    is_asleep,
     is_travel,
     object_kind,
     untimed,
@@ -322,7 +324,73 @@ _pending_income: dict[str, list] = {}  # owner name -> [(payer, TL, place)] not 
 _guests: dict[str, dict[str, dict]] = {}
 # Everyone as of their last update(): name -> scratch (where an owner is now)
 _people: dict[str, object] = {}
+# Tills: sector -> owner. A guest's own eating or buying in a registry sector with service
+# 'counter' is billed at that sector's price and credited to the owner (set_tills, WP10)
+TILLS: dict[str, str] = {}
 SERVE_WALK_UP = 5  # minutes unserved before the owner walks over by themselves
+
+
+def set_tills(mapping):
+    """Replace TILLS (sector -> owner); None or empty clears it."""
+    TILLS.clear()
+    TILLS.update(mapping or {})
+
+
+def _till_owner(sector):
+    """The owner of the till at this sector, or None: it must be in TILLS and the place
+    registry must call it a counter."""
+    if not TILLS or places.active().service(sector or "") != "counter":
+        return None
+    return next((owner for name, owner in TILLS.items() if _fold(name) == _fold(sector)), None)
+
+
+def _shift_windows(job, at, start, end):
+    """(from, to) datetimes of the job's shifts at sector `at` that touch [start, end].
+    A shift past midnight (to <= from) runs into the next day; days count from its start."""
+    out = []
+    for shift in job.get("shifts") or []:
+        if _fold(shift.get("at") or "") != _fold(at or ""):
+            continue
+        t_from = datetime.time.fromisoformat(shift["from"])
+        t_to = datetime.time.fromisoformat(shift["to"])
+        for back in (1, 0):
+            day = end.date() - datetime.timedelta(days=back)
+            if day.weekday() not in shift.get("days", range(7)):
+                continue
+            w_from = datetime.datetime.combine(day, t_from)
+            w_to = datetime.datetime.combine(day, t_to)
+            if w_to <= w_from:
+                w_to += datetime.timedelta(days=1)
+            if w_to > start and w_from < end:
+                out.append((w_from, w_to, shift))
+    return out
+
+
+def _on_shift(scratch, sector):
+    """The resident's own shift at this sector covers curr_time."""
+    now = getattr(scratch, "curr_time", None)
+    job = getattr(scratch, "job", None) or {}
+    if not now or not job.get("shifts"):
+        return False
+    return any(w_from <= now < w_to for w_from, w_to, _ in
+               _shift_windows(job, sector, now, now + datetime.timedelta(microseconds=1)))
+
+
+def _shift_wage(scratch, job, action):
+    """TL earned for the minutes since money_time spent in a shift's window while present:
+    at the shift's sector, awake, standing there (not walking), not on a toilet trip."""
+    start, end = scratch.money_time, scratch.curr_time
+    address = scratch.act_address or ""
+    sector = address.split(":")[1] if address.count(":") >= 1 else ""
+    if end <= start or not sector or not _on_site(scratch) or is_travel(action) \
+            or toilet_trip(scratch.act_description or "", address) \
+            or is_asleep(scratch, action):
+        return 0
+    total = 0.0
+    for w_from, w_to, shift in _shift_windows(job, sector, start, end):
+        minutes = (min(end, w_to) - max(start, w_from)).total_seconds() / 60
+        total += max(minutes, 0) * shift.get("wage", 0) / 60
+    return total
 
 
 def _working(scratch, job, action):
@@ -368,7 +436,9 @@ def update(scratch, owners=None):
     if scratch.curr_time and scratch.money_time:
         minutes = (scratch.curr_time - scratch.money_time).total_seconds() / 60
         action = _low(scratch.act_description)
-        if _working(scratch, job, action):
+        if job.get("shifts"):
+            scratch.money += _shift_wage(scratch, job, action)  # silent: no ledger line
+        elif _working(scratch, job, action):
             scratch.money += job.get("wage_per_hour", 0) * minutes / 60
         days = (scratch.curr_time.date() - scratch.money_time.date()).days
         scratch.money += days * (job.get("daily_income", 0) - job.get("rent_per_day", 0))
@@ -1173,7 +1243,11 @@ def _charge(scratch, kind, what, place, owner):
 
     The price the owner named for it this visit, if any (_note_price)."""
     entry = (_guests.get(place) or {}).get(scratch.name) or {}
-    price = (entry.get("prices") or {}).get(kind, PRICES[kind])
+    usual = PRICES[kind]
+    if _till_owner(place) is not None:
+        usual = places.active().price(place, kind)
+        usual = PRICES[kind] if usual is None else usual
+    price = (entry.get("prices") or {}).get(kind, usual)
     if price <= 0:
         return  # water: free, nothing to pay or to tell
     scratch.money -= price
@@ -1472,6 +1546,10 @@ def _pay(scratch, action, owners):
         return  # your own cafe is free
     place = visit[0] if visit else ""
     sector = address.split(":")[1] if address.count(":") >= 1 else ""
+    till = _till_owner(sector)
+    if till is not None:
+        _pay_at_till(scratch, action, sector, till, place or sector)
+        return
     # As written: a name before "yerken" is someone else's meal (needs._own_meal)
     kind = hunger_kind(scratch.act_description or action) or (
         "drink" if _matches(COFFEE_WORDS, action) and EATING_NOW_RE.search(action) else None)
@@ -1536,6 +1614,22 @@ def _pay(scratch, action, owners):
             return  # the coffee with the meal is part of it
         what = {"meal": "a meal", "snack": "a snack"}.get(kind) or _drink(action) or "coffee"
         _bill(scratch, kind, what, _gift(action), place, owner)
+    elif _buying(action) and _is_shop(sector):
+        _purchase(scratch, place, owner)
+
+
+def _pay_at_till(scratch, action, sector, owner, place):
+    """A guest's own eating or buying at a till is billed at the venue's price, once per
+    kind per visit, and credited to the owner. The owner and the shift staff eat free."""
+    if owner == scratch.name or _on_shift(scratch, sector):
+        return
+    kind = hunger_kind(scratch.act_description or action) or (
+        "drink" if _matches(COFFEE_WORDS, action) and EATING_NOW_RE.search(action) else None)
+    if kind:
+        if BROUGHT_RE.search(action) or (kind != "meal" and "meal" in _paid(scratch)):
+            return
+        what = {"meal": "a meal", "snack": "a snack"}.get(kind) or _drink(action) or "coffee"
+        _bill(scratch, kind, what, False, place, owner)
     elif _buying(action) and _is_shop(sector):
         _purchase(scratch, place, owner)
 
