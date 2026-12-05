@@ -6,6 +6,7 @@
 	const log = $("player-log");
 	const feedUrl = "{% url 'api_feed' %}";
 	const outsideUrl = "{% url 'api_outside' %}";
+	const diaryUrl = "/api/diary/";
 	let after = 0;
 	let polling = false;
 	let openEvents = [];
@@ -150,6 +151,45 @@
 		}
 	}
 
+	// A resident's diary, newest entry first; every text is set with textContent
+	async function loadDiary() {
+		const sel = $("diary-name"), box = $("diary-log"), msg = $("diary-msg");
+		if (!sel || !box || !msg || !sel.value) return;
+		const name = sel.value;
+		let entries = [];
+		let note = "";
+		try {
+			const r = await fetch(diaryUrl + "?name=" + encodeURIComponent(name) + "&limit=30");
+			if (r.ok) {
+				const data = await r.json();
+				entries = Array.isArray(data.entries) ? data.entries : [];
+			} else if (r.status === 404) {
+				note = "Bu sakin için günlük bulunamadı.";
+			} else {
+				note = "Günlük okunamadı.";
+			}
+		} catch (err) {
+			note = "Günlük okunamadı.";
+		}
+		if (sel.value !== name) return;  // another resident was picked meanwhile
+		box.textContent = "";
+		if (!entries.length && !note) note = "Henüz günlük yazılmadı.";
+		msg.textContent = note;
+		for (const e of entries) {
+			const d = document.createElement("div");
+			d.style.setProperty("margin-bottom", "6px");
+			const h = document.createElement("b");
+			h.textContent = (e.date || "") + (e.time ? " " + e.time : "");
+			const t = document.createElement("div");
+			t.textContent = e.text || "";
+			d.appendChild(h);
+			d.appendChild(t);
+			box.appendChild(d);
+		}
+	}
+
+	if ($("diary-name")) $("diary-name").addEventListener("change", loadDiary);
+
 	$("outside-action").addEventListener("change", function () { updateFields(); poll(); });
 
 	$("outside-form").addEventListener("submit", function (e) {
@@ -179,6 +219,8 @@
 
 	updateFields();
 	poll();
+	loadDiary();
 	setInterval(poll, 2000);
+	setInterval(loadDiary, 30000);
 })();
 </script>

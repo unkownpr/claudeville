@@ -1,0 +1,153 @@
+"""Resident diaries: one first-person Turkish entry per simulated day, written at bedtime.
+
+Entries are {"date": "YYYY-MM-DD", "time": "HH:MM", "text": str}, oldest first, at most one
+per date (a second write for a date replaces it). They live on persona.diary_entries and in
+<persona folder>/bootstrap_memory/diary.json. Leaf module: no import of the rest of persona
+(the prompt reads the day ledger lazily).
+"""
+
+import datetime
+import json
+import re
+
+from persona.turkce import low
+from utils.file_utils import atomic_write_json
+
+MAX_CHARS = 900        # one stored entry
+YESTERDAY_CHARS = 400  # what the next day remembers of it
+MAX_TRIES = 3          # model calls for one night's entry, then the code-built line
+NIGHT_SHIFT = datetime.timedelta(hours=12)  # as _dream: 01:00 still belongs to the night before
+
+FALLBACK = ("Bugün günlüğüme uzun uzun yazamadım; gün her zamanki gibi geçti, "
+            "yorgunum ve yarını bekliyorum.")
+
+_TR_WORDS = frozenset((
+    "ve bir bu için ile da de ama çok ben benim bugün yarın gibi sonra kadar daha olarak biraz "
+    "hiç ne mi mı oldu geldi gitti sabah akşam gün yine çünkü ki ise şimdi hala hâlâ bence "
+    "biz bizim onu ona onun var yok değil").split())
+_EN_WORDS = frozenset((
+    "the and i was to of a in my with that it for but today tomorrow felt we is are had have "
+    "this on at me you he she they then so not be about after before").split())
+_TR_LETTERS = set("çğıöşüÇĞİÖŞÜ")
+_WORD = re.compile(r"[A-Za-zÇĞİıÖŞÜçğöşü]+")
+_MARKUP = re.compile(r"<[^>]*>|[*#`]")
+
+
+def night_key(when):
+    """The simulated day a night belongs to, 'YYYY-MM-DD' (bed at 23:00 and 01:00 agree)."""
+    return (when - NIGHT_SHIFT).date().isoformat()
+
+
+def _norm(text):
+    return " ".join(str(text).split())
+
+
+def _trim(text, limit):
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def clean(text):
+    """Plain text of at most MAX_CHARS: markup characters and tags gone, whitespace single."""
+    return _trim(_norm(_MARKUP.sub("", str(text))), MAX_CHARS)
+
+
+def usable(raw, prompt=""):
+    """The entry text of a model answer, or None when it is unusable: empty, JSON instead of
+    prose, mostly not Turkish, or a copy of the prompt."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text or text[0] in "{[" or text.startswith("```"):
+        return None
+    try:
+        if isinstance(json.loads(text), (dict, list)):
+            return None
+    except ValueError:
+        pass
+    flat, asked = _norm(text), _norm(prompt)
+    if asked and (flat in asked or asked[:80] in flat):
+        return None
+    words = _WORD.findall(text)
+    tr = sum(1 for w in words if low(w) in _TR_WORDS)
+    en = sum(1 for w in words if w.lower() in _EN_WORDS)
+    if en > tr or (tr == 0 and len(words) >= 5 and not _TR_LETTERS & set(text)):
+        return None
+    return clean(text) or None
+
+
+def entry_for(entries, date):
+    return next((e for e in entries if e.get("date") == date), None)
+
+
+def add(entries, date, when, text):
+    """Put the day's entry in (a second write for the date replaces it); keeps the list
+    oldest first. Returns the stored entry."""
+    entry = {"date": date, "time": f"{when:%H:%M}", "text": clean(text)}
+    entries[:] = sorted([e for e in entries if e.get("date") != date] + [entry],
+                        key=lambda e: e["date"])
+    return entry
+
+
+def _valid(e):
+    return isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("date", "time", "text"))
+
+
+def load(path):
+    """Entries from diary.json; a missing, broken or foreign file is an empty diary."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    entries = []
+    for e in data if isinstance(data, list) else []:
+        if _valid(e) and entry_for(entries, e["date"]) is None:
+            entries.append({"date": e["date"], "time": e["time"], "text": clean(e["text"])})
+    return sorted(entries, key=lambda e: e["date"])
+
+
+def save(entries, path):
+    atomic_write_json(path, list(entries))
+
+
+def yesterday_text(entries, now):
+    """The previous calendar day's entry, at most YESTERDAY_CHARS, else ''. Older ones are not
+    carried."""
+    if not now:
+        return ""
+    e = entry_for(entries, (now.date() - datetime.timedelta(days=1)).isoformat())
+    return _trim(e["text"], YESTERDAY_CHARS) if e else ""
+
+
+def build_diary_prompt(persona):
+    """Turkish, first person, plain text; from saved state only (day ledger, feelings, mood,
+    the visitor talk), so a stateless provider can write it too."""
+    s = persona.scratch
+    out = ["Gün bitti, yatmak üzeresin. Bugün için günlüğüne birinci tekil kişiyle, Türkçe "
+           "ve düz metin olarak 4-7 cümle yaz: bugün ne yaptın, kimle karşılaştın ve neler "
+           "konuşuldu, nasıl hissettin, yarın ne yapmayı planlıyorsun. JSON, başlık ya da "
+           "madde işareti kullanma; yalnızca günlük metnini yaz."]
+    facts = []
+    try:
+        from persona.prompt_template.claude_structure import day_ledger
+        facts += [x[2:] if x.startswith("- ") else x for x in day_ledger(persona).splitlines()]
+    except Exception:  # a leaf must not fail the night over its helper
+        pass
+    now = s.curr_time
+    for t, x in getattr(persona, "_day_feelings", None) or []:
+        if now and t.date() == now.date():
+            facts.append(f"{t:%H:%M} hissettiğin: {x}")
+    if facts:
+        out.append("Bugünün kayıtları (İngilizce olabilir; günlüğü Türkçe yaz):\n"
+                   + "\n".join(f"- {_trim(_norm(x), 160)}" for x in facts[-14:]))
+    label = (getattr(persona, "_mood_seen", None) or (None,))[0]
+    if label:
+        from persona.emotions import TR_MOOD
+        out.append(f"Şu anki ruh halin: {TR_MOOD.get(label, label)}")
+    talk = getattr(s, "player_talk", None)
+    lines = [f'{w}: "{_trim(_norm(t), 120)}"' for w, t in
+             (x for x in talk if isinstance(x, (list, tuple)) and len(x) == 2)] \
+        if isinstance(talk, list) else []
+    if lines:
+        out.append("Kasaba dışından biriyle konuştun:\n" + "\n".join(lines[-4:]))
+    return "\n\n".join(out)
