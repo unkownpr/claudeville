@@ -629,7 +629,7 @@ def _goes_to(name, description):
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
-from persona import belief, character, diary, emotions, goals, money, needs, reflect, visitor
+from persona import belief, character, diary, emotions, goals, money, needs, reflect, visitor, work
 from persona import places as town_places
 from persona import turkce
 from persona.turkce import fold as _fold
@@ -3279,6 +3279,8 @@ class Persona:
             f"{curr_world}:{action.sector}:{action.arena}:{action.game_object}"
         )
         act_address = self._said_destination(action.description, act_address, maze)
+        act_address, action.description = work.closed_door(
+            self.scratch, act_address, action.description)
         kept_toilet = self._kept_toilet_walk(action, act_address, social, maze)
         toilet = bool(kept_toilet) or needs.toilet_trip(action.description, act_address)
         if kept_toilet:

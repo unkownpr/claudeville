@@ -24,7 +24,7 @@ STATE_KEYS = (
     "money_ledger", "money_shown", "money_visit", "money_visit_left", "money_shop_goods",
     "money_goods_left", "money_left_entry", "money_payers_named", "money_took", "purchases",
     "place_opened", "stream_since", "stream_told", "stream_told_at", "stream_off",
-    "stream_last", "stream_paid",
+    "stream_last", "stream_paid", "shift_attend",
     # needs (persona/needs.py, persona.py)
     "needs_alerted", "last_meal", "last_meal_kind", "meals_eaten", "hunger_high_since",
     "hunger_relief", "relief_hold", "asleep_seen", "bed_sleep", "breakfast_asked",
