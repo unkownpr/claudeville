@@ -121,5 +121,11 @@
     "rent_per_day": 60
   },
   "money": 1800,
-  "wake_up_hour": 4
+  "wake_up_hour": 4,
+  "voice": [
+    "Olur.",
+    "Gel, bak.",
+    "S\u0131cak, al.",
+    "Yar\u0131n erken gel."
+  ]
 }

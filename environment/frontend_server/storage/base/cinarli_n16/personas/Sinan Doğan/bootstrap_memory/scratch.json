@@ -103,5 +103,11 @@
     "rent_per_day": 60
   },
   "money": 700,
-  "wake_up_hour": 8
+  "wake_up_hour": 8,
+  "voice": [
+    "Abi, bir f\u0131kra var, tam sana g\u00f6re!",
+    "Kes kes, anlatay\u0131m, olay \u015fu.",
+    "Ha ha, yok yok, daha bitmedi!",
+    "Bak bakal\u0131m, kafa nas\u0131l olacak?"
+  ]
 }

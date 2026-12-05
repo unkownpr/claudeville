@@ -122,5 +122,11 @@
     "rent_per_day": 60
   },
   "money": 1300,
-  "wake_up_hour": 5
+  "wake_up_hour": 5,
+  "voice": [
+    "A\u011f\u0131r ol, \u00e7ay da demlenir.",
+    "Damlaya damlaya g\u00f6l olur derler.",
+    "Ha, bir de \u015funu dinle.",
+    "Yava\u015f yava\u015f, nereye acele?"
+  ]
 }

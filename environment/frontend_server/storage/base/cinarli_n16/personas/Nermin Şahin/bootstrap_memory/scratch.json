@@ -106,5 +106,11 @@
     "rent_per_day": 100
   },
   "money": 2200,
-  "wake_up_hour": 6
+  "wake_up_hour": 6,
+  "voice": [
+    "\u00d6nce bir sakin olal\u0131m.",
+    "Ad\u0131m ad\u0131m gidelim, acele yok.",
+    "Bunu size a\u00e7\u0131k\u00e7a s\u00f6yleyeyim.",
+    "Dikkat edin, \u00f6l\u00e7\u00fcs\u00fc \u00f6nemli."
+  ]
 }

@@ -102,5 +102,11 @@
     "rent_per_day": 50
   },
   "money": 350,
-  "wake_up_hour": 7
+  "wake_up_hour": 7,
+  "voice": [
+    "Yapar\u0131m, yapar\u0131m, bak\u0131n g\u00f6r\u00fcn!",
+    "Hadi ya, olmaz diye bir \u015fey yok.",
+    "Of, tamam da yerimde duram\u0131yorum.",
+    "Bi' dakika, bi' dakika, geliyorum!"
+  ]
 }

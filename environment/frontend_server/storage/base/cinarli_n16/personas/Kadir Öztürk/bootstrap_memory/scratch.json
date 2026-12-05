@@ -106,5 +106,11 @@
     "rent_per_day": 60
   },
   "money": 1600,
-  "wake_up_hour": 6
+  "wake_up_hour": 6,
+  "voice": [
+    "H\u0131, yine mi bozuldu?",
+    "Bunu da biz yapar\u0131z, ne var.",
+    "Sa\u011flam i\u015f, acele istemez.",
+    "Ver \u015furaya, bakay\u0131m."
+  ]
 }

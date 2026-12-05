@@ -61,6 +61,17 @@ def _s(value: Any) -> str:
     return " ".join(str(value).split()) if value else ""
 
 
+def voice_line(sc) -> str:
+    """The "how you talk" line from scratch.voice (a list of example sentences); "" without one."""
+    voice = getattr(sc, "voice", None)
+    if not isinstance(voice, (list, tuple)):
+        return ""
+    text = " ".join(_s(x) for x in voice if _s(x))
+    if not text:
+        return ""
+    return f"Konuşma tarzın (örnek; aynen tekrarlama, bu tonda konuş): {text}"
+
+
 def identity_block(persona) -> str:
     """Who the resident is, from scratch: name, age, work, temperament, soul, home."""
     sc = persona.scratch
@@ -83,6 +94,9 @@ def identity_block(persona) -> str:
             lines.append(f"{label}: {', '.join(str(x) for x in temp[key])}")
     if _s(getattr(sc, "soul", None)):
         lines.append(f"İç dünyan (özel, yüksek sesle söyleme): {_s(sc.soul)}")
+    voice = voice_line(sc)
+    if voice:
+        lines.append(voice)
     return "\n".join(lines)
 
 

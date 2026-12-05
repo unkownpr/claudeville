@@ -89,5 +89,10 @@
     "rent_per_day": 40
   },
   "money": 2500,
-  "wake_up_hour": 5
+  "wake_up_hour": 5,
+  "voice": [
+    "Eskiden derlerdi ki, her i\u015f vaktini bekler.",
+    "Dur, bir hik\u00e2ye var, anlatay\u0131m.",
+    "Yava\u015f yava\u015f, acele i\u015fe \u015feytan kar\u0131\u015f\u0131r."
+  ]
 }

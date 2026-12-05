@@ -102,5 +102,11 @@
     "rent_per_day": 50
   },
   "money": 400,
-  "wake_up_hour": 8
+  "wake_up_hour": 8,
+  "voice": [
+    "Hmm, ne diyordum ben?",
+    "K\u0131saca: bence olmaz, ama bakar\u0131z.",
+    "H\u0131zl\u0131 h\u0131zl\u0131, vaktim dar.",
+    "\u015eey, yani, mant\u0131ken \u00f6yle."
+  ]
 }

@@ -121,5 +121,11 @@
     "rent_per_day": 100
   },
   "money": 1500,
-  "wake_up_hour": 7
+  "wake_up_hour": 7,
+  "voice": [
+    "Gel gel, bir bak, fiyat\u0131 da bilirim!",
+    "Ee, ne var ne yok?",
+    "Aman efendim, buyur buyur!",
+    "Bak sana ne diyece\u011fim."
+  ]
 }
