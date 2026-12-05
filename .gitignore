@@ -127,3 +127,4 @@ plans/
 
 # Local key store (Ayarlar page)
 .secrets/
+.wt/
