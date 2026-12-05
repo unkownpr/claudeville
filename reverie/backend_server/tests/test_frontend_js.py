@@ -5,6 +5,7 @@ step must contain an entry for each persona even when a move raises.
 """
 
 import tempfile
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -44,6 +45,19 @@ class EncounterFailureKeepsEveryPersonaTest(unittest.TestCase):
         )
         self.assertEqual(sorted(movements["persona"]), ["A", "B"])
         self.assertEqual(tuple(movements["persona"]["B"]["movement"]), (11, 10))
+
+
+class HomeTemplatesTest(unittest.TestCase):
+    TEMPLATES = Path(__file__).resolve().parents[3] / "environment/frontend_server/templates/home"
+
+    def test_outside_templates_never_use_inner_html(self):
+        for name in ("outside_panel.html", "outside_script.html"):
+            self.assertNotIn("innerHTML", (self.TEMPLATES / name).read_text(), name)
+
+    def test_seat_falls_back_to_own_tile_object(self):
+        js = (self.TEMPLATES / "main_script.html").read_text()
+        body = js.split("function seatFor(data)")[1].split("function seatFacing")[0]
+        self.assertIn("const own = objectAt(x, y)", body)
 
 
 if __name__ == "__main__":

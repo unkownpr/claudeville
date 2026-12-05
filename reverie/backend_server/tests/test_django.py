@@ -145,6 +145,9 @@ class CsrfTest(InRunDir):
         )
         self.assertEqual(home.count("method: 'POST'") + home.count('method: "POST"'), 5)
         self.assertEqual(home.count('"X-CSRFToken": CSRF_TOKEN'), 5)
+        outside = (templates / "home" / "outside_script.html").read_text()
+        self.assertEqual(outside.count('method: "POST"'), 1)
+        self.assertEqual(outside.count('"X-CSRFToken": CSRF_TOKEN'), 1)
         tester = (templates / "path_tester" / "main_script.html").read_text()
         self.assertIn('setRequestHeader("X-CSRFToken"', tester)
 

@@ -634,7 +634,8 @@
 			const n = objectAt(x + dx, y + dy);
 			if (match(n)) return { x: x + dx, y: y + dy, dir: seatFacing(x + dx, y + dy, n, dx, dy) };
 		}
-		return null;
+		// The named object is not here (e.g. a Turkish address): sit on the seat object of the own tile
+		const own = objectAt(x, y); return SEAT_OBJECTS.has(own) ? { x, y, dir: seatFacing(x, y, own, 0, 0) } : null;
 	}
 
 	// Way a sitter on seat tile (x, y) faces, from the collision tiles around

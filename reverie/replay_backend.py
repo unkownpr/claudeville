@@ -147,12 +147,16 @@ def create_app(run_dir, start, loop=False, sim_delay=0.0):
             )
         return jsonify({"saves": out})
 
-    # The page's outside desk: an empty feed, and say is refused (replay talks to nobody)
+    # The page's outside desk: an empty feed with the same fields as the real /feed
+    # (visitor wallet, places, shops, local-model stats), and say is refused
     @app.route("/feed", methods=["GET"])
     def feed():
+        stats = {"provider": "claude", "model": "replay", "calls": 0, "failed": 0,
+                 "waiting": 0, "down": False, "last_error": None}
         return jsonify(
-            {"run": run_dir.name, "items": [], "last": 0, "visitor": {"name": "Ziyaretçi"},
-             "events": [], "places": [], "shops": [], "stats": {}}
+            {"run": run_dir.name, "items": [], "last": 0,
+             "visitor": {"name": "Ziyaretçi", "place": None, "near": None, "money": 1000},
+             "events": [], "places": [], "shops": [], "stats": stats}
         )
 
     @app.route("/outside", methods=["POST"])

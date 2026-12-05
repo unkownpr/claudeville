@@ -1,10 +1,34 @@
 <script type="text/javascript">
 (function () {
-	// Outside desk: send a "say" and show the town feed. All text via textContent.
-	const log = document.getElementById("player-log");
+	// Outside desk: one form for every action, wallet, open events, model status and
+	// the town feed. Text is set with textContent only.
+	const $ = id => document.getElementById(id);
+	const log = $("player-log");
 	const feedUrl = "{% url 'api_feed' %}";
+	const outsideUrl = "{% url 'api_outside' %}";
 	let after = 0;
 	let polling = false;
+	let openEvents = [];
+
+	const ITEM_TR = { meal: "yemek", snack: "atıştırmalık", drink: "içecek", purchase: "alışveriş" };
+	// Which fields each action needs
+	const FIELDS = {
+		say: ["name", "text"],
+		give: ["name", "amount"],
+		order: ["place", "item"],
+		event: ["text", "place", "at"],
+		event_cancel: ["event"]
+	};
+	// One Turkish line per feed type: [who, text]
+	const FEED_LINES = {
+		say: it => ["Ziyaretçi → " + it.name, it.text],
+		reply: it => [it.name, it.text],
+		give: it => ["Ziyaretçi", it.name + " adlı kişiye " + it.amount + " TL verdi"],
+		order: it => ["Ziyaretçi", it.place + " için sipariş verdi: " + (ITEM_TR[it.item] || it.item) +
+			(it.price != null ? " (" + it.price + " TL)" : "")],
+		event: it => ["Olay duyuruldu", it.text + (it.place ? " · " + it.place : "") + (it.at ? " · " + it.at : "")],
+		event_cancel: it => ["Olay iptal edildi", it.text || ("#" + it.id)]
+	};
 
 	function line(who, text) {
 		const el = document.createElement("div");
@@ -17,8 +41,69 @@
 	}
 
 	function show(item) {
-		if (item.type === "say") line("Ziyaretçi → " + item.name, item.text);
-		else if (item.type === "reply") line(item.name, item.text);
+		const f = FEED_LINES[item.type];
+		if (f) line(...f(item));
+	}
+
+	function fillSelect(sel, options) {
+		// options: [[value, label]]; keeps the choice when it still exists
+		const old = sel.value;
+		sel.textContent = "";
+		for (const [value, label] of options) {
+			const o = document.createElement("option");
+			o.value = value;
+			o.textContent = label;
+			sel.appendChild(o);
+		}
+		if (options.some(o => String(o[0]) === old)) sel.value = old;
+	}
+
+	const placeName = p => (typeof p === "string" ? p : (p && p.name) || "");
+
+	function updateFields() {
+		const need = FIELDS[$("outside-action").value] || [];
+		for (const f of ["name", "place", "item", "event", "amount", "at", "text"]) {
+			$("outside-" + f).style.display = need.includes(f) ? "" : "none";
+		}
+		$("outside-place").dataset.kind = $("outside-action").value;
+	}
+
+	function renderEvents() {
+		const box = $("outside-events");
+		box.textContent = "";
+		for (const ev of openEvents) {
+			const row = document.createElement("div");
+			row.style.cssText = "display:flex;gap:4px;align-items:center;margin-bottom:2px";
+			const t = document.createElement("span");
+			t.style.flex = "1";
+			t.textContent = "Olay: " + ev.text + (ev.place ? " · " + ev.place : "") + (ev.at ? " · " + ev.at : "");
+			const b = document.createElement("button");
+			b.type = "button";
+			b.textContent = "İptal";
+			b.addEventListener("click", () => send({ type: "event_cancel", id: ev.id }));
+			row.appendChild(t);
+			row.appendChild(b);
+			box.appendChild(row);
+		}
+		fillSelect($("outside-event"), openEvents.map(ev => [ev.id, ev.text]));
+	}
+
+	function renderStats(stats) {
+		const el = $("outside-stats");
+		if (!stats || !stats.provider) { el.textContent = ""; return; }
+		const local = stats.provider === "openai";
+		el.textContent = local
+			? (stats.down
+				? "Duraklatıldı: model sunucusu yanıt vermiyor"
+				: "Yerel model: " + (stats.model || "?") + " · bekleyen " + (stats.waiting || 0) +
+					" · hata " + (stats.failed || 0))
+			: "";
+		// A local model has no dollar budget: hide the start-gate and budget controls
+		for (const id of ["budget-panel", "start-budget"]) {
+			const node = $(id);
+			const box = id === "start-budget" ? node.closest("label") : node;
+			if (box) box.style.setProperty("display", local ? "none" : "", local ? "important" : "");
+		}
 	}
 
 	async function poll() {
@@ -30,33 +115,69 @@
 				const data = await r.json();
 				for (const item of data.items || []) show(item);
 				if (typeof data.last === "number") after = data.last;
+				const visitor = data.visitor || {};
+				$("outside-wallet").textContent = "Cüzdan: " +
+					(typeof visitor.money === "number" ? visitor.money + " TL" : "-");
+				openEvents = data.events || [];
+				renderEvents();
+				const shops = (data.shops || []).map(placeName).filter(Boolean);
+				const places = (data.places || []).map(placeName).filter(Boolean);
+				const action = $("outside-action").value;
+				const list = action === "order" ? shops : places;
+				fillSelect($("outside-place"), (action === "event" ? [["", "(mekân yok)"]] : []).concat(list.map(p => [p, p])));
+				renderStats(data.stats);
 			}
 		} catch (err) {}
 		polling = false;
 	}
 
-	document.getElementById("outside-form").addEventListener("submit", async function (e) {
-		e.preventDefault();
-		const textEl = document.getElementById("outside-text");
-		const text = textEl.value.trim();
-		if (!text) return;
-		const name = document.getElementById("outside-name").value;
+	async function send(cmd) {
+		$("outside-error").textContent = "";
 		try {
-			const r = await fetch("{% url 'api_outside' %}", {
+			const r = await fetch(outsideUrl, {
 				method: "POST",
 				headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
-				body: JSON.stringify({ type: "say", name, text })
+				body: JSON.stringify(cmd)
 			});
 			let data = {};
 			try { data = await r.json(); } catch (err) {}
-			if (r.ok) { textEl.value = ""; poll(); }
-			else if (r.status === 403) line("Sistem", "Mesaj için önce simülasyonu başlat");
-			else line("Sistem", data.message || "Mesaj iletilemedi");
+			if (r.ok) { $("outside-text").value = ""; poll(); return; }
+			$("outside-error").textContent = r.status === 403
+				? "Mesaj için önce simülasyonu başlat"
+				: (data.message || "İşlem yapılamadı");
 		} catch (err) {
-			line("Sistem", "Mesaj iletilemedi");
+			$("outside-error").textContent = "İşlem yapılamadı";
 		}
+	}
+
+	$("outside-action").addEventListener("change", function () { updateFields(); poll(); });
+
+	$("outside-form").addEventListener("submit", function (e) {
+		e.preventDefault();
+		const type = $("outside-action").value;
+		const text = $("outside-text").value.trim();
+		const cmd = { type };
+		if (type === "say") {
+			if (!text) return;
+			Object.assign(cmd, { name: $("outside-name").value, text });
+		} else if (type === "give") {
+			Object.assign(cmd, { name: $("outside-name").value, amount: parseInt($("outside-amount").value, 10) });
+		} else if (type === "order") {
+			Object.assign(cmd, { place: $("outside-place").value, item: $("outside-item").value });
+		} else if (type === "event") {
+			if (!text) return;
+			Object.assign(cmd, { text });
+			if ($("outside-place").value) cmd.place = $("outside-place").value;
+			if ($("outside-at").value) cmd.at = $("outside-at").value;
+		} else {
+			const id = $("outside-event").value;
+			if (!id) return;
+			cmd.id = isNaN(Number(id)) ? id : Number(id);
+		}
+		send(cmd);
 	});
 
+	updateFields();
 	poll();
 	setInterval(poll, 2000);
 })();
