@@ -248,6 +248,21 @@ class BackendLockTest(unittest.TestCase):
         self.assertTrue(target.startswith(BASE10 + "_"))
         self.assertTrue(self.server.started)
 
+    def test_start_fresh_opens_a_new_run_of_a_stepped_one(self):
+        resp = self.client.post("/start", json={"base": "3", "fresh": True})  # step 3
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.get_json()["reload"])
+        self.load.assert_called_once()
+        self.assertEqual(self.load.call_args.args[0], BASE3)
+
+    def test_start_fresh_must_be_a_boolean(self):
+        resp = self.client.post("/start", json={"fresh": 1})
+        self.assertEqual(resp.status_code, 400)
+        self.load.assert_not_called()
+
+    def test_status_has_the_llm_block(self):
+        self.assertEqual(self.status()["llm"], claude_structure.llm_stats())
+
     def test_start_with_the_running_base_keeps_the_run(self):
         self.server.step = 0
         for fork in (BASE3, BASE3.removeprefix("base_")):  # local_config may drop "base_"
@@ -574,6 +589,10 @@ class DjangoGateTest(unittest.TestCase):
         self.assertEqual(self.post.call_args.kwargs["json"], {"base": "10", "budget_usd": 4})
         self.assertTrue(self.client.session["started"])
         self.assertEqual(self.client.session["start_id"], SID)
+
+    def test_start_forwards_fresh_for_a_new_town(self):
+        self.api("/api/start/", {"base": "10", "fresh": True})
+        self.assertEqual(self.post.call_args.kwargs["json"], {"base": "10", "budget_usd": None, "fresh": True})
 
     def test_start_passes_the_reload_flag(self):
         self.post.return_value = backend_reply({"status": "ok", "started": True, "start_id": SID, "reload": True})
