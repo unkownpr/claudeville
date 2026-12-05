@@ -29,7 +29,8 @@ urlpatterns = [
     path("api/stop/", translator_views.api_stop, name="api_stop"),
     path("api/budget/", translator_views.api_budget, name="api_budget"),
     path("api/saves/", translator_views.api_saves, name="api_saves"),
-    path("api/player_say/", translator_views.api_player_say, name="api_player_say"),
+    path("api/outside/", translator_views.api_outside, name="api_outside"),
+    path("api/feed/", translator_views.api_feed, name="api_feed"),
     # Page views
     re_path(r"^$", translator_views.landing, name="landing"),
     re_path(r"^simulator_home$", translator_views.home, name="home"),

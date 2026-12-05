@@ -100,7 +100,7 @@ class CsrfTest(InRunDir):
 
     CASES = [
         ("/api/simulate/", '{"steps": 10}'),
-        ("/api/player_say/", '{"target": "%s", "text": "hi"}' % PERSONA),
+        ("/api/outside/", '{"type": "say", "name": "%s", "text": "hi"}' % PERSONA),
         ("/api/save/", ""),
         ("/path_tester_update/", '{"camera": {"x": 1}}'),
     ]
@@ -140,7 +140,9 @@ class CsrfTest(InRunDir):
 
     def test_frontend_sends_token_on_every_post(self):
         templates = FRONTEND / "templates"
-        home = (templates / "home" / "main_script.html").read_text()
+        home = "".join(
+            (templates / "home" / f).read_text() for f in ("main_script.html", "outside_script.html")
+        )
         self.assertEqual(home.count("method: 'POST'") + home.count('method: "POST"'), 5)
         self.assertEqual(home.count('"X-CSRFToken": CSRF_TOKEN'), 5)
         tester = (templates / "path_tester" / "main_script.html").read_text()

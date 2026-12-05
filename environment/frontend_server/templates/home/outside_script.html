@@ -1,0 +1,63 @@
+<script type="text/javascript">
+(function () {
+	// Outside desk: send a "say" and show the town feed. All text via textContent.
+	const log = document.getElementById("player-log");
+	const feedUrl = "{% url 'api_feed' %}";
+	let after = 0;
+	let polling = false;
+
+	function line(who, text) {
+		const el = document.createElement("div");
+		const b = document.createElement("b");
+		b.textContent = who + ": ";
+		el.appendChild(b);
+		el.appendChild(document.createTextNode(text));
+		log.appendChild(el);
+		log.scrollTop = log.scrollHeight;
+	}
+
+	function show(item) {
+		if (item.type === "say") line("Ziyaretçi → " + item.name, item.text);
+		else if (item.type === "reply") line(item.name, item.text);
+	}
+
+	async function poll() {
+		if (polling) return;
+		polling = true;
+		try {
+			const r = await fetch(feedUrl + "?after=" + after);
+			if (r.ok) {
+				const data = await r.json();
+				for (const item of data.items || []) show(item);
+				if (typeof data.last === "number") after = data.last;
+			}
+		} catch (err) {}
+		polling = false;
+	}
+
+	document.getElementById("outside-form").addEventListener("submit", async function (e) {
+		e.preventDefault();
+		const textEl = document.getElementById("outside-text");
+		const text = textEl.value.trim();
+		if (!text) return;
+		const name = document.getElementById("outside-name").value;
+		try {
+			const r = await fetch("{% url 'api_outside' %}", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
+				body: JSON.stringify({ type: "say", name, text })
+			});
+			let data = {};
+			try { data = await r.json(); } catch (err) {}
+			if (r.ok) { textEl.value = ""; poll(); }
+			else if (r.status === 403) line("Sistem", "Mesaj için önce simülasyonu başlat");
+			else line("Sistem", data.message || "Mesaj iletilemedi");
+		} catch (err) {
+			line("Sistem", "Mesaj iletilemedi");
+		}
+	});
+
+	poll();
+	setInterval(poll, 2000);
+})();
+</script>

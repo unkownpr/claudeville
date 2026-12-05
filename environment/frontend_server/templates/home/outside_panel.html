@@ -1,0 +1,11 @@
+<!-- Outside desk (WP09 skeleton): say to a resident, and the town feed. The
+     detailed form (give, order, event) comes with WP17. -->
+<div style="font-weight:600;margin-bottom:6px">Kasabaya gir</div>
+<select id="outside-name" style="width:100%;margin-bottom:4px">
+  {% for p_name, p_name_os in persona_names %}<option value="{{ p_name }}">{{ p_name }}</option>{% endfor %}
+</select>
+<form id="outside-form" style="display:flex;gap:4px">
+  <input id="outside-text" maxlength="200" placeholder="Ne söylemek istersin?" style="flex:1;min-width:0">
+  <button type="submit">Gönder</button>
+</form>
+<div id="player-log" style="max-height:180px;overflow:auto;margin-top:6px;line-height:1.4"></div>
