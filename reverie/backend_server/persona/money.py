@@ -610,7 +610,8 @@ def _note_guest(scratch, visit, address, owners):
     (_visit, VISIT_GRACE_MIN); the owner does not see a guest who is out.
     """
     here = None
-    if visit:
+    sector = address.split(":")[1] if address.count(":") >= 1 else ""
+    if visit and not _on_shift(scratch, sector):  # staff on shift are not the owner's guests
         here = next((place for place, owner in owners.items()
                      if place in address and owner != scratch.name), None)
     for place, guests in list(_guests.items()):
@@ -989,8 +990,11 @@ def _serve(owner, guest, entry, whats, gift, text, place):
         entry["served"] = {"what": main, "gift": gift}
     _note_serving(owner, guest, entry, text, gift)
     _note_had(entry, whats, now)
+    # At a till the one bill is _pay_at_till's: a serving line adds none (kept apart from
+    # the guest's own eating, it billed the same meal twice)
+    billed = who is not None and _till_owner(place) is None
     if who is not None:
-        for what in new:
+        for what in new if billed else ():
             _bill(who, _kind_of(what), what, what in free, place, owner.name)
         if again:
             # A second one handed over is eaten too: run 24 13:47, "tezgah arkasından bir
@@ -1001,7 +1005,7 @@ def _serve(owner, guest, entry, whats, gift, text, place):
             kinds = {_kind_of(w) for w in whats} & AGAIN_KINDS
             for kind in kinds:
                 what = next(w for w in whats if _kind_of(w) == kind)
-                if what not in new and what not in free:
+                if billed and what not in new and what not in free:
                     _charge(who, kind, what, place, owner.name)
             entry.get("fed", set()).difference_update(kinds)
         _feed_seated(who, entry, whats if again else new, text)

@@ -101,7 +101,11 @@ class BasesLoad(Fixture):
             self.assertEqual(len(m["persona_names"]), n)
             self.assertEqual(len(set(m["persona_names"])), n)
             start = datetime.datetime.strptime(m["curr_time"], "%B %d, %Y, %H:%M:%S")
-            self.assertEqual(start.weekday(), 0, "shifts start on a Monday")
+            self.assertEqual(start.weekday(), 0, "the town starts on a Monday")
+            for name in m["persona_names"]:  # R2b: the start day is a working day for everyone
+                shifts = (scratch(base, name).job or {}).get("shifts") or []
+                self.assertTrue(not shifts or any(start.weekday() in x["days"] for x in shifts),
+                                (base, name))
             self.assertEqual(m["start_date"], f"{start.strftime('%B')} {start.day}, {start.year}")
             folders = sorted(os.listdir(f"{BASES}/{base}/personas"))
             self.assertEqual(folders, sorted(m["persona_names"]))
