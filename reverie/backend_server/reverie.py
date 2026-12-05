@@ -691,6 +691,9 @@ class ReverieServer:
                         }
                     ), 503
 
+            if claude_structure.PROVIDER != "openai":
+                claude_structure.llm_clear_outage()  # Başlat lifts a Claude outage pause
+
             reload = False
             if fresh or (base is not None and base != self._base_key()):
                 # An untouched run is replaced freely; a stepped one only on
@@ -893,11 +896,18 @@ class ReverieServer:
                             }
                         )
                     # The model went away: wait for it, never burn steps on failures
-                    if claude_structure.llm_down() and not self._model_back():
+                    # (Claude has no free probe: it stays paused until Başlat or a good call)
+                    if claude_structure.llm_down() and (
+                        claude_structure.PROVIDER != "openai" or not self._model_back()
+                    ):
+                        local = claude_structure.PROVIDER == "openai"
                         return jsonify(
                             {
                                 "status": "llm_down",
-                                "message": "Yerel model yanıt vermiyor; açılınca simülasyon devam eder.",
+                                "message": "Yerel model yanıt vermiyor; açılınca simülasyon devam eder."
+                                if local else
+                                "Model cevap vermiyor (API anahtarı ya da bağlantı). "
+                                "Düzeltip Başlat'a bas.",
                                 "steps_run": steps_run,
                                 "current_step": self.step,
                                 "queued_movements": len(self._pending_movements),

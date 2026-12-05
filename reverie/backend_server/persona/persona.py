@@ -1661,14 +1661,18 @@ class Persona:
         urgent = needs.urgent(self.scratch)  # (true once: asked once per critical need)
         due = getattr(self.scratch, "town_due", None)
         due = bool(due and self.scratch.curr_time and due <= self.scratch.curr_time)
-        if not urgent and not due and not self.scratch.player_inbox and self._night_goes_on():
+        # An awake resident with a shown thing waiting asks the model (a sleeper is not woken:
+        # the queue waits). Not one-shot: the queue leaves once the step call came back.
+        sight = bool(getattr(self.scratch, "sightings", None) and not needs.is_asleep(self.scratch))
+        if not urgent and not due and not sight and not self.scratch.player_inbox and self._night_goes_on():
             # The night sleeps on: only a critical need or a visitor's message asks
             # (hakem-kosu25 #2, inceleme-b31 #6)
             return self._continue_current_action(
                 self.scratch.act_pronunciatio or "😴", self.scratch.act_description or "",
                 self.scratch.act_address or "")
         if (urgent or emotions.new_urges(self, present=present)
-                or self.scratch.player_inbox or money.stream_event_due(self.scratch) or due):
+                or self.scratch.player_inbox or money.stream_event_due(self.scratch) or due
+                or sight):
             if due:
                 self.scratch.town_due = None  # one-shot: this step asks the model
             if getattr(self.scratch, "exhausted_at", None) == self.scratch.curr_time:

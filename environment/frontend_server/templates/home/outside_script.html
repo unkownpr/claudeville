@@ -65,6 +65,7 @@
 	// Conversation lines are chat bubbles (visitor right, resident left); money,
 	// orders and events are small centred system lines.
 	const BUBBLE_SIDE = { say: "mine", reply: "theirs" };
+	const SHOW_NAMES_MAX = 6;  // as many residents as the server takes in one show
 	const TALK_SHOWN = 4;   // Konuş shows the last four lines
 	const TALK_KEEP = 20;
 	const first = name => String(name || "").split(" ")[0];
@@ -367,7 +368,13 @@
 			});
 			let data = {};
 			try { data = await r.json(); } catch (err) {}
-			if (r.ok) { $("outside-text").value = ""; poll(); return true; }
+			if (r.ok) {
+				lastReply = data;
+				// a show clears its own fields only: the announce draft stays
+				if (cmd.type !== "show") $("outside-text").value = "";
+				poll();
+				return true;
+			}
 			$("outside-error").textContent = r.status === 403
 				? "Mesaj için önce simülasyonu başlat"
 				: (data.message || "İşlem yapılamadı");
@@ -427,12 +434,20 @@
 		b.addEventListener("click", function () {
 			this.setAttribute("aria-pressed", String(this.getAttribute("aria-pressed") !== "true"));
 			$("show-place").value = "";
+			limitChips();
 		});
 	}
 	$("show-place").addEventListener("change", function () {
 		if (!this.value) return;
 		for (const b of document.querySelectorAll("#show-names .pp-pick")) b.setAttribute("aria-pressed", "false");
+		limitChips();
 	});
+	// the server takes 1-6 residents: with six chosen the other chips cannot be picked
+	function limitChips() {
+		const chips = [...document.querySelectorAll("#show-names .pp-pick")];
+		const full = chips.filter(b => b.getAttribute("aria-pressed") === "true").length >= SHOW_NAMES_MAX;
+		for (const b of chips) b.disabled = full && b.getAttribute("aria-pressed") !== "true";
+	}
 
 	// "Göster": the text goes to the chosen residents (names) or to whoever is in the place now
 	async function showSend() {

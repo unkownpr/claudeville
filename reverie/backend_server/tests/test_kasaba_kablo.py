@@ -240,6 +240,7 @@ class OutageTest(ServerCase):
         sid = self.start()
         before = (self.server.step, self.server.curr_time)
         with (
+            mock.patch.object(claude_structure, "PROVIDER", "openai"),  # R4: the probe is the local path's
             mock.patch.object(claude_structure, "llm_down", return_value=True),
             mock.patch.object(claude_structure, "llm_probe", return_value=(False, "x")) as probe,
             mock.patch.object(claude_structure, "llm_reset") as reset,
@@ -264,6 +265,7 @@ class OutageTest(ServerCase):
             down["on"] = False
 
         with (
+            mock.patch.object(claude_structure, "PROVIDER", "openai"),  # R4: the probe is the local path's
             mock.patch.object(claude_structure, "llm_down", side_effect=lambda: down["on"]),
             mock.patch.object(claude_structure, "llm_probe", side_effect=lambda: next(answers)) as probe,
             mock.patch.object(claude_structure, "llm_reset", side_effect=reset) as reset_mock,

@@ -87,8 +87,8 @@ def _say_check(desk, cmd):
         return Reply(False, "Böyle bir sakin yok.")
     text = cmd.get("text")
     text = text.strip() if isinstance(text, str) else ""
-    if not 1 <= len(text) <= SAY_MAX:
-        return Reply(False, f"Mesaj 1-{SAY_MAX} karakter olmalı.")
+    if not 1 <= len(text) <= SAY_MAX or any(unicodedata.category(c) == "Cc" for c in text):
+        return Reply(False, f"Mesaj 1-{SAY_MAX} karakter olmalı, satır sonu ya da kontrol karakteri içermemeli.")
     waiting = len(desk.inbox(name)) + len(desk.heard(name)) + desk.queued("say", name)
     if waiting >= INBOX_MAX:
         return Reply(False, f"{name} henüz önceki mesajlarını yanıtlamadı; biraz bekle.", 409)
@@ -379,10 +379,12 @@ def _show_apply(desk, reverie, cmd):
         scratch = reverie.personas[name].scratch
         queue = list(getattr(scratch, "sightings", None) or [])
         if not any(q.get("text") == text for q in queue):  # the same sight waits once
-            scratch.sightings = (queue + [{"text": text, "time": now}])[-SIGHTS_MAX:]
-        if now and not needs.is_asleep(scratch) and not getattr(scratch, "chatting_with", None):
-            # an awake seer asks the model at the next step; a sleeper is never woken
-            scratch.town_due = min(now, getattr(scratch, "town_due", None) or now)
+            # where it was shown: the chosen place, else the sector the resident stands in now
+            where = _show_place(cmd.get("place")) or _sector_now(reverie, reverie.personas[name])
+            item = {"text": text, "time": now}
+            if where:
+                item["place"] = where
+            scratch.sightings = (queue + [item])[-SIGHTS_MAX:]
     desk.feed_add({"type": "show", "text": text, "seen": seen,
                    "place": _show_place(cmd.get("place")) if cmd.get("place") else None})
 

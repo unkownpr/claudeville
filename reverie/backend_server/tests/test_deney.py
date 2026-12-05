@@ -17,6 +17,7 @@ from tests.fakes import TownRun
 A, B, C = "Hasan Yılmaz", "Recep Şen", "Zehra Erdem"
 THING = "Masanın üstünde kırmızı bir kutu duruyor"
 SECTION = "=== GÖRDÜKLERİN ==="
+SEEN = f"Kendi gözünle gördün: «{THING}»"  # R4: a node holds the seen thing framed
 
 
 NOON = "December 8, 2026, 10:00:00"  # a fresh run here: everyone is up (no sleep action yet)
@@ -39,7 +40,7 @@ class Town(unittest.TestCase):
         return list(getattr(self.p[name].scratch, "sightings", None) or [])
 
     def seen(self, name):
-        return [n for n in recall.all_nodes(self.p[name]) if n.description == THING]
+        return [n for n in recall.all_nodes(self.p[name]) if n.description == SEEN]
 
     def put_to_bed(self, name):
         s = self.p[name].scratch
@@ -97,12 +98,16 @@ class NamesTest(Town):
         self.p[A].scratch.act_description = "kahvaltı yapıyor"
         prompt = cs.build_step_prompt(self.p[A], [], [], {}, None, None)
         self.assertEqual(prompt.count(SECTION), 1)
+        cs._sight_commit(self.p[A])  # the step call came back (R4: the queue leaves only then)
         self.assertEqual(self.queue(A), [])
         self.assertEqual(len(self.seen(A)), 1)
 
     def test_an_awake_seer_is_asked_at_once(self):
+        # R4: a show never touches town_due; the waiting sighting makes the skip logic ask
+        # (tests.test_r4.AwakeSeerTest)
         self.show(names=[A])
-        self.assertIsNotNone(self.p[A].scratch.town_due)
+        self.assertIsNone(getattr(self.p[A].scratch, "town_due", None))
+        self.assertEqual(len(self.queue(A)), 1)
 
 
 class AwakeTest(Town):
@@ -268,7 +273,7 @@ class QueueTest(Town):
         with tempfile.TemporaryDirectory() as tmp:
             self.p[A].a_mem.save(tmp)
             loaded = AssociativeMemory(tmp)
-        got = [n for n in loaded.id_to_node.values() if n.description == THING]
+        got = [n for n in loaded.id_to_node.values() if n.description == SEEN]
         self.assertEqual([(n.source, n.certainty, n.poignancy) for n in got], [(None, 1.0, 8)])
 
     def step_prompts(self, name, steps=60):
