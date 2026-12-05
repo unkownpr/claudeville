@@ -94,8 +94,14 @@ class FailureTest(SeamBase):
     def test_max_tokens_table(self):
         self.assertEqual(cs.MAX_TOKENS, {"step": 320, "plan": 700, "text": 200, "diary": 600})
 
-    def test_openai_provider_is_recognised_but_has_no_call_path_yet(self):
-        with mock.patch.object(cs, "PROVIDER", "openai"):
+    def test_openai_provider_failure_is_a_transport_error(self):
+        # WP13 built the openai call path (tests/test_llm_provider.py); here only the seam
+        from persona.prompt_template import llm_openai
+        from tests.test_llm_local_prompt import persona as full_persona
+
+        self.client.persona = full_persona()
+        with mock.patch.object(cs, "PROVIDER", "openai"), \
+                mock.patch.object(llm_openai, "_http", side_effect=OSError("down")):
             self.assertEqual(asyncio.run(self.client._send_prompt("P")), ("", None))
             self.assertEqual(self.client.last_error, "transport")
             self.assertEqual(cs.llm_stats()["provider"], "openai")

@@ -36,6 +36,7 @@ from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
 from persona import emotions, money, needs, visitor
+from persona.prompt_template import llm_openai, local_prompt
 
 if TYPE_CHECKING:
     from persona.persona import Persona
@@ -55,6 +56,8 @@ def spent_usd() -> float:
 
 
 def over_budget() -> bool:
+    if PROVIDER == "openai":  # a local model costs nothing: no budget
+        return False
     return _spent_usd >= BUDGET_USD
 
 
@@ -81,8 +84,11 @@ def _record_cost(persona_name: str, session_total: float | None) -> None:
 # ---------------------------------------------------------------------------
 # Output caps per call kind. The Claude path does not use them (local models do).
 MAX_TOKENS = {"step": 320, "plan": 700, "text": 200, "diary": 600}
-# 'claude' (default) or 'openai' (recognised here; its call path is not built yet)
+# 'claude' (default) or 'openai' (stateless OpenAI-compatible server, e.g. MLX-Serve)
 PROVIDER = (os.environ.get("CLAUDEVILLE_LLM_PROVIDER") or "claude").strip().lower()
+LLM_BASE_URL = os.environ.get("CLAUDEVILLE_LLM_BASE_URL") or "http://host.docker.internal:11234/v1"
+LLM_MODEL = os.environ.get("CLAUDEVILLE_LLM_MODEL") or "mlx-community/Qwen3.5-9B-4bit"
+LLM_CTX = int(os.environ.get("CLAUDEVILLE_LLM_CTX") or 16384)
 DOWN_AFTER = 5  # consecutive timeout/transport failures that mean "model is away"
 CALL_LOG = "llm_calls.jsonl"
 FAULTS = ("timeout", "transport", "api", "context")
@@ -108,7 +114,7 @@ _semaphores: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # loop -> 
 
 def _model_name() -> str:
     if PROVIDER == "openai":
-        return os.environ.get("CLAUDEVILLE_LLM_MODEL", "")
+        return LLM_MODEL
     return os.environ.get("CLAUDEVILLE_MODEL", "opus")
 
 
@@ -116,6 +122,17 @@ def llm_stats() -> dict[str, Any]:
     return {"provider": PROVIDER, "model": _model_name(), "calls": _stats["calls"],
             "failed": _stats["failed"], "waiting": _stats["waiting"], "down": llm_down(),
             "last_error": _stats["last_error"]}
+
+
+def llm_probe() -> tuple[bool, str]:
+    """(ok, message_tr): is the local server up, big enough and schema-capable?
+    Claude needs no probe. Blocking (HTTP): call it off the event loop."""
+    if PROVIDER != "openai":
+        return True, ""
+    ok, message, _info = llm_openai.probe(
+        base_url=LLM_BASE_URL, model=LLM_MODEL, ctx_needed=LLM_CTX,
+        schema=local_prompt.step_schema([], []))
+    return ok, message
 
 
 def llm_down() -> bool:
@@ -204,6 +221,17 @@ def _account_call(persona_name: str, kind: str, reply: ModelReply, ms: int) -> N
                "persona": persona_name, "kind": kind, "provider": PROVIDER,
                "model": _model_name(), "ms": ms, "ok": error is None, "error": error,
                "finish": reply.finish, "in_tokens": tokens_in, "out_tokens": tokens_out})
+
+
+def _answer_usable(kind: str, text: str) -> bool:
+    """Local answers only: step/plan need a JSON object (a step also an action or
+    'continuing'); text and diary are usable when not empty."""
+    if kind not in ("step", "plan"):
+        return bool(text.strip())
+    data, _ = _load_json_object(text, [])
+    if not isinstance(data, dict):
+        return False
+    return bool(data.get("action") or data.get("continuing") is not None) if kind == "step" else True
 
 
 def _to_int(value: Any, default: int) -> int:
@@ -2213,6 +2241,7 @@ class UnifiedPersonaClient:
             # the budget is gone: this step's answer is already paid for)
             if (
                 check_compaction
+                and PROVIDER != "openai"  # stateless: nothing to compact
                 and not over_budget()
                 and self._compaction_due(context_tokens, result_text)
             ):
@@ -2235,9 +2264,43 @@ class UnifiedPersonaClient:
         """One model call, by provider. Never raises for a model fault: the fault
         comes back as ModelReply.error."""
         if PROVIDER == "openai":
-            # The OpenAI-compatible call path comes with the local-model work.
-            return ModelReply("", None, None, "transport")
+            return await self._call_openai(prompt, timeout, kind, schema)
         return await self._call_claude(prompt, timeout)
+
+    async def _call_openai(
+        self, prompt: str, timeout: float, kind: str, schema: dict | None
+    ) -> ModelReply:
+        """Stateless call: system message (rules, identity, memory) + the unchanged
+        prompt. One extra try when the answer is unusable or cut off (finish='length',
+        max_tokens doubled); a call that failed (error set) is never retried."""
+        max_tokens = MAX_TOKENS.get(kind, MAX_TOKENS["text"])
+        diary = getattr(getattr(self.persona, "scratch", None), "diary_yesterday", "")
+        messages = local_prompt.build_messages(
+            self.persona, kind, prompt, LLM_CTX, max_tokens,
+            diary if isinstance(diary, str) else "")
+        if messages is None:  # rules + identity + prompt do not fit: no HTTP call
+            return ModelReply("", None, None, "context")
+        if schema is None and kind == "plan":
+            schema = local_prompt.plan_schema()
+        elif schema is None and kind == "step":
+            schema = local_prompt.step_schema([], [])
+
+        async def once(limit: int) -> ModelReply:
+            r = await asyncio.to_thread(
+                llm_openai.chat, messages, model=LLM_MODEL, base_url=LLM_BASE_URL,
+                max_tokens=limit, schema=schema, timeout=timeout)
+            return ModelReply(r.text, r.usage, r.finish, r.error)
+
+        reply = await once(max_tokens)
+        cut = reply.finish == "length"
+        if reply.error or not (cut or not _answer_usable(kind, reply.text)):
+            return reply
+        second = await once(max_tokens * 2 if cut else max_tokens)
+        first_in, first_out = _usage_tokens(reply.usage)
+        if second.usage is not None or first_in or first_out:
+            second_in, second_out = _usage_tokens(second.usage)
+            second.usage = {"in_tokens": first_in + second_in, "out_tokens": first_out + second_out}
+        return second
 
     async def _call_claude(self, prompt: str, timeout: float) -> ModelReply:
         if DEBUG_VERBOSITY >= 2:
@@ -2750,6 +2813,8 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
 
     async def _ensure_initialized(self, present=None):
         """Ensure session has received initial prompt (present: who is nearby now)."""
+        if PROVIDER == "openai":  # stateless: every call carries its own context
+            return
         if not _persona_initialized.get(self.persona_name, False):
             if DEBUG_VERBOSITY >= 1:
                 print(
@@ -2817,6 +2882,8 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         wasteful compaction right after initialization.
         """
         await self._dream()
+        if PROVIDER == "openai":
+            return
 
         tokens = _persona_usage.get(self.persona_name, {}).get("context_tokens", 0)
 
@@ -2875,7 +2942,11 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
 
         # Send and parse
         current_sector = self._current_sector()
-        response_text, usage = await self._send_prompt(prompt)
+        # The local model answers under a JSON schema (sectors and talk partners enumerated)
+        # (Claude gets no schema; its call keeps the exact old signature)
+        extra = ({"schema": local_prompt.step_schema(valid_sectors, [p[0] for p in nearby_personas])}
+                 if PROVIDER == "openai" else {})
+        response_text, usage = await self._send_prompt(prompt, **extra)
         result = parse_step_response(
             response_text,
             self.persona_name,
@@ -2885,8 +2956,9 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
             current_sector=current_sector,
         )
 
-        # Retry once on a real parse error, never after a failed call (last_error)
-        if result.parse_errors and not self.last_error:
+        # Retry once on a real parse error, never after a failed call (last_error);
+        # the local path has its own single retry inside _call_openai
+        if result.parse_errors and not self.last_error and PROVIDER != "openai":
             retry_prompt = build_retry_prompt(prompt, result.parse_errors)
             await self._ensure_initialized(nearby_personas)  # session may have been dropped
             response_text, usage = await self._send_prompt(retry_prompt)
@@ -2926,7 +2998,7 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
 
         # Ask once more if the plan is broken or the English template; a failed
         # call (last_error) is not asked again in this step
-        if errors and not self.last_error:
+        if errors and not self.last_error and PROVIDER != "openai":
             retry_prompt = build_retry_prompt(prompt, errors)
             await self._ensure_initialized()  # session may have been dropped
             response_text, usage = await self._send_prompt(retry_prompt, kind="plan")
