@@ -395,7 +395,7 @@ class LongActivityTest(FreshMinds):
             line = money.stream_event(p.scratch)
         self.assertIn("bağış", line)
         self.assertGreater(p.scratch.money, before)
-        self.assertIn("donat", p.scratch.money_ledger[-1][1])
+        self.assertIn("bağış", p.scratch.money_ledger[-1][1])
 
 
 # --------------------------------------------------------------------------- 7. talk life

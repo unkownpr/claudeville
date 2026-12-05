@@ -173,6 +173,12 @@ def stays_home(scratch):
     return bool(h and h["stage"] == "hasta" and KINDS[h["kind"]]["home"])
 
 
+def body_mark(scratch):
+    """'kind|stage|since' of the illness now, '' when healthy: what heart's seeds compare."""
+    h = _sick(scratch)
+    return f"{h['kind']}|{h['stage']}|{h['since']}" if h else ""
+
+
 def kind_of(scratch):
     h = _sick(scratch)
     return h["kind"] if h else None
@@ -229,6 +235,11 @@ def mind_lines(scratch):
 
 
 # -- the town's step ------------------------------------------------------------------------
+def _household(scratch):
+    """The sector part of living_area ('' when none): residents of one home share it."""
+    return ":".join(str(getattr(scratch, "living_area", "") or "").split(":")[:2])
+
+
 def _first(name):
     return str(name).split()[0] if str(name).split() else str(name)
 
@@ -294,11 +305,13 @@ def _refresh(reverie):
                 item = {"text": f"{other} {kind['seen']}", "time": now}
                 s.sightings = (list(getattr(s, "sightings", None) or []) + [item])[-SIGHTS_MAX:]
         h["saw"] = h["saw"][-20:]
+        seen_sick = []
         for mark in h["saw"]:
             other = mark.split("|")[0]
             oh = _sick(people[other].scratch) if other in people else None
             if not oh or oh["stage"] == "nekahet" or mark.split("|")[1] != str(oh["since"]):
                 continue  # recovered (or on the mend): the line goes with the illness
+            seen_sick.append([other, _household(s) == _household(people[other].scratch) != ""])
             o = people[other].scratch
             owns = (getattr(o, "job", None) or {}).get("owns") or []
             tail = f"; {', '.join(str(x) for x in owns)} sahipsiz kaldı" if owns \
@@ -306,4 +319,5 @@ def _refresh(reverie):
             news.append(f"{_first(other)} hasta; ona uğrayabilir, yemek götürebilir ya da "
                         f"işini üstlenebilirsin{tail}")
         s.health_news = news[:2]
+        s.health_sick_seen = seen_sick  # [name, same household]: heart seeds the worry from it
 

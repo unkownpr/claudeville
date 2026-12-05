@@ -347,17 +347,19 @@ def _till_owner(sector):
 def _shift_windows(job, at, start, end):
     """(from, to) datetimes of the job's shifts at sector `at` that touch [start, end].
     A shift past midnight (to <= from) runs into the next day; days count from its start.
-    No shift starts on a public holiday (almanac.HOLIDAYS): no work, no wage, shops shut."""
+    No shift starts on a public holiday (almanac.HOLIDAYS): no work, no wage, shops shut,
+    except at a place whose town entry says `holiday_open` (a tradesman keeps his shop)."""
     out = []
     for shift in job.get("shifts") or []:
         if _fold(shift.get("at") or "") != _fold(at or ""):
             continue
         t_from = datetime.time.fromisoformat(shift["from"])
         t_to = datetime.time.fromisoformat(shift["to"])
+        keeps_open = places.active().holiday_open(at)
         for back in (1, 0):
             day = end.date() - datetime.timedelta(days=back)
             if day.weekday() not in shift.get("days", range(7)) \
-                    or (day.month, day.day) in almanac.HOLIDAYS:
+                    or ((day.month, day.day) in almanac.HOLIDAYS and not keeps_open):
                 continue
             w_from = datetime.datetime.combine(day, t_from)
             w_to = datetime.datetime.combine(day, t_to)
@@ -399,19 +401,22 @@ def shop_open(town, shop, now, present=None):
     if not town or not now or seen is None \
             or not any(_fold(x.get("at") or "") == _fold(shop) for x in job.get("shifts") or []):
         return True
-    if not _shift_windows(job, shop, now, now + datetime.timedelta(microseconds=1)):
+    if not _shift_windows(job, shop, now, now + datetime.timedelta(microseconds=1)) \
+            or health.stays_home(seen):  # an owner too ill to leave the house keeps it shut
         return False
     return _at_post(seen, shop) if present is None else bool(present)
 
 
 def shop_closed_note(shop, now):
     """Why the shop is shut and when it opens, in Turkish: "08:00'de açılır", "bugün tatil",
-    "sahibi henüz gelmedi"; "" while it is open (or nothing is known of it)."""
+    "sahibi henüz gelmedi", "sahibi hasta"; "" while it is open (or nothing is known of it)."""
     owner = _owner_of(shop)
     seen = _people.get(owner) if owner else None
     if seen is None or shop_open(places.active().town, shop, now):
         return ""
     job = seen.job or {}
+    if health.stays_home(seen):
+        return "sahibi hasta"
     if _shift_windows(job, shop, now, now + datetime.timedelta(microseconds=1)):
         return "sahibi henüz gelmedi"
     ahead = []
@@ -517,6 +522,40 @@ def _in_talk(scratch):
                 or getattr(scratch, "conversation_group_id", None))
 
 
+# The day ledger and the till note are read by the resident (and the diary): Turkish. The old
+# English lines of a saved run are still read (the parsers below take both).
+_WHAT_TR = {"a meal": "yemek", "a snack": "atıştırmalık", "a drink": "içecek",
+            "coffee": "kahve", "your shopping": "alışveriş"}
+_PAID_YOU_RE = re.compile(r"(.+?) (?:paid you (\d+) TL(?: at (.+))?|sana (\d+) TL ödedi(?: \((.+)\))?)")
+_YOU_PAID_RE = re.compile(r"you paid (\d+) TL for (.+) at (.+)$|(.+?): (.+) için (\d+) TL ödedin$")
+
+
+def paid_you_text(payer, amount, place):
+    return f"{payer} sana {amount} TL ödedi ({place})"
+
+
+def parse_paid_you(text):
+    """(payer, amount, place) of a "paid you" ledger line, new or old wording; None otherwise."""
+    m = _PAID_YOU_RE.match(text or "")
+    if not m:
+        return None
+    return m.group(1), int(m.group(2) or m.group(4)), m.group(3) or m.group(5) or ""
+
+
+def you_paid_text(price, what, place):
+    return f"{place or 'burada'}: {_WHAT_TR.get(what, what)} için {price} TL ödedin"
+
+
+def parse_you_paid(text):
+    """(amount, what, place) of a "you paid" ledger line, new or old wording; None otherwise."""
+    m = _YOU_PAID_RE.match(text or "")
+    if not m:
+        return None
+    if m.group(1):
+        return int(m.group(1)), m.group(2), m.group(3)
+    return int(m.group(6)), m.group(5), m.group(4)
+
+
 def _ledger(scratch, text):
     """One machine-known payment for the day's ledger (scratch.money_ledger)."""
     now = getattr(scratch, "curr_time", None)
@@ -559,7 +598,7 @@ def update(scratch, owners=None):
         scratch.money += total
         notes = []
         for payer, amount, place in income:
-            _ledger(scratch, f"{payer} paid you {amount} TL at {place}")
+            _ledger(scratch, paid_you_text(payer, amount, place))
             notes.append(_income_note(scratch, payer, amount, place))
         notes = [n for n in notes if n]
         # "60 TL more in the till, no idea from where" became a worry; naming
@@ -571,7 +610,7 @@ def update(scratch, owners=None):
         if not notes and shown is not None:
             scratch.money_shown = shown + round(total)
     if shut and lost:
-        note = f"the till is {round(lost)} TL short: your place stood shut {shut} min of your hours yesterday"
+        note = f"Kasa {round(lost)} TL eksik: dün çalışma saatlerinde yerin {shut} dk kapalı kaldı"
         kept = getattr(scratch, "money_note", None)
         scratch.money_note = f"{kept}; {note}" if kept else note
 
@@ -596,7 +635,7 @@ def _income_note(scratch, payer, amount, place):
     if (day, payer) in named:
         return None
     scratch.money_payers_named = {k for k in named if k[0] == day} | {(day, payer)}
-    return f"{payer} paid you {amount} TL at {place}"
+    return paid_you_text(payer, amount, place)
 
 
 def _drink(low):
@@ -1362,7 +1401,7 @@ def _charge(scratch, kind, what, place, owner):
     scratch.money -= price
     # "you now have 440 TL" right after paying read as good news ("relief")
     scratch.money_spent = f"you just paid {price} TL for {what} at {place or 'the place'}"
-    _ledger(scratch, scratch.money_spent.replace("you just paid", "you paid"))
+    _ledger(scratch, you_paid_text(price, what, place))
     if owner and owner != scratch.name:
         _pending_income.setdefault(owner, []).append((scratch.name, price, place))
 
@@ -1894,7 +1933,7 @@ def stream_event(scratch):
         if getattr(scratch, "stream_paid", None) != (scratch.stream_since, slot):
             scratch.stream_paid = (scratch.stream_since, slot)  # told again: paid once
             scratch.money += amount
-            _ledger(scratch, f"a viewer donated {amount} TL on your stream")
+            _ledger(scratch, f"Yayında bir izleyici {amount} TL bağış yaptı")
         line = f"bir izleyici {amount} TL bağış yaptı ve sohbete teşekkür bekleyen bir not yazdı"
     else:
         line = rng.choice(STREAM_QUESTIONS if kind == "question" else STREAM_REGULARS)

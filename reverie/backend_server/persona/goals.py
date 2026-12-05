@@ -9,7 +9,8 @@ or "place" (stay)}. CODE measures the progress from state, never from words:
   stay:  hours spent on site at the sector `place` against the target hours
 The state (scratch.goals_state, saved with the other dynamic fields by persist.STATE_KEYS)
 holds the counters, the days without gain and the cooldowns. Leaf module: no model call, no
-file I/O; persona.py calls observe() once per step, the prompt builders ask for their one short
+file I/O (reaching or dropping a goal is filed as a feeling by heart.seed_goal, and a day the
+resident was ill and kept at home does not count towards "no gain"); persona.py calls observe() once per step, the prompt builders ask for their one short
 line. A goal line goes into a prompt only when it matters (step_lines): someone it concerns is
 here, the resident is at the place, or money just moved; once per cooldown. The day plan and
 the night always get theirs. A goal with no gain for QUESTION_DAYS days is put to the resident
@@ -17,6 +18,8 @@ at night; with none for GIVE_UP_DAYS days it is given up and the next goal takes
 """
 
 import datetime
+
+from persona import almanac, health, places
 
 KINDS = ("money", "talk", "stay")
 MAX_TEXT = 120
@@ -55,7 +58,8 @@ def valid(goals):
 
 def _fresh():
     return {"cur": 0, "n": 0, "best": 0.0, "day": None, "day_v": 0.0, "stalled": 0,
-            "chat": None, "seen": None, "money": None, "flag": None, "shown": {}, "events": []}
+            "chat": None, "seen": None, "money": None, "flag": None, "shown": {}, "events": [],
+            "sick_day": None}
 
 
 def _state(scratch):
@@ -116,6 +120,11 @@ def _record(persona, st, now, kind, goal):
                 embedding_key=text, filling=[])
         except Exception:  # a memory that cannot take the line must not stop the step
             pass
+    try:
+        from persona import heart  # heart imports emotions (limbic): only when a goal ends
+        heart.seed_goal(persona, kind == "done")
+    except Exception:  # a feeling that cannot be filed must not stop the step
+        pass
     st.update(cur=st["cur"] + 1, n=0, best=0.0, stalled=0, flag=None, shown={})
     nxt = _active(persona.scratch, st)
     st["best"] = value(persona.scratch, nxt, st) if nxt else 0.0
@@ -127,7 +136,7 @@ def _close_day(persona, st, goal, now):
     v = value(s, goal, st)
     if v >= st["best"] + MIN_GAIN * _goal_target(goal):
         st["best"], st["stalled"] = v, 0
-    else:
+    elif st.get("sick_day") != st["day"]:  # a sick day at home is no day without trying
         st["stalled"] += 1
     st["day_v"] = v
     if st["stalled"] >= GIVE_UP_DAYS:
@@ -161,6 +170,8 @@ def observe(persona):
                 return
         st["day"] = today
         st["day_v"] = value(s, goal, st)
+    if health.stays_home(s):
+        st["sick_day"] = today
     partner = getattr(s, "chatting_with", None)
     if goal["kind"] == "talk" and partner == goal["who"] and st["chat"] != partner:
         st["n"] += 1
@@ -209,15 +220,38 @@ def step_lines(persona, names):
     return [_line(s, goal, st)]
 
 
+def _shut_today(scratch, goal):
+    """Why the place of a "stay" goal is shut for the whole day ('' when it is not or no word)."""
+    now = getattr(scratch, "curr_time", None)
+    place = goal.get("place") if goal["kind"] == "stay" else None
+    if not (now and place):
+        return ""
+    reg = places.active()
+    if (now.month, now.day) in almanac.HOLIDAYS and reg.is_private(place) is False \
+            and not reg.holiday_open(place):
+        return "resmî tatil"
+    from persona import money  # money is not a leaf: only when a stay goal asks
+    return "sahibi hasta" if money.shop_closed_note(place, now) == "sahibi hasta" else ""
+
+
 def plan_line(persona):
-    """The day plan's goal line ('' without an active goal)."""
+    """The day plan's goal line ('' without an active goal). A day the body keeps the resident
+    at home, or the goal's place is shut all day, the line says so instead of asking for a place
+    in the plan."""
     s = persona.scratch
     goal = _active(s, _state(s)) if valid(getattr(s, "goals", None)) else None
     if goal is None:
         return ""
     st = _state(s)
     more = " Uzun zamandır ilerlemiyor." if st["stalled"] >= QUESTION_DAYS else ""
-    return f"{_line(s, goal, st)}{more} Günün planına küçük bir yer verebilirsin."
+    shut = _shut_today(s, goal)
+    if health.stays_home(s):
+        tail = " Bugün hasta olduğun için bu beklesin."
+    elif shut:
+        tail = f" Orası bugün kapalı ({shut}); bu başka güne kalsın."
+    else:
+        tail = " Günün planına küçük bir yer verebilirsin."
+    return f"{_line(s, goal, st)}{more}{tail}"
 
 
 def night_line(persona):

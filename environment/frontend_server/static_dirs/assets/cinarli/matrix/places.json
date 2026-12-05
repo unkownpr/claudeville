@@ -19,7 +19,8 @@
       "travel": [
         "eczaneye",
         "Ak Eczane'ye"
-      ]
+      ],
+      "holiday_open": true
     },
     "Arasta": {
       "outdoor": true,
@@ -42,7 +43,8 @@
         "arastaya",
         "meydana",
         "parka"
-      ]
+      ],
+      "holiday_open": true
     },
     "Arslanların dairesi": {
       "private": true,
@@ -96,7 +98,8 @@
       ],
       "travel": [
         "Doğanların evine"
-      ]
+      ],
+      "holiday_open": true
     },
     "Erdemlerin evi": {
       "private": true,
@@ -134,7 +137,8 @@
       "travel": [
         "lokantaya",
         "Gül Lokanta'ya"
-      ]
+      ],
+      "holiday_open": true
     },
     "Has Fırın": {
       "private": false,
@@ -155,7 +159,8 @@
       "travel": [
         "fırına",
         "Has Fırın'a"
-      ]
+      ],
+      "holiday_open": true
     },
     "Kayaların dairesi": {
       "private": true,
@@ -249,7 +254,8 @@
         "kıraathaneye",
         "çay ocağına",
         "Çınaraltı Kıraathane'ye"
-      ]
+      ],
+      "holiday_open": true
     },
     "Çınarlı Okulu": {
       "private": false,
@@ -270,7 +276,8 @@
       "travel": [
         "okula",
         "kütüphaneye"
-      ]
+      ],
+      "holiday_open": false
     },
     "Öz Nalbur": {
       "private": false,
@@ -290,7 +297,8 @@
       "travel": [
         "nalbura",
         "Öz Nalbur'a"
-      ]
+      ],
+      "holiday_open": true
     },
     "Öztürklerin evi": {
       "private": true,
@@ -367,7 +375,8 @@
         "bakkala",
         "markete",
         "Şen Bakkal'a"
-      ]
+      ],
+      "holiday_open": true
     },
     "Şenlerin dairesi": {
       "private": true,

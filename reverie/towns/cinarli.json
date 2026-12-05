@@ -1,5 +1,5 @@
 {
-  "_not": "Source of reverie/build_town.py: names, 'places' (matrix/places.json) and the Çınarlı cast (build_town.py --bases writes storage/base/cinarli_n16 and cinarli_n6). Arenas and objects are derived from the maze. Shifts: days 0=Monday, wage TL/hour.",
+  "_not": "Source of reverie/build_town.py: names, 'places' (matrix/places.json) and the Çınarlı cast (build_town.py --bases writes storage/base/cinarli_n16 and cinarli_n6). Arenas and objects are derived from the maze. Shifts: days 0=Monday, wage TL/hour. Places: holiday_open true = a tradesman's place that keeps its shifts and door open on a public holiday (default and school: shut).",
   "town": "Çınarlı",
   "world": "Çınarlı",
   "split": {
@@ -152,7 +152,8 @@
       "travel": [
         "fırına",
         "Has Fırın'a"
-      ]
+      ],
+      "holiday_open": true
     },
     "Şen Bakkal": {
       "private": false,
@@ -174,7 +175,8 @@
         "bakkala",
         "markete",
         "Şen Bakkal'a"
-      ]
+      ],
+      "holiday_open": true
     },
     "Ak Eczane": {
       "private": false,
@@ -194,7 +196,8 @@
       "travel": [
         "eczaneye",
         "Ak Eczane'ye"
-      ]
+      ],
+      "holiday_open": true
     },
     "Öz Nalbur": {
       "private": false,
@@ -214,7 +217,8 @@
       "travel": [
         "nalbura",
         "Öz Nalbur'a"
-      ]
+      ],
+      "holiday_open": true
     },
     "Gül Lokanta": {
       "private": false,
@@ -234,7 +238,8 @@
       "travel": [
         "lokantaya",
         "Gül Lokanta'ya"
-      ]
+      ],
+      "holiday_open": true
     },
     "Çınaraltı Kıraathane": {
       "private": false,
@@ -256,7 +261,8 @@
         "kıraathaneye",
         "çay ocağına",
         "Çınaraltı Kıraathane'ye"
-      ]
+      ],
+      "holiday_open": true
     },
     "Arasta": {
       "outdoor": true,
@@ -279,7 +285,8 @@
         "arastaya",
         "meydana",
         "parka"
-      ]
+      ],
+      "holiday_open": true
     },
     "Çınarlı Okulu": {
       "private": false,
@@ -300,7 +307,8 @@
       "travel": [
         "okula",
         "kütüphaneye"
-      ]
+      ],
+      "holiday_open": false
     },
     "Öğrenci Yurdu": {
       "private": true,
@@ -463,7 +471,8 @@
       ],
       "travel": [
         "Doğanların evine"
-      ]
+      ],
+      "holiday_open": true
     },
     "Korkmazların evi": {
       "private": true,
@@ -647,7 +656,7 @@
         {
           "text": "Eskiyen fırın ocağını yenilemek için para biriktirmek",
           "kind": "money",
-          "target": 3200
+          "target": 7300
         }
       ]
     },
@@ -726,7 +735,7 @@
         {
           "text": "Kendi fırınının ilk parasını biriktirmek",
           "kind": "money",
-          "target": 700
+          "target": 3700
         }
       ]
     },
@@ -809,7 +818,7 @@
             "wage": 0
           }
         ],
-        "daily_income": 90,
+        "daily_income": 120,
         "rent_per_day": 100
       },
       "money": 1500,
@@ -817,7 +826,7 @@
         {
           "text": "Dükkânı büyütmek için yeni raf ve soğutucu parası biriktirmek",
           "kind": "money",
-          "target": 2800
+          "target": 2900
         },
         {
           "text": "Hasan'la fırın ve bakkal için ortak sipariş düzeni kurmak",
@@ -891,7 +900,7 @@
             "wage": 0
           }
         ],
-        "daily_income": 90,
+        "daily_income": 140,
         "rent_per_day": 100
       },
       "money": 2200,
@@ -899,7 +908,7 @@
         {
           "text": "Parası yetmeyenlerin ilacı için bir destek kasası ayırmak",
           "kind": "money",
-          "target": 3500
+          "target": 3600
         },
         {
           "text": "Muhtar Osman'la ilaç yardımı için bir düzen kurmak",
@@ -981,7 +990,7 @@
         {
           "text": "Yarım kalan marangoz atölyesi için para biriktirmek",
           "kind": "money",
-          "target": 2600
+          "target": 4000
         },
         {
           "text": "Muhtarla mahalledeki tamir bekleyen evlerin listesini çıkarmak",
@@ -1063,7 +1072,7 @@
         {
           "text": "Annesinin tarifleriyle yemek kitabı bastırmak için para biriktirmek",
           "kind": "money",
-          "target": 3200
+          "target": 5100
         },
         {
           "text": "Ramazan'la kış menüsünün tariflerini birlikte oturtmak",
@@ -1148,7 +1157,7 @@
         {
           "text": "Kendi kebapçısının ilk parasını biriktirmek",
           "kind": "money",
-          "target": 1500
+          "target": 8200
         }
       ]
     },
@@ -1221,7 +1230,7 @@
         {
           "text": "Üniversite sınav ücretini biriktirmek",
           "kind": "money",
-          "target": 1800
+          "target": 6900
         },
         {
           "text": "Zehra Öğretmen'den sınava hazırlanırken yol göstermesini istemek",
@@ -1319,7 +1328,7 @@
         {
           "text": "Kıraathanenin rehinini kaldıracak parayı biriktirmek",
           "kind": "money",
-          "target": 2600
+          "target": 7500
         },
         {
           "text": "Halil Öğretmen'le eski kasaba fotoğraflarını duvara asmak",
@@ -1620,7 +1629,7 @@
         {
           "text": "Arasta'da camlı küçük bir berber dükkânı için para biriktirmek",
           "kind": "money",
-          "target": 2400
+          "target": 10400
         },
         {
           "text": "Kışın da Arasta'da düzenli müşteri bulmak",
@@ -1699,7 +1708,7 @@
         {
           "text": "Yeni elektrikli dikiş makinesi için para biriktirmek",
           "kind": "money",
-          "target": 2000
+          "target": 8600
         },
         {
           "text": "Zehra'nın okul oyunu için kostüm dikmeyi konuşmak",

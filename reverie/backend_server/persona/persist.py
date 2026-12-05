@@ -42,6 +42,8 @@ STATE_KEYS = (
     "health",
     # long-term goal progress (persona/goals.py)
     "goals_state",
+    # the world's feelings filed today, so a resumed run does not file them twice (heart.py)
+    "heart_book",
 )
 
 skipped: Counter = Counter()  # field name -> times a value of an unknown type was left out
