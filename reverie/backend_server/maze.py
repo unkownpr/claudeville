@@ -10,7 +10,7 @@ world in a 2-dimensional matrix.
 import json
 import math
 
-from utils import env_matrix
+from utils import maze_assets_loc
 from utils.file_utils import read_file_to_list
 
 DOOR_MAX_WIDTH = 4  # tiles; wider openings are open edges, not doorways
@@ -20,6 +20,7 @@ class Maze:
     def __init__(self, maze_name):
         # READING IN THE BASIC META INFORMATION ABOUT THE MAP
         self.maze_name = maze_name
+        env_matrix = f"{maze_assets_loc}/{maze_name}/matrix"
         # Reading in the meta information about the world. If you want tp see the
         # example variables, check out the maze_meta_info.json file.
         meta_info = json.load(open(f"{env_matrix}/maze_meta_info.json"))
