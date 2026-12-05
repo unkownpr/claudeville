@@ -88,10 +88,13 @@
       <label style="display:block;margin-bottom:4px">Sakinler
         <select id="start-base" style="width:100%">
           {% if not base %}<option value="" selected>Bu koşu</option>{% endif %}
-          <option value="3"{% if base == "3" %} selected{% endif %}>3 kişi: Isabella, Maria, Klaus</option>
-          <option value="10"{% if base == "10" %} selected{% endif %}>10 kişi</option>
+          <option value="6"{% if base == "6" %} selected{% endif %}>6 kişi: Çınarlı</option>
+          <option value="16"{% if base == "16" %} selected{% endif %}>16 kişi: tam kasaba, yavaş</option>
+          <option value="3"{% if base == "3" %} selected{% endif %}>3 kişi: Isabella, Maria, Klaus — Smallville (eski)</option>
+          <option value="10"{% if base == "10" %} selected{% endif %}>10 kişi — Smallville (eski)</option>
         </select>
       </label>
+      <label style="display:block;margin-bottom:4px"><input id="start-fresh" type="checkbox"> Yeni kasaba</label>
       <label style="display:block;margin-bottom:4px">Harcama limiti ($)
         <input id="start-budget" type="number" min="0.1" max="{{ budget_max_usd }}" step="0.1" value="3" style="width:100%;box-sizing:border-box">
       </label>

@@ -197,6 +197,19 @@ def api_feed(request):
     return JsonResponse(body, status=response.status_code)
 
 
+def api_diary(request):
+    """A resident's diary, newest first (read only, no start needed): ?name=&limit=."""
+    params = {k: request.GET[k] for k in ("name", "limit") if k in request.GET}
+    try:
+        response = requests.get(f"{BACKEND_URL}/diary", params=params, timeout=5)
+        body = response.json()
+    except requests.RequestException as e:
+        return JsonResponse({"error": str(e)}, status=502)
+    except ValueError:
+        return JsonResponse({"error": "Bad backend reply"}, status=502)
+    return JsonResponse(body, status=response.status_code)
+
+
 def api_saves(request):
     """List available saves from backend."""
     try:

@@ -248,6 +248,8 @@
 	let simulatedStep = step;     // Step simulated on backend
 	const TARGET_BUFFER = 3;      // Target number of steps to keep buffered ahead
 	const BATCH_SIZE = 2;         // Steps to request per batch
+	const SIM_DOWN_RETRY_MS = 3000;  // pause after an llm_down answer
+	let simDownUntil = 0;
 
 	async function requestSimulation(numSteps) {
 		if (isSimulating) return;
@@ -281,6 +283,13 @@
 				isSimulating = false;
 				updateSimStatus('Bütçe doldu; limiti artırınca devam eder', false);
 				refreshBudget();
+				return;
+			} else if (result.status === 'llm_down') {
+				// The local model went away: the server stepped nothing. The start
+				// stays; the next try comes after SIM_DOWN_RETRY_MS.
+				simDownUntil = Date.now() + SIM_DOWN_RETRY_MS;
+				isSimulating = false;
+				updateSimStatus(result.message || 'Yerel model yanıt vermiyor', false);
 				return;
 			} else if (result.error) {
 				console.error('[SIM] Backend error:', result.error);
@@ -326,6 +335,7 @@
 			const base = document.getElementById("start-base").value;
 			if (base) body.base = base;
 			body.budget_usd = Number(document.getElementById("start-budget").value);
+			if (document.getElementById("start-fresh").checked) body.fresh = true;
 		}
 		try {
 			const r = await fetch(stopping ? "{% url 'api_stop' %}" : "{% url 'api_start' %}", {
@@ -335,6 +345,7 @@
 			});
 			let data = {};
 			try { data = await r.json(); } catch (err) {}
+			if (r.ok && !stopping) document.getElementById("start-fresh").checked = false;
 			if (r.ok && !stopping && data.reload) {
 				// Another resident set: the page has to spawn its sprites
 				location.reload();
@@ -1263,7 +1274,8 @@
 
 	// Auto-request more simulation if buffer is low and simulation is active
 	function maybeRequestSimulation() {
-	  if (simulationActive && !isSimulating && queuedMovements <= TARGET_BUFFER) {
+	  if (simulationActive && !isSimulating && queuedMovements <= TARGET_BUFFER
+	      && Date.now() >= simDownUntil) {
 	    requestSimulation(BATCH_SIZE);
 	  }
 	}
