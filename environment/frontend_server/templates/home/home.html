@@ -80,7 +80,7 @@
   </div>
 </div>
 
-<!-- Visitor panel: the player walks up to a resident and talks -->
+<!-- Owner panel: start gate, and the outside desk (say to a resident, town feed) -->
 <div id="player-panel" class="ui-overlay" style="position:fixed;left:16px;top:96px;width:280px;max-width:calc(100vw - 32px);background:rgba(20,20,35,.92);color:#eee;border-radius:8px;padding:10px;font-size:13px;z-index:20">
   <!-- Start gate: nothing is simulated (no Claude call) before Başlat -->
   <form id="start-form" style="margin-bottom:4px">
@@ -107,15 +107,7 @@
   </div>
   <div id="start-message" style="min-height:1em;margin-bottom:6px;color:#f0b37e"></div>
   <div style="font-weight:600;margin-bottom:6px">Kasabaya gir</div>
-  <input id="player-name" placeholder="Adın (ör. Semih)" style="width:100%;box-sizing:border-box;margin-bottom:4px">
-  <select id="player-target" style="width:100%;margin-bottom:4px">
-    {% for p_name, p_name_os in persona_names %}<option value="{{ p_name }}">{{ p_name }}</option>{% endfor %}
-  </select>
-  <form id="player-form" style="display:flex;gap:4px">
-    <input id="player-text" maxlength="500" placeholder="Ne söylemek istersin?" style="flex:1;min-width:0">
-    <button type="submit">Söyle</button>
-  </form>
-  <div id="player-log" style="max-height:180px;overflow:auto;margin-top:6px;line-height:1.4"></div>
+  {% include 'home/outside_panel.html' %}
 </div>
 
 <!-- Simulation Status Indicator -->
@@ -161,4 +153,5 @@
 
 <script src='https://cdn.jsdelivr.net/npm/phaser@3.55.2/dist/phaser.js'></script>
 {% include 'home/main_script.html' %}
+{% include 'home/outside_script.html' %}
 {% endblock content %}

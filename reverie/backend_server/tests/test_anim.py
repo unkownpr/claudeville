@@ -105,8 +105,10 @@ class ReplayBackendTest(unittest.TestCase):
         self.assertIn("saves", c.get("/saves").get_json())
         self.assertEqual(c.post("/start").get_json()["start_id"], "replay")
         self.assertFalse(c.post("/stop").get_json()["started"])
-        self.assertEqual(c.post("/player_say", json={"target": "A", "text": "hi"}).status_code, 200)
-        self.assertEqual(c.post("/player_say", json={"target": "Z", "text": "hi"}).status_code, 400)
+        self.assertEqual(c.post("/player_say", json={"target": "A", "text": "hi"}).status_code, 404)
+        feed = c.get("/feed?after=0").get_json()
+        self.assertEqual((feed["items"], feed["last"]), ([], 0))
+        self.assertEqual(c.post("/outside", json={"type": "say", "name": "A", "text": "hi"}).status_code, 501)
 
 
 HOME_JS = Path(__file__).resolve().parents[3] / "environment/frontend_server/templates/home/main_script.html"

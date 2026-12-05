@@ -28,7 +28,6 @@ SIMULATE_TIMEOUT = (5, 1800)
 START_ID_HEADER = "X-Start-Id"
 # A resident-set switch copies the base and loads every persona
 START_TIMEOUT = (5, 60)
-PLAYER_TEXT_MAX = 500
 
 
 def _locked_reply():
@@ -173,17 +172,27 @@ def api_simulate(request):
     return _started_post(request, "/simulate", _json_body(request), SIMULATE_TIMEOUT)
 
 
-def api_player_say(request):
-    """Pass a visitor's line to the backend (started visitors only)."""
+def api_outside(request):
+    """Pass an owner action (say, ...) to the backend (started visitors only)."""
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
-    if not request.session.get("started"):
-        return _locked_reply()
-    data = _json_body(request)
-    text = data.get("text")
-    if not isinstance(text, str) or len(text) > PLAYER_TEXT_MAX:
-        return JsonResponse({"error": f"text must be a string of at most {PLAYER_TEXT_MAX} characters"}, status=400)
-    return _started_post(request, "/player_say", data)
+    return _started_post(request, "/outside", _json_body(request))
+
+
+def api_feed(request):
+    """The town feed after item N (read only, no start needed)."""
+    try:
+        after = int(request.GET.get("after", 0))
+    except ValueError:
+        return JsonResponse({"error": "after must be an integer"}, status=400)
+    try:
+        response = requests.get(f"{BACKEND_URL}/feed", params={"after": after}, timeout=5)
+        body = response.json()
+    except requests.RequestException as e:
+        return JsonResponse({"error": str(e)}, status=502)
+    except ValueError:
+        return JsonResponse({"error": "Bad backend reply"}, status=502)
+    return JsonResponse(body, status=response.status_code)
 
 
 def api_saves(request):

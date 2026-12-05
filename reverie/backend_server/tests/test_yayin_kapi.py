@@ -60,6 +60,8 @@ def tearDownModule():
 
 class BackendLockTest(unittest.TestCase):
     def setUp(self):
+        self.runs = tempfile.TemporaryDirectory()
+        self.addCleanup(self.runs.cleanup)
         self.server = make_step_server([StepPersona("A")])
         self.server.sim_code = "sim"
         self.server.fork_sim_code = BASE3
@@ -75,6 +77,7 @@ class BackendLockTest(unittest.TestCase):
             mock.patch.object(claude_structure, "ClaudeSDKClient"),
             mock.patch.object(reverie, "over_budget", lambda: False),
             mock.patch.object(reverie.cli, "print_step_start"),
+            mock.patch.object(reverie, "fs_storage_runs", self.runs.name),
             # The setter changes the module value: put it back after each test
             mock.patch.object(claude_structure, "BUDGET_USD", 1.0),
             mock.patch.object(claude_structure, "_spent_usd", 0.25),
@@ -142,9 +145,9 @@ class BackendLockTest(unittest.TestCase):
         sid = self.start()
         for bad in (None, "", sid + "x", "nope"):
             with self.subTest(bad=bad):
-                for path in ("/simulate", "/stop", "/save", "/player_say", "/budget"):
+                for path in ("/simulate", "/stop", "/save", "/outside", "/budget"):
                     resp = self.post(
-                        path, bad, json={"steps": 1, "target": "A", "text": "x", "budget_usd": 5}
+                        path, bad, json={"steps": 1, "type": "say", "name": "A", "text": "x", "budget_usd": 5}
                     )
                     self.assertEqual(resp.status_code, 403, path)
                     self.assertEqual(resp.get_json()["status"], "locked")
@@ -167,13 +170,20 @@ class BackendLockTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 403)
         self.assertEqual(claude_structure.BUDGET_USD, 1.0)
 
-    def test_player_say_needs_start_and_keeps_last_five(self):
+    def test_player_say_is_gone(self):
         sid = self.start()
-        for i in range(8):
-            resp = self.post("/player_say", sid, json={"target": "A", "text": f"m{i}"})
-            self.assertEqual(resp.status_code, 200)
+        resp = self.post("/player_say", sid, json={"target": "A", "text": "hi"})
+        self.assertEqual(resp.status_code, 404)
+
+    def test_outside_say_needs_start_and_keeps_at_most_two(self):
+        sid = self.start()
+        codes = [
+            self.post("/outside", sid, json={"type": "say", "name": "A", "text": f"m{i}"}).status_code
+            for i in range(3)
+        ]
+        self.assertEqual(codes, [200, 200, 409])
         inbox = self.server.personas["A"].scratch.player_inbox
-        self.assertEqual([t for _, t in inbox], ["m3", "m4", "m5", "m6", "m7"])
+        self.assertEqual([t for _, t in inbox], ["m0", "m1"])
         self.steps.assert_not_called()
 
     def test_save_needs_start(self):
@@ -628,9 +638,9 @@ class DjangoGateTest(unittest.TestCase):
         self.assertEqual(cookie["samesite"], "Lax")
 
     def test_no_session_simulate_stop_save_say_budget_are_403(self):
-        for url in ("/api/simulate/", "/api/stop/", "/api/save/", "/api/player_say/", "/api/budget/"):
+        for url in ("/api/simulate/", "/api/stop/", "/api/save/", "/api/outside/", "/api/budget/"):
             with self.subTest(url=url):
-                resp = self.api(url, {"steps": 2, "target": "A", "text": "x", "budget_usd": 5})
+                resp = self.api(url, {"steps": 2, "type": "say", "name": "A", "text": "x", "budget_usd": 5})
                 self.assertEqual(resp.status_code, 403)
                 self.assertEqual(resp.json()["status"], "locked")
         self.assertEqual(self.backend_paths(), [])
@@ -638,20 +648,27 @@ class DjangoGateTest(unittest.TestCase):
     def test_started_session_forwards_save_and_say_with_start_id(self):
         self.start()
         self.post.return_value = backend_reply({"status": "queued"})
-        self.assertEqual(self.api("/api/player_say/", {"target": "A", "text": "selam"}).status_code, 200)
+        self.assertEqual(
+            self.api("/api/outside/", {"type": "say", "name": "A", "text": "selam"}).status_code, 200
+        )
         self.assertEqual(self.post.call_args.kwargs["headers"], {views.START_ID_HEADER: SID})
         self.post.return_value = backend_reply({"status": "saved", "step": 3})
         self.assertEqual(self.api("/api/save/").status_code, 200)
-        self.assertEqual(self.backend_paths()[-2:], ["/player_say", "/save"])
+        self.assertEqual(self.backend_paths()[-2:], ["/outside", "/save"])
         self.assertEqual(self.post.call_args.kwargs["headers"], {views.START_ID_HEADER: SID})
 
-    def test_player_say_text_over_500_is_400(self):
-        self.start()
-        resp = self.api("/api/player_say/", {"target": "A", "text": "a" * 501})
-        self.assertEqual(resp.status_code, 400)
-        self.assertEqual(self.backend_paths(), ["/start"])
-        self.post.return_value = backend_reply({"status": "queued"})
-        self.assertEqual(self.api("/api/player_say/", {"target": "A", "text": "a" * 500}).status_code, 200)
+    def test_feed_proxy_passes_after_and_needs_no_start(self):
+        body = {"run": "sim", "items": [], "last": 4}
+        with mock.patch.object(views.requests, "get", return_value=backend_reply(body)) as get:
+            resp = self.client.get("/api/feed/?after=3")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), body)
+        self.assertEqual(get.call_args.args[0], f"{views.BACKEND_URL}/feed")
+        self.assertEqual(get.call_args.kwargs["params"], {"after": 3})
+        self.assertEqual(self.client.get("/api/feed/?after=x").status_code, 400)
+
+    def test_outside_proxy_is_post_only(self):
+        self.assertEqual(self.client.get("/api/outside/").status_code, 405)
 
     def test_backend_rejecting_start_id_locks_the_session(self):
         # Old cookie: the backend restarted or was stopped from another tab

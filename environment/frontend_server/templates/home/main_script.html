@@ -418,7 +418,7 @@
 	});
 
 	// ==========================================================================
-	// Visitor (player) chat
+	// Player log: system lines (the feed itself is in outside_script.html)
 	// ==========================================================================
 	function addPlayerLog(who, text) {
 		const log = document.getElementById("player-log");
@@ -446,28 +446,6 @@
 		}
 		nightSkip.line.lastChild.textContent = `Gece atlandı: ${nightSkip.from} → ${nightSkip.to}`;
 	}
-
-	document.getElementById("player-form").addEventListener("submit", async function(e) {
-		e.preventDefault();
-		const textEl = document.getElementById("player-text");
-		const text = textEl.value.trim();
-		if (!text) return;
-		const name = document.getElementById("player-name").value.trim() || "Ziyaretçi";
-		const target = document.getElementById("player-target").value;
-		textEl.value = "";
-		addPlayerLog(name + " → " + target, text);
-		try {
-			const r = await fetch("{% url 'api_player_say' %}", {
-				method: "POST",
-				headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
-				body: JSON.stringify({ target, text, name })
-			});
-			if (r.status === 403) addPlayerLog("Sistem", "Mesaj için önce simülasyonu başlat");
-			else if (!r.ok) addPlayerLog("Sistem", "Mesaj iletilemedi");
-		} catch (err) {
-			addPlayerLog("Sistem", "Mesaj iletilemedi");
-		}
-	});
 
 	function updateSimStatus(text, simulating) {
 		const statusEl = document.getElementById('sim-status');
@@ -914,8 +892,6 @@
 			const moodEl = document.getElementById("mood__" + curr_persona_name_os);
 			const moodText = personaData["mood"];
 			if (moodEl && moodText) moodEl.textContent = moodText;
-			const playerReply = personaData["player_reply"];
-			if (playerReply) addPlayerLog(curr_persona_name, playerReply);
 			const moneyEl = document.getElementById("money__" + curr_persona_name_os);
 			const moneyVal = personaData["money"];
 			if (moneyEl && moneyVal !== undefined) moneyEl.textContent = moneyVal + " TL";

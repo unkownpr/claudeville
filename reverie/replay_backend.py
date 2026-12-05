@@ -147,12 +147,17 @@ def create_app(run_dir, start, loop=False, sim_delay=0.0):
             )
         return jsonify({"saves": out})
 
-    @app.route("/player_say", methods=["POST"])
-    def player_say():
-        data = request.get_json(silent=True) or {}
-        if data.get("target") not in first["persona"] or not str(data.get("text", "")).strip():
-            return jsonify({"error": "unknown target or empty text"}), 400
-        return jsonify({"status": "queued"})
+    # The page's outside desk: an empty feed, and say is refused (replay talks to nobody)
+    @app.route("/feed", methods=["GET"])
+    def feed():
+        return jsonify(
+            {"run": run_dir.name, "items": [], "last": 0, "visitor": {"name": "Ziyaretçi"},
+             "events": [], "places": [], "shops": [], "stats": {}}
+        )
+
+    @app.route("/outside", methods=["POST"])
+    def outside():
+        return jsonify({"error": "replay", "message": "Tekrar oynatmada mesaj gönderilemez."}), 501
 
     return app
 

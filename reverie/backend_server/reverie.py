@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from flask import Flask, jsonify, request
 
 import cli_interface as cli
+import outside
 from maze import Maze
 from persona.prompt_template import claude_structure
 from persona.prompt_template.claude_structure import _run_async, over_budget, spent_usd
@@ -35,7 +36,7 @@ from utils import (
     fs_temp_storage,
 )
 
-from persona import emotions, money, needs
+from persona import emotions, money, needs, places
 from persona.persona import CONVERSATION_INIT_RANGE, LINE_KEEPS_TALK, Persona
 
 # A conversation ends after this much sim time with nobody speaking. It was
@@ -209,8 +210,6 @@ SERVE = os.environ.get("CLAUDEVILLE_SERVE") == "1"
 # Django sends the start_id it got from /start; a cookie from before a
 # restart or a stop carries an old one and is refused.
 START_ID_HEADER = "X-Start-Id"
-# Visitor lines waiting per persona; older ones drop (each is prompt text)
-PLAYER_INBOX_MAX = 5
 # Resident sets the web start may pick: a fixed list, never a path from the request
 START_BASES = {"3": "base_the_ville_isabella_maria_klaus", "10": "base_the_ville_n10"}
 # Spend limit the web panel may set, in USD
@@ -622,23 +621,48 @@ class ReverieServer:
             self.start_id = None
             return jsonify({"status": "ok", "started": False})
 
-        @self.flask_app.route("/player_say", methods=["POST"])
-        def handle_player_say():
-            """A visitor (the player) says something to a persona: {target, text, name}."""
+        @self.flask_app.route("/outside", methods=["POST"])
+        def handle_outside():
+            """An owner action: {type, name?, text?, ...}. Applied under the step lock."""
+            if not _from_loopback():
+                return jsonify({"error": "forbidden"}), 403
             if not _start_ok():
                 return _locked()
-            data = request.get_json(silent=True)
-            if not isinstance(data, dict):
-                data = {}
-            persona = self.personas.get(data.get("target", ""))
-            text = str(data.get("text", "")).strip()[:500]
-            if persona is None or not text:
-                return jsonify({"error": "unknown target or empty text"}), 400
-            name = str(data.get("name") or "Ziyaretçi").strip()[:40]
-            inbox = persona.scratch.player_inbox
-            inbox.append((name, text))
-            del inbox[:-PLAYER_INBOX_MAX]
-            return jsonify({"status": "queued"})
+            desk = self._get_desk()
+            ok, message = reply = desk.submit(request.get_json(silent=True))
+            if not ok:
+                return jsonify({"error": message, "message": message}), reply.status
+            # Free now: apply at once; else the next step start applies it
+            if self._step_lock.acquire(blocking=False):
+                try:
+                    desk.apply_pending(self)
+                finally:
+                    self._step_lock.release()
+            return jsonify({"status": "queued", "message": message})
+
+        @self.flask_app.route("/feed", methods=["GET"])
+        def handle_feed():
+            """The town feed after item N, with the owner's state for the panel."""
+            if not _from_loopback():
+                return jsonify({"error": "forbidden"}), 403
+            desk = self._get_desk()
+            try:
+                after = int(request.args.get("after", 0))
+            except ValueError:
+                return jsonify({"error": "after must be an integer"}), 400
+            sectors = places.active().sectors
+            return jsonify(
+                {
+                    "run": self.sim_code,
+                    "items": desk.feed_after(after),
+                    "last": desk.last,
+                    "visitor": desk.visitor,
+                    "events": desk.events,
+                    "places": sorted(sectors),
+                    "shops": sorted(n for n, v in sectors.items() if v.get("shop")),
+                    "stats": claude_structure.llm_stats(),
+                }
+            )
 
         @self.flask_app.route("/save", methods=["POST"])
         def handle_save():
@@ -765,9 +789,19 @@ class ReverieServer:
                             pass
             return jsonify({"saves": saves})
 
+    def _get_desk(self):
+        """The owner's desk of the current run (a new one after a resident-set switch)."""
+        run_dir = f"{fs_storage_runs}/{self.sim_code}"
+        desk = self.__dict__.get("_desk")
+        if desk is None or desk.run_dir != run_dir:
+            desk = self._desk = outside.Desk(run_dir, self)
+        return desk
+
     def _take_player_reply(self, name):
         persona = self.personas[name]
         reply, persona.scratch.player_reply = persona.scratch.player_reply, None
+        if reply and getattr(self, "sim_code", None):
+            self._get_desk().feed_add({"type": "reply", "name": name, "text": reply})
         return reply
 
     def _process_step(self, data):
@@ -801,6 +835,10 @@ class ReverieServer:
         # Note: We ignore data["step"] - the backend is authoritative.
         # This allows CLI "run" commands to work alongside frontend requests.
         environment = data.get("environment", {})
+
+        # Owner commands that came in while the last step ran
+        if getattr(self, "sim_code", None):
+            self._get_desk().apply_pending(self)
 
         # Clean up game object events from previous cycle
         for key, val in self._game_obj_cleanup.items():
