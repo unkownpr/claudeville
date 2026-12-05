@@ -186,7 +186,7 @@ class SlotTest(SeamBase):
         self.assertEqual(llm.max_in_flight, 2)
         self.assertEqual(len(llm.calls), 6)
 
-    def test_zero_means_unlimited_and_default_for_claude_is_eight(self):
+    def test_zero_means_unlimited_and_default_for_claude_is_unlimited(self):
         async def main():
             await asyncio.gather(*(self.client._send_prompt(f"P{i}") for i in range(12)))
 
@@ -197,7 +197,8 @@ class SlotTest(SeamBase):
         del os.environ["CLAUDEVILLE_LLM_CONCURRENCY"]
         with FakeLLM(respond=lambda p, k, s: "x", delay=0.02) as llm:
             asyncio.run(main())
-        self.assertEqual(llm.max_in_flight, 8)
+        # R1: Claude had no limit before the seam; the default stays unlimited (was 8)
+        self.assertEqual(llm.max_in_flight, 12)
 
     def test_waiting_is_counted_and_not_part_of_the_timeout(self):
         self.env(CLAUDEVILLE_LLM_CONCURRENCY="1")

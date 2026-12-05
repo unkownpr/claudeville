@@ -115,11 +115,12 @@ class DayPlanTest(Loop):
     def test_failed_plan_call_is_asked_again_next_step(self):
         p = self.resident()
         self.next_day(p)
-        with FakeLLM([fail("timeout"), KEEP, PLAN, KEEP]) as llm:
+        # R1: a move whose plan call failed asks no step call (no second timeout)
+        with FakeLLM([fail("timeout"), PLAN, KEEP]) as llm:
             self.move(p, skip=False)
             self.assertEqual(p.scratch.day_plan_pending, {"kind": "New day", "tries": 1})
             self.move(p)
-        self.assertEqual([k for _, k, _ in llm.calls], ["plan", "step", "plan", "step"])
+        self.assertEqual([k for _, k, _ in llm.calls], ["plan", "plan", "step"])
         self.assertIsNone(getattr(p.scratch, "day_plan_pending", None))
         self.assertEqual(p.scratch.daily_req, ["ekmek"])
 
