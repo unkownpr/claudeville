@@ -2081,6 +2081,9 @@ class Persona:
         """Put the night's entry in the diary and save it; the entry is no longer owed."""
         when = self.scratch.curr_time
         diary.add(self._entries(), night, when, text)
+        # An entry written after midnight is already "yesterday's" (the midnight refresh
+        # ran before it existed)
+        self.scratch.diary_yesterday = diary.yesterday_text(self._entries(), when)
         self.scratch.diary_pending = None
 
     async def _write_diary(self, bedtime=True):
