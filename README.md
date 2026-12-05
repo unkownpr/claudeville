@@ -9,7 +9,10 @@ Claude Agent SDK (`claude-agent-sdk`) and speak Turkish.
 What this fork adds:
 
 - **Emotions and relationships** via [limbic](https://github.com/fistu4088/limbic): fading emotions,
-  a drifting mood, loneliness/boredom, and per-person affection, trust and resentment.
+  a drifting mood, loneliness/boredom, and per-person affection, trust and resentment. In Çınarlı the
+  day itself moves feelings (being late for a shift, rain outdoors, a broken promise, a gift) and a grudge
+  keeps a resident from walking up to someone for a while; it fades with time and kind contact. The diary
+  can hand a feeling on to the next morning.
 - **Bodily needs**: hunger, fatigue and bladder that rise with simulated time and can interrupt what a resident is doing.
 - **Money**: wages, a daily allowance, rent, and paid meals at cafes, pubs and shops.
 - **Dreams**: residents dream when they fall asleep.

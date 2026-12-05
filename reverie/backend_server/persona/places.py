@@ -6,7 +6,7 @@ legacy regex and a name outside the registry behaves exactly as it did before. T
 default active registry is empty: nothing changes until a town's registry is set.
 
 places.json: {town, sectors: {name: {private, shop, food, service: 'counter'|'table',
-prices: {meal, snack, drink, purchase}, aliases: [], travel: []}},
+prices: {meal, snack, drink, purchase}, aliases: [], travel: [], outdoor}},
 arenas: {'sector:arena': {bedroom, wc}}, objects: {bed, toilet}}
 """
 
@@ -43,6 +43,9 @@ class Registry:
 
     def is_shop(self, sector):
         return self._flag(sector, "shop")
+
+    def is_outdoor(self, sector):
+        return self._flag(sector, "outdoor")
 
     def is_food(self, sector):
         return self._flag(sector, "food")

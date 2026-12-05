@@ -22,6 +22,7 @@
       ]
     },
     "Arasta": {
+      "outdoor": true,
       "private": false,
       "shop": false,
       "food": false,

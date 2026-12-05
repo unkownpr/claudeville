@@ -35,7 +35,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
-from persona import belief, character, emotions, money, needs, places, recall, visitor
+from persona import belief, character, emotions, heart, money, needs, places, recall, visitor
 from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
 
@@ -1358,12 +1358,14 @@ def build_step_prompt(
     if stream:
         perceptions = list(perceptions or []) + [f"Yayında: {stream}"]
     money_str = money.describe(scratch)
+    # what the town day did to us is filed before the feelings are described
+    heart_lines = heart.tick(persona, present={n for n, *_ in nearby_personas or []})
     feel_str = emotions.describe(persona) or "nothing special"
     urges = emotions.urge_lines(persona, present={n for n, *_ in nearby_personas or []})
     if urges:
         feel_str += "\nUrges:\n" + "\n".join(f"- {u}" for u in urges)
     moment = emotions.moment_line(persona)  # asks for a feeling: _feel_now adds none
-    on_mind = [x for x in (_toilet_line(persona), moment, _shopped_here(scratch))
+    on_mind = [x for x in (_toilet_line(persona), moment, _shopped_here(scratch), *heart_lines)
                + tuple(_promise_lines(scratch)) + tuple(_appointment_lines(persona))
                + tuple(_unasked_plan_lines(persona)) + tuple(_unbooked_plan_lines(persona))
                + tuple(_plan_slot_lines(persona)) + tuple(_hedged_hour_lines(persona))
@@ -1977,7 +1979,8 @@ def _relation_lines(persona, names) -> list[str]:
             out.append(f"{who.split()[0]}: {phrase}")
         if len(out) >= RELATION_PEOPLE:
             break
-    return ["Aranızdaki durum — " + " / ".join(out)] if out else []
+    lines = ["Aranızdaki durum — " + " / ".join(out)] if out else []
+    return lines + heart.amends_lines(persona, people, _town)
 
 
 def _town_news(scratch) -> list[str]:

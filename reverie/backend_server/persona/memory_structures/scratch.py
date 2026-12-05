@@ -178,6 +178,8 @@ class Scratch:
         self.voice = None
         # limbic temperament overrides (reactivity, sensitivities, likes...).
         self.temperament = {}
+        # The feeling last night's diary handed on {night, text, valence, applied}; persona/heart.py
+        self.night_feeling = None
         # Money (see persona/money.py); job holds wage, allowance, rent, owned places.
         self.money = 0.0
         self.money_time = None
@@ -253,6 +255,7 @@ class Scratch:
             self.money = scratch_load.get("money", 0.0)
             self.money_last_paid = scratch_load.get("money_last_paid")
             self.job = scratch_load.get("job", {})
+            self.night_feeling = scratch_load.get("night_feeling")
 
             self.act_obj_description = scratch_load["act_obj_description"]
             self.act_obj_pronunciatio = scratch_load["act_obj_pronunciatio"]
@@ -338,6 +341,7 @@ class Scratch:
         scratch["money"] = self.money
         scratch["money_last_paid"] = self.money_last_paid
         scratch["job"] = self.job
+        scratch["night_feeling"] = self.night_feeling
 
         scratch["act_obj_description"] = self.act_obj_description
         scratch["act_obj_pronunciatio"] = self.act_obj_pronunciatio
