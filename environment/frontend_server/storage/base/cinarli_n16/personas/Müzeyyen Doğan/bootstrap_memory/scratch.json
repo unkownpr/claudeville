@@ -109,5 +109,18 @@
     "Her \u015fey yerinde, her s\u00f6z yerinde.",
     "Bir i\u011fne, bir iplik, fazlas\u0131 gereksiz.",
     "Dedi\u011fim bu, ba\u015fka s\u00f6z yok."
+  ],
+  "goals": [
+    {
+      "text": "Yeni elektrikli diki\u015f makinesi i\u00e7in para biriktirmek",
+      "kind": "money",
+      "target": 2000
+    },
+    {
+      "text": "Zehra'n\u0131n okul oyunu i\u00e7in kost\u00fcm dikmeyi konu\u015fmak",
+      "kind": "talk",
+      "who": "Zehra Erdem",
+      "target": 4
+    }
   ]
 }

@@ -94,5 +94,19 @@
     "Eskiden derlerdi ki, her i\u015f vaktini bekler.",
     "Dur, bir hik\u00e2ye var, anlatay\u0131m.",
     "Yava\u015f yava\u015f, acele i\u015fe \u015feytan kar\u0131\u015f\u0131r."
+  ],
+  "goals": [
+    {
+      "text": "Eski \u00f6\u011frencisi Zehra'yla \u00f6\u011frencilerinin adlar\u0131n\u0131 anmak",
+      "kind": "talk",
+      "who": "Zehra Erdem",
+      "target": 5
+    },
+    {
+      "text": "Burak'a kasaban\u0131n eski sokak adlar\u0131n\u0131 anlat\u0131p tezine yard\u0131m etmek",
+      "kind": "talk",
+      "who": "Burak Y\u0131ld\u0131r\u0131m",
+      "target": 6
+    }
   ]
 }

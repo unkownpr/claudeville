@@ -10,7 +10,7 @@ import datetime
 import json
 import re
 
-from persona import belief, character, recall
+from persona import belief, character, goals, recall
 from persona.turkce import low
 from utils.file_utils import atomic_write_json
 
@@ -209,6 +209,9 @@ def build_diary_prompt(persona, doubted=None):
         if isinstance(talk, list) else []
     if lines:
         out.append("Kasaba dışından biriyle konuştun:\n" + "\n".join(lines[-4:]))
+    aim = goals.night_line(persona)
+    if aim:
+        out.append(aim)
     if doubted:
         out.append("Emin olmadıkların:\n" + "\n".join(
             f"{i}. {belief.label(n.source, 1.0).split(',')[0]}: {_trim(_norm(n.description), 160)}"

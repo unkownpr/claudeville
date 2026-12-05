@@ -629,7 +629,7 @@ def _goes_to(name, description):
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
-from persona import belief, character, diary, emotions, money, needs, reflect, visitor
+from persona import belief, character, diary, emotions, goals, money, needs, reflect, visitor
 from persona import places as town_places
 from persona.turkce import fold as _fold
 from persona import recall
@@ -975,6 +975,7 @@ class Persona:
         ):
             new_day = "New day"
         self.scratch.curr_time = curr_time
+        goals.observe(self)
         if new_day:
             # Set before the plan call: a midnight step that raises or whose call fails
             # must not lose the day's plan (_plan_the_day clears it)

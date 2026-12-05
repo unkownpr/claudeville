@@ -109,5 +109,18 @@
     "Ben pek bilmem ama, olur.",
     "Hafif ate\u015fte, yava\u015f yava\u015f...",
     "Yani, san\u0131r\u0131m haz\u0131r."
+  ],
+  "goals": [
+    {
+      "text": "Fatma'dan lokantan\u0131n tarif inceliklerini \u00f6\u011frenmek",
+      "kind": "talk",
+      "who": "Fatma Arslan",
+      "target": 6
+    },
+    {
+      "text": "Kendi kebap\u00e7\u0131s\u0131n\u0131n ilk paras\u0131n\u0131 biriktirmek",
+      "kind": "money",
+      "target": 1500
+    }
   ]
 }

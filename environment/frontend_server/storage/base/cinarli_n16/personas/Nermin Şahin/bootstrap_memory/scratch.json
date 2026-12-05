@@ -112,5 +112,18 @@
     "Ad\u0131m ad\u0131m gidelim, acele yok.",
     "Bunu size a\u00e7\u0131k\u00e7a s\u00f6yleyeyim.",
     "Dikkat edin, \u00f6l\u00e7\u00fcs\u00fc \u00f6nemli."
+  ],
+  "goals": [
+    {
+      "text": "Paras\u0131 yetmeyenlerin ilac\u0131 i\u00e7in bir destek kasas\u0131 ay\u0131rmak",
+      "kind": "money",
+      "target": 3500
+    },
+    {
+      "text": "Muhtar Osman'la ila\u00e7 yard\u0131m\u0131 i\u00e7in bir d\u00fczen kurmak",
+      "kind": "talk",
+      "who": "Osman Erdem",
+      "target": 5
+    }
   ]
 }

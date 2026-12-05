@@ -100,7 +100,7 @@ class CodecTest(unittest.TestCase):
     def test_every_state_key_is_a_real_scratch_field(self):
         src = ""
         root = os.path.join(os.path.dirname(__file__), "..", "persona")
-        for name in ("money.py", "needs.py", "persona.py", "prompt_template/claude_structure.py"):
+        for name in ("money.py", "needs.py", "persona.py", "goals.py", "prompt_template/claude_structure.py"):
             with open(os.path.join(root, name)) as f:
                 src += f.read()
         # New fields are written by WP05/WP07/WP12; the rest must appear in the code today.

@@ -36,6 +36,7 @@ from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
 from persona import belief, character, emotions, money, needs, places, recall, visitor
+from persona import goals as long_goals  # (build_step_prompt has a local `goals`)
 from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
 
@@ -1311,6 +1312,8 @@ def build_step_prompt(
                                        + [e[0] for e in conversation_context or [] if e]))
                + tuple(_recall_lines(persona, [n for n, *_ in nearby_personas or []]
                                      + [e[0] for e in conversation_context or [] if e]))
+               + tuple(long_goals.step_lines(persona, {n for n, *_ in nearby_personas or []}
+                                        | {e[0] for e in conversation_context or [] if e}))
                if x]
     on_mind += [f"Kasabada: {n}" for n in _town_news(scratch)]
     mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
@@ -1939,6 +1942,8 @@ def build_day_planning_prompt(persona: Persona, date_str: str) -> str:
 
     town = _town_name()
     work_block = f"\n{_town_work_line(scratch)}" if town else ""
+    aim = long_goals.plan_line(persona)
+    aim = f"\n{aim}" if aim else ""
     return f"""You are {name}, a {age}-year-old real person living in {town or "Smallville"}.
 
 === WHO YOU ARE ===
@@ -1951,7 +1956,7 @@ Current focus: {currently}
 
 === TODAY ===
 Today is {date_str}. Plan your day.
-{date_line(scratch)}
+{date_line(scratch)}{aim}
 {news}
 Based on your lifestyle and personality, decide:
 1. What time do you wake up? (Consider: are you an early bird or night owl?)

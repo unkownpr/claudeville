@@ -108,5 +108,19 @@
     "K\u0131saca: bence olmaz, ama bakar\u0131z.",
     "H\u0131zl\u0131 h\u0131zl\u0131, vaktim dar.",
     "\u015eey, yani, mant\u0131ken \u00f6yle."
+  ],
+  "goals": [
+    {
+      "text": "Halil \u00d6\u011fretmen'den tez i\u00e7in s\u00f6zl\u00fc tarih kayd\u0131 toplamak",
+      "kind": "talk",
+      "who": "Halil Korkmaz",
+      "target": 8
+    },
+    {
+      "text": "Okul k\u00fct\u00fcphanesinde tezinin b\u00f6l\u00fcmlerini yazmak",
+      "kind": "stay",
+      "place": "\u00c7\u0131narl\u0131 Okulu",
+      "target": 60
+    }
   ]
 }

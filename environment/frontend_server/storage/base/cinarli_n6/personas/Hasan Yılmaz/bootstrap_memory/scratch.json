@@ -127,5 +127,12 @@
     "Gel, bak.",
     "S\u0131cak, al.",
     "Yar\u0131n erken gel."
+  ],
+  "goals": [
+    {
+      "text": "Eskiyen f\u0131r\u0131n oca\u011f\u0131n\u0131 yenilemek i\u00e7in para biriktirmek",
+      "kind": "money",
+      "target": 3200
+    }
   ]
 }
