@@ -59,6 +59,12 @@ Sonraki eyleme geç (next action) and a Hız (speed) slider.
 | `CLAUDEVILLE_BUDGET_MAX_USD` | `20` | Highest limit the panel accepts. |
 | `CLAUDEVILLE_SERVE` | `1` | `0` switches to the terminal CLI. |
 
+The model settings (provider, Claude model, local server address, local model name, context,
+concurrency) can also be set from the ⚙ menu on the page. The variables above and in the local-model
+section are only the defaults; what the menu sends with Başlat replaces them for that run, and the
+choice is kept in the browser. Changing the provider or the Claude model needs the run stopped
+(Durdur first); the residents reopen their sessions from their saved memory on the next step.
+
 Rough measurement, an estimate and not a guarantee: 3 residents for about 3 simulated hours on
 `haiku` cost about $1.1. 10 residents cost roughly 3-5 times that. Costs depend on the model and on
 how the day unfolds.
@@ -96,8 +102,9 @@ where it stopped. Nothing is lost: a failed call leaves the resident's action, t
 their notes as they were.
 
 On Claude the same five failures in a row (a wrong key or a lost connection included) also pause the
-run, so simulated hours are not spent on failed calls. There is no free probe for Claude: fix the key
-or the connection and press Başlat again.
+run, so simulated hours are not spent on failed calls. Rate-limit and overload answers (429, 529) are
+only load and do not count. The pause stops the run and the panel shows Başlat again; there is no free
+probe for Claude, so fix the key or the connection and press Başlat once.
 
 ## Çınarlı
 
@@ -132,7 +139,7 @@ The **Kasabaya gir** panel talks to the town from outside the map. You carry a w
   Write a thing, an event or a note (3 to 200 characters) and choose who sees it: up to six residents by
   name, or everyone standing in one place at that moment. The chosen residents take it as something
   they saw with their own eyes. Nobody else knows; if they hear it from a witness it reaches them as
-  hearsay. The panel tells you who saw it.
+  hearsay. The panel tells you who will see it.
 
 Everything you do is listed in the feed, and your wallet and open events are restored after a restart.
 
@@ -147,8 +154,9 @@ the panel's **Günlük** section shows them, and `/api/diary/?name=<resident>&li
 
 ## Memory, hearsay and doubt
 
-These parts make a resident act less like a script. None of them adds a model call: each one is either
-plain code or an extra field in a call the resident already makes.
+These parts make a resident act less like a script. None of them adds a model call, apart from the
+one repeat when an answer breaks character (see "Staying a person"): each one is either plain code or
+an extra field in a call the resident already makes.
 
 - **Recall.** What comes to a resident's mind depends on how recent a memory is, how much it mattered
   and whether it is about the people in front of them. A week-old memory still counts for about half.
@@ -191,6 +199,25 @@ sight sees it first-hand ("Kendi gözünle gördün"); everyone else hears it as
 the one who sees is told the sick one's place is left without its owner. A visitor saying "X is ill"
 plants a belief only, it never makes X ill. The state is saved with the run; the resident card
 shows a small mark. No extra model calls (`persona/health.py`, `tests/test_health.py`).
+
+## Long-term goals
+
+Every Çınarlı resident has one or two goals that stretch over weeks (grow the shop, save for an exam
+fee, learn a trade, patch things up with someone). They are listed per resident in
+`reverie/towns/cinarli.json` (`goals`); the first is active, the next takes over when it is reached or
+given up. A goal is a short Turkish sentence plus a measurable condition: the money in the purse,
+conversations begun with a named person, or hours spent at a named place. Code measures the progress
+from state, never from words, and keeps it in the run folder, so it survives save and load. A smaller
+set (6 residents) keeps only goals about people who are in it; the old Smallville sets have none and
+behave as before.
+
+A goal adds no model call. One short line joins calls the resident already makes: the day plan and
+the night's diary always get it; a step gets it only when it matters (the person it is about is
+there, the resident is at the place, or money just moved), and then at most once every 12 simulated
+hours, so residents do not mention their goal in every conversation. The night line says if the day
+brought them closer, and the diary may carry hope or discouragement. A goal with no gain for 7 days is
+put to the resident at night ("still want it?"); after 14 days without gain it is given up and the
+next one takes over. The resident's card shows the active goal and its progress on one line.
 
 ## Trying a real model
 
@@ -271,11 +298,16 @@ o gün yaşadıklarına göre tartar. Ziyaretçinin sözü de söylentidir: tekr
 ama tek başına tam inandırmaz. Olay sekmesindeki **Yalnız seçtiklerim görsün** ile bir şeyi yalnız
 seçtiğin sakinlere (ya da bir mekândakilere) gösterebilirsin; onlar kendi gözleriyle görmüş sayılır,
 diğerleri ancak onlardan duyar. Sakin kendini model ya da asistan olarak sunarsa o cevap reddedilir;
-"yapay zeka" konusunu konuşmak serbesttir. Sakinler ara sıra hafifçe hastalanır (üşütme, mide, baş ya da bel ağrısı); hastalığı kod başlatır ve ilerletir, gören kendi gözüyle görmüş sayılır, diğerleri söylenti olarak duyar. Bunların hiçbiri ek model çağrısı yapmaz. Yerel model kapalıysa Başlat reddedilir; koşu
+"yapay zeka" konusunu konuşmak serbesttir. Sakinler ara sıra hafifçe hastalanır (üşütme, mide, baş ya da bel ağrısı); hastalığı kod başlatır ve ilerletir, gören kendi gözüyle görmüş sayılır, diğerleri söylenti olarak duyar. Her sakinin haftalara yayılan 1-2 hedefi vardır (para biriktirmek, bir kişiyle görüşmek, bir yerde
+vakit geçirmek; `reverie/towns/cinarli.json`); ilerlemeyi kod ölçer, hedef yalnız ilgili olduğunda
+bağlama girer ve kartta tek satırda görünür. Bozuk cevapta tek bir tekrar dışında bunların hiçbiri ek model çağrısı yapmaz. Yerel model kapalıysa Başlat reddedilir; koşu
 ortasında kapanırsa simülasyon duraklar, model dönünce kaldığı yerden sürer. Konteyner yeniden
 başlayınca kasaba kaldığı yerden devam eder; sıfırdan başlamak için Başlat'tan önce **Yeni kasaba**'yı
 işaretle. Gerçek modeli denemek için yukarıdaki "Trying a real model" adımlarını izle: önce 6 sakinle
 çıtasız ısınma, sonra 16 sakinle ölçülü koşu.
+
+Model ayarları (sağlayıcı, Claude modeli, yerel sunucu adresi ve model adı, bağlam, eşzamanlı çağrı) sayfadaki
+⚙ menüsünden de yapılır; `.env` değerleri varsayılandır, seçim tarayıcıda saklanır.
 
 Kurulum: Docker gerekir. `cp .env.example .env`, içine `claude setup-token` çıktısını
 (`CLAUDE_CODE_OAUTH_TOKEN`) ya da `ANTHROPIC_API_KEY` yaz, sonra:

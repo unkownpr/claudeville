@@ -9,7 +9,7 @@ import datetime
 import random
 import re
 
-from persona import places
+from persona import health, places
 from persona.turkce import fold as _fold
 from persona.turkce import low as _low
 from persona.needs import (
@@ -383,6 +383,7 @@ def _shift_wage(scratch, job, action):
     address = scratch.act_address or ""
     sector = address.split(":")[1] if address.count(":") >= 1 else ""
     if end <= start or not sector or not _on_site(scratch) or is_travel(action) \
+            or health.stays_home(scratch) \
             or toilet_trip(scratch.act_description or "", address) \
             or is_asleep(scratch, action):
         return 0

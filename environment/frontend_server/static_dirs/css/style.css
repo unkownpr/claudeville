@@ -259,6 +259,8 @@ html, body {
   border-radius: 14px;
   font-size: 13px;
   line-height: 1.4;
+  max-height: calc(100vh - 80px);  /* the model fields must not run off a 720 px screen */
+  overflow-y: auto;
   opacity: 0;
   visibility: hidden;
   transform: translateY(-6px);
@@ -345,6 +347,11 @@ html, body {
 
 /* The dollar fields exist only for the Claude provider */
 #settings-pop.no-budget #start-budget-field,#settings-pop.no-budget #budget-panel {
+  display: none !important;
+}
+
+/* A local model is picked in the form (no dollars there), before the backend says so */
+#settings-pop.pick-local #start-budget-field {
   display: none !important;
 }
 
@@ -666,7 +673,8 @@ kbd {
 #sel-mood:empty + .sep,
 #sel-money:empty,
 #sel-money:empty + .sep,
-#sel-place:empty {
+#sel-place:empty,
+#sel-goal:empty {
   display: none;
 }
 
@@ -932,6 +940,7 @@ kbd {
 .side-card input:not([type]),
 .settings-pop select,
 .settings-pop input[type=number],
+.settings-pop input[type=text],
 .start-hero select {
   display: block;
   width: 100%;

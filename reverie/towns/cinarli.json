@@ -635,7 +635,20 @@
         "daily_income": 100,
         "rent_per_day": 60
       },
-      "money": 1800
+      "money": 1800,
+      "goals": [
+        {
+          "text": "Çırağı Yusuf'a fırın ustalığını öğretip bir gün fırını ona emanet edebilmek",
+          "kind": "talk",
+          "who": "Yusuf Korkmaz",
+          "target": 8
+        },
+        {
+          "text": "Eskiyen fırın ocağını yenilemek için para biriktirmek",
+          "kind": "money",
+          "target": 3200
+        }
+      ]
     },
     {
       "name": "Yusuf Korkmaz",
@@ -701,7 +714,20 @@
         "daily_income": 0,
         "rent_per_day": 0
       },
-      "money": 250
+      "money": 250,
+      "goals": [
+        {
+          "text": "Hasan Usta'nın yanında ekmek ustalığını öğrenmek",
+          "kind": "stay",
+          "place": "Has Fırın",
+          "target": 80
+        },
+        {
+          "text": "Kendi fırınının ilk parasını biriktirmek",
+          "kind": "money",
+          "target": 700
+        }
+      ]
     },
     {
       "name": "Recep Şen",
@@ -785,7 +811,20 @@
         "daily_income": 90,
         "rent_per_day": 100
       },
-      "money": 1500
+      "money": 1500,
+      "goals": [
+        {
+          "text": "Dükkânı büyütmek için yeni raf ve soğutucu parası biriktirmek",
+          "kind": "money",
+          "target": 2800
+        },
+        {
+          "text": "Hasan'la fırın ve bakkal için ortak sipariş düzeni kurmak",
+          "kind": "talk",
+          "who": "Hasan Yılmaz",
+          "target": 6
+        }
+      ]
     },
     {
       "name": "Nermin Şahin",
@@ -854,7 +893,20 @@
         "daily_income": 90,
         "rent_per_day": 100
       },
-      "money": 2200
+      "money": 2200,
+      "goals": [
+        {
+          "text": "Parası yetmeyenlerin ilacı için bir destek kasası ayırmak",
+          "kind": "money",
+          "target": 3500
+        },
+        {
+          "text": "Muhtar Osman'la ilaç yardımı için bir düzen kurmak",
+          "kind": "talk",
+          "who": "Osman Erdem",
+          "target": 5
+        }
+      ]
     },
     {
       "name": "Kadir Öztürk",
@@ -923,7 +975,20 @@
         "daily_income": 90,
         "rent_per_day": 60
       },
-      "money": 1600
+      "money": 1600,
+      "goals": [
+        {
+          "text": "Yarım kalan marangoz atölyesi için para biriktirmek",
+          "kind": "money",
+          "target": 2600
+        },
+        {
+          "text": "Muhtarla mahalledeki tamir bekleyen evlerin listesini çıkarmak",
+          "kind": "talk",
+          "who": "Osman Erdem",
+          "target": 4
+        }
+      ]
     },
     {
       "name": "Fatma Arslan",
@@ -992,7 +1057,20 @@
         "daily_income": 100,
         "rent_per_day": 100
       },
-      "money": 1700
+      "money": 1700,
+      "goals": [
+        {
+          "text": "Annesinin tarifleriyle yemek kitabı bastırmak için para biriktirmek",
+          "kind": "money",
+          "target": 3200
+        },
+        {
+          "text": "Ramazan'la kış menüsünün tariflerini birlikte oturtmak",
+          "kind": "talk",
+          "who": "Ramazan Kaya",
+          "target": 8
+        }
+      ]
     },
     {
       "name": "Ramazan Kaya",
@@ -1058,7 +1136,20 @@
         "daily_income": 0,
         "rent_per_day": 100
       },
-      "money": 650
+      "money": 650,
+      "goals": [
+        {
+          "text": "Fatma'dan lokantanın tarif inceliklerini öğrenmek",
+          "kind": "talk",
+          "who": "Fatma Arslan",
+          "target": 6
+        },
+        {
+          "text": "Kendi kebapçısının ilk parasını biriktirmek",
+          "kind": "money",
+          "target": 1500
+        }
+      ]
     },
     {
       "name": "Hatice Koç",
@@ -1124,7 +1215,20 @@
         "daily_income": 0,
         "rent_per_day": 100
       },
-      "money": 450
+      "money": 450,
+      "goals": [
+        {
+          "text": "Üniversite sınav ücretini biriktirmek",
+          "kind": "money",
+          "target": 1800
+        },
+        {
+          "text": "Zehra Öğretmen'den sınava hazırlanırken yol göstermesini istemek",
+          "kind": "talk",
+          "who": "Zehra Erdem",
+          "target": 5
+        }
+      ]
     },
     {
       "name": "Cemal Aydın",
@@ -1209,7 +1313,20 @@
         "daily_income": 80,
         "rent_per_day": 60
       },
-      "money": 1300
+      "money": 1300,
+      "goals": [
+        {
+          "text": "Kıraathanenin rehinini kaldıracak parayı biriktirmek",
+          "kind": "money",
+          "target": 2600
+        },
+        {
+          "text": "Halil Öğretmen'le eski kasaba fotoğraflarını duvara asmak",
+          "kind": "talk",
+          "who": "Halil Korkmaz",
+          "target": 6
+        }
+      ]
     },
     {
       "name": "Zehra Erdem",
@@ -1274,7 +1391,21 @@
         "daily_income": 0,
         "rent_per_day": 60
       },
-      "money": 1100
+      "money": 1100,
+      "goals": [
+        {
+          "text": "Okul kütüphanesini çocukların seveceği bir yere çevirmek",
+          "kind": "stay",
+          "place": "Çınarlı Okulu",
+          "target": 60
+        },
+        {
+          "text": "Kasaba tarihi oyunu için Cemal'den eski fotoğrafları almak",
+          "kind": "talk",
+          "who": "Cemal Aydın",
+          "target": 4
+        }
+      ]
     },
     {
       "name": "Osman Erdem",
@@ -1338,7 +1469,21 @@
         "daily_income": 220,
         "rent_per_day": 60
       },
-      "money": 1900
+      "money": 1900,
+      "goals": [
+        {
+          "text": "Çınar dilekçesi için kıraathanede kasabanın derdini dinlemek",
+          "kind": "talk",
+          "who": "Cemal Aydın",
+          "target": 8
+        },
+        {
+          "text": "Arasta esnafıyla dertleşip aralarındaki küslükleri gidermek",
+          "kind": "stay",
+          "place": "Arasta",
+          "target": 50
+        }
+      ]
     },
     {
       "name": "Halil Korkmaz",
@@ -1389,7 +1534,21 @@
         "daily_income": 260,
         "rent_per_day": 40
       },
-      "money": 2500
+      "money": 2500,
+      "goals": [
+        {
+          "text": "Eski öğrencisi Zehra'yla öğrencilerinin adlarını anmak",
+          "kind": "talk",
+          "who": "Zehra Erdem",
+          "target": 5
+        },
+        {
+          "text": "Burak'a kasabanın eski sokak adlarını anlatıp tezine yardım etmek",
+          "kind": "talk",
+          "who": "Burak Yıldırım",
+          "target": 6
+        }
+      ]
     },
     {
       "name": "Sinan Doğan",
@@ -1455,7 +1614,20 @@
         "daily_income": 0,
         "rent_per_day": 60
       },
-      "money": 700
+      "money": 700,
+      "goals": [
+        {
+          "text": "Arasta'da camlı küçük bir berber dükkânı için para biriktirmek",
+          "kind": "money",
+          "target": 2400
+        },
+        {
+          "text": "Kışın da Arasta'da düzenli müşteri bulmak",
+          "kind": "stay",
+          "place": "Arasta",
+          "target": 60
+        }
+      ]
     },
     {
       "name": "Müzeyyen Doğan",
@@ -1521,7 +1693,20 @@
         "daily_income": 0,
         "rent_per_day": 60
       },
-      "money": 900
+      "money": 900,
+      "goals": [
+        {
+          "text": "Yeni elektrikli dikiş makinesi için para biriktirmek",
+          "kind": "money",
+          "target": 2000
+        },
+        {
+          "text": "Zehra'nın okul oyunu için kostüm dikmeyi konuşmak",
+          "kind": "talk",
+          "who": "Zehra Erdem",
+          "target": 4
+        }
+      ]
     },
     {
       "name": "Burak Yıldırım",
@@ -1586,7 +1771,21 @@
         "daily_income": 140,
         "rent_per_day": 50
       },
-      "money": 400
+      "money": 400,
+      "goals": [
+        {
+          "text": "Halil Öğretmen'den tez için sözlü tarih kaydı toplamak",
+          "kind": "talk",
+          "who": "Halil Korkmaz",
+          "target": 8
+        },
+        {
+          "text": "Okul kütüphanesinde tezinin bölümlerini yazmak",
+          "kind": "stay",
+          "place": "Çınarlı Okulu",
+          "target": 60
+        }
+      ]
     },
     {
       "name": "Selin Aksoy",
@@ -1651,7 +1850,21 @@
         "daily_income": 140,
         "rent_per_day": 50
       },
-      "money": 350
+      "money": 350,
+      "goals": [
+        {
+          "text": "Okul kütüphanesinde hücre biyolojisine çalışıp ilk sınavı vermek",
+          "kind": "stay",
+          "place": "Çınarlı Okulu",
+          "target": 60
+        },
+        {
+          "text": "Eczacı Nermin'den tıp okuma yolu hakkında tavsiye almak",
+          "kind": "talk",
+          "who": "Nermin Şahin",
+          "target": 4
+        }
+      ]
     }
   ]
 }

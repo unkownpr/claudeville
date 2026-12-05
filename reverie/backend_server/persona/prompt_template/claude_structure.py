@@ -36,6 +36,7 @@ from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
 from persona import belief, character, emotions, health, money, needs, places, recall, visitor
+from persona import goals as long_goals  # (build_step_prompt has a local `goals`)
 from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
 
@@ -92,10 +93,14 @@ PROVIDER = (os.environ.get("CLAUDEVILLE_LLM_PROVIDER") or "claude").strip().lowe
 LLM_BASE_URL = os.environ.get("CLAUDEVILLE_LLM_BASE_URL") or "http://host.docker.internal:11234/v1"
 LLM_MODEL = os.environ.get("CLAUDEVILLE_LLM_MODEL") or "mlx-community/Qwen3.5-9B-4bit"
 LLM_CTX = int(os.environ.get("CLAUDEVILLE_LLM_CTX") or 16384)
+# Set from the page at /start (set_llm); None = the env value / the provider's default.
+# Read at call time, so the env stays the default and a test can still change it.
+CLAUDE_MODEL: str | None = None
+LLM_CONCURRENCY: int | None = None
 # Floor for one local call. Parallel calls share the server's speed: with 4 at once a
 # 600-token day plan took 90-120 s and half of 16 residents timed out at 120 (2026-12-05).
 LLM_LOCAL_TIMEOUT = 300.0
-DOWN_AFTER = 5  # consecutive timeout/transport failures that mean "model is away"
+DOWN_AFTER = 5  # consecutive timeout/transport failures (Claude: api faults too) that mean "model is away"
 CALL_LOG = "llm_calls.jsonl"
 FAULTS = ("timeout", "transport", "api", "context")
 
@@ -109,6 +114,9 @@ class ModelReply:
     usage: dict[str, Any] | None = None
     finish: str | None = None
     error: str | None = None
+    # an "api" fault that is only load (429 / 529, overloaded, rate limit): it does not count
+    # toward the outage streak, a bad key or account does
+    transient: bool = False
 
 
 _stats = {"calls": 0, "failed": 0, "waiting": 0, "streak": 0, "last_error": None}
@@ -121,13 +129,77 @@ _semaphores: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # loop -> 
 def _model_name() -> str:
     if PROVIDER == "openai":
         return LLM_MODEL
-    return os.environ.get("CLAUDEVILLE_MODEL", "opus")
+    return _claude_model()
+
+
+def _claude_model() -> str:
+    """The Claude model of every new session: the page's choice, else CLAUDEVILLE_MODEL."""
+    return CLAUDE_MODEL or os.environ.get("CLAUDEVILLE_MODEL", "opus")
+
+
+_UNSET = object()
+
+
+def llm_settings() -> dict[str, Any]:
+    """The model settings the page can change (what set_llm takes back)."""
+    return {"provider": PROVIDER, "model": _claude_model(), "base_url": LLM_BASE_URL,
+            "local_model": LLM_MODEL, "ctx": LLM_CTX, "concurrency": LLM_CONCURRENCY}
+
+
+def llm_saved() -> dict[str, Any]:
+    """The raw settings (not env-resolved): put back with set_llm(**saved)."""
+    return {"provider": PROVIDER, "model": CLAUDE_MODEL, "base_url": LLM_BASE_URL,
+            "local_model": LLM_MODEL, "ctx": LLM_CTX, "concurrency": LLM_CONCURRENCY}
+
+
+def set_llm(provider=_UNSET, model=_UNSET, base_url=_UNSET, local_model=_UNSET, ctx=_UNSET,
+            concurrency=_UNSET) -> None:
+    """Apply model settings from the web panel (reverie.py has checked them); an unset
+    argument keeps its value, concurrency=None goes back to the provider's default.
+    Sessions already open keep their model: the caller drops them (drop_sessions)."""
+    global PROVIDER, CLAUDE_MODEL, LLM_BASE_URL, LLM_MODEL, LLM_CTX, LLM_CONCURRENCY
+    if provider is not _UNSET:
+        PROVIDER = provider
+    if model is not _UNSET:
+        CLAUDE_MODEL = model
+    if base_url is not _UNSET:
+        LLM_BASE_URL = base_url
+    if local_model is not _UNSET:
+        LLM_MODEL = local_model
+    if ctx is not _UNSET:
+        LLM_CTX = ctx
+    if concurrency is not _UNSET:
+        LLM_CONCURRENCY = concurrency
+
+
+async def _drop_all_sessions():
+    for client in list(_persona_clients.values()):
+        try:
+            await asyncio.wait_for(client.disconnect(), timeout=10.0)
+        except Exception:
+            pass
+    _persona_clients.clear()
+    _persona_usage.clear()
+    _persona_initialized.clear()
+    _session_cost_seen.clear()
+
+
+def has_sessions() -> bool:
+    return bool(_persona_clients)
+
+
+def drop_sessions() -> None:
+    """Close every open Claude session: the next call opens one with the current model."""
+    if _persona_clients:
+        _run_async(_drop_all_sessions())
 
 
 def llm_stats() -> dict[str, Any]:
     return {"provider": PROVIDER, "model": _model_name(), "calls": _stats["calls"],
             "failed": _stats["failed"], "waiting": _stats["waiting"], "down": llm_down(),
-            "last_error": _stats["last_error"]}
+            "last_error": _stats["last_error"], "claude_model": _claude_model(),
+            "base_url": LLM_BASE_URL, "local_model": LLM_MODEL, "ctx": LLM_CTX,
+            "concurrency": LLM_CONCURRENCY}
 
 
 def llm_probe() -> tuple[bool, str]:
@@ -139,6 +211,18 @@ def llm_probe() -> tuple[bool, str]:
         base_url=LLM_BASE_URL, model=LLM_MODEL, ctx_needed=LLM_CTX,
         schema=local_prompt.step_schema([], []))
     return ok, message
+
+
+TRANSIENT_STATUS = (429, 529)
+_TRANSIENT_RE = re.compile(r"overloaded|rate[ _-]?limit|too many requests", re.IGNORECASE)
+
+
+def _transient_api_error(status, text) -> bool:
+    """A Claude error result that is load, not a fault of the key or account: the SDK's
+    api_error_status (429, 529), else the CLI's error text. Unknown: False (it counts)."""
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status in TRANSIENT_STATUS
+    return bool(_TRANSIENT_RE.search(text or ""))
 
 
 def llm_down() -> bool:
@@ -176,6 +260,8 @@ def _concurrency() -> int:
     """CLAUDEVILLE_LLM_CONCURRENCY; empty or unset: 0 (unlimited) for claude, 4 for
     openai; 0 = unlimited."""
     default = 4 if PROVIDER == "openai" else 0
+    if LLM_CONCURRENCY is not None:
+        return LLM_CONCURRENCY
     raw = os.environ.get("CLAUDEVILLE_LLM_CONCURRENCY", "").strip()
     try:
         return max(0, int(raw)) if raw else default
@@ -228,7 +314,8 @@ def _account_call(persona_name: str, kind: str, reply: ModelReply, ms: int,
         _stats["failed"] += 1
         # Claude: an "api" fault (bad key, account) is as much an outage as a timeout; the local
         # server's "api" faults (an answer it could not give) stay out of the streak
-        if error in ("timeout", "transport") or (error == "api" and PROVIDER != "openai"):
+        if error in ("timeout", "transport") or (
+                error == "api" and PROVIDER != "openai" and not reply.transient):
             _stats["streak"] += 1
     else:
         _stats["streak"] = 0
@@ -1162,12 +1249,27 @@ IMPORTANT: Use EXACT location names from the options I provide. Respond with ONL
 
 SIGHT_POIGNANCY = 8  # a shown thing was seen first hand: it stands out
 SIGHT_KEEP_DAYS = 30
+SIGHT_TRIES = 3  # failed step calls after which a waiting sighting no longer asks the model alone
 
 
 def _sight_text(item) -> str:
     """A shown text on one line, quotes neutralised so it cannot close its own frame."""
-    text = " ".join(str(item.get("text", "")).split())
-    return text.translate(str.maketrans({'"': "'", "\u201c": "'", "\u201d": "'", "«": "'", "»": "'"}))
+    return visitor.plain(item.get("text", ""))
+
+
+def sight_waiting(scratch) -> bool:
+    """A sighting is waiting that may still make the resident ask the model (fewer than
+    SIGHT_TRIES failed step calls with it). One past the limit waits for an ordinary step."""
+    return any((i.get("tries") or 0) < SIGHT_TRIES
+               for i in (getattr(scratch, "sightings", None) or []) if isinstance(i, dict))
+
+
+def _sight_failed(persona) -> None:
+    """The step call that showed the section did not come back: count a try on each shown item
+    (the item stays; saved and loaded with the queue)."""
+    for item in getattr(persona, "_sights_shown", None) or []:
+        item["tries"] = (item.get("tries") or 0) + 1
+    persona._sights_shown = []
 
 
 def _sight_block(persona) -> str:
@@ -1314,6 +1416,8 @@ def build_step_prompt(
                                        + [e[0] for e in conversation_context or [] if e]))
                + tuple(_recall_lines(persona, [n for n, *_ in nearby_personas or []]
                                      + [e[0] for e in conversation_context or [] if e]))
+               + tuple(long_goals.step_lines(persona, {n for n, *_ in nearby_personas or []}
+                                        | {e[0] for e in conversation_context or [] if e}))
                if x]
     on_mind += [f"Kasabada: {n}" for n in _town_news(scratch)] + health.mind_lines(scratch)
     mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
@@ -1948,6 +2052,8 @@ def build_day_planning_prompt(persona: Persona, date_str: str) -> str:
 
     town = _town_name()
     work_block = f"\n{_town_work_line(scratch)}" if town else ""
+    aim = long_goals.plan_line(persona)
+    aim = f"\n{aim}" if aim else ""
     return f"""You are {name}, a {age}-year-old real person living in {town or "Smallville"}.
 
 === WHO YOU ARE ===
@@ -1960,7 +2066,7 @@ Current focus: {currently}
 
 === TODAY ===
 Today is {date_str}. Plan your day.
-{date_line(scratch)}{_health_row(scratch)}
+{date_line(scratch)}{aim}{_health_row(scratch)}
 {news}
 Based on your lifestyle and personality, decide:
 1. What time do you wake up? (Consider: are you an early bird or night owl?)
@@ -2478,7 +2584,7 @@ class UnifiedPersonaClient:
                     tools=[],
                     allowed_tools=[],
                     permission_mode="bypassPermissions",
-                    model=os.environ.get("CLAUDEVILLE_MODEL", "opus"),
+                    model=_claude_model(),
                 )
                 client = ClaudeSDKClient(options)
                 _session_cost_seen.pop(self.persona_name, None)
@@ -2655,6 +2761,7 @@ class UnifiedPersonaClient:
             usage = None
             finish = None
             is_error = False
+            api_status = None
             calls, last_call = 1, None  # API calls in the turn, the last one's usage
             msg_count = 0
             last_event_type = None
@@ -2677,6 +2784,7 @@ class UnifiedPersonaClient:
                     usage = message.usage
                     finish = getattr(message, "stop_reason", None)
                     is_error = bool(message.is_error)
+                    api_status = getattr(message, "api_error_status", None)
                     calls = _to_int(message.num_turns, 1)
                     _record_cost(self.persona_name, message.total_cost_usd)
                     if DEBUG_VERBOSITY >= 2:
@@ -2692,10 +2800,10 @@ class UnifiedPersonaClient:
             if usage:
                 _persona_usage.setdefault(self.persona_name, {})["context_tokens"] = \
                     _context_tokens(usage, calls, last_call)
-            return result_text, usage, finish, is_error
+            return result_text, usage, finish, is_error, api_status
 
         try:
-            result_text, usage, finish, is_error = await asyncio.wait_for(
+            result_text, usage, finish, is_error, api_status = await asyncio.wait_for(
                 do_query_and_receive(), timeout=timeout
             )
         except asyncio.TimeoutError:
@@ -2712,7 +2820,8 @@ class UnifiedPersonaClient:
         if is_error:
             # The CLI's error text ("API Error: ...") is not the persona's answer
             cli.print_error(f"  ⚠ {self.persona_name} API error: {result_text[:120]}")
-            return ModelReply("", usage, finish, "api")
+            return ModelReply("", usage, finish, "api",
+                              transient=_transient_api_error(api_status, result_text))
         return ModelReply(result_text, usage, finish, None)
 
     def _compaction_due(self, context_tokens: int, answer: str = "") -> bool:
@@ -3281,6 +3390,8 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         response_text, usage = await self._send_prompt(prompt, **extra)
         if not self.last_error and response_text:
             _sight_commit(self.persona)  # the section reached the model: now it is taken in
+        else:
+            _sight_failed(self.persona)
         result = parse_step_response(
             response_text,
             self.persona_name,

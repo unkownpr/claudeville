@@ -174,6 +174,7 @@ class Scratch:
 
         # Free-text inner life: desires, fears, secrets, inner voice.
         self.soul = None
+        self.goals = []  # long-term goals from the town file (persona/goals.py)
         # Example lines of how the resident talks (tone only), from the town file.
         self.voice = None
         # limbic temperament overrides (reactivity, sensitivities, likes...).
@@ -248,6 +249,7 @@ class Scratch:
 
             self.needs = scratch_load.get("needs", self.needs)
             self.soul = scratch_load.get("soul")
+            self.goals = scratch_load.get("goals", [])
             self.voice = scratch_load.get("voice")
             self.temperament = scratch_load.get("temperament", {})
             self.money = scratch_load.get("money", 0.0)
@@ -332,6 +334,8 @@ class Scratch:
 
         scratch["needs"] = self.needs
         scratch["soul"] = self.soul
+        if self.goals:
+            scratch["goals"] = self.goals
         if self.voice:
             scratch["voice"] = self.voice
         scratch["temperament"] = self.temperament

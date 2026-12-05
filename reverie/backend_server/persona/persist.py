@@ -40,6 +40,8 @@ STATE_KEYS = (
     "sightings",
     # illness and the body (persona/health.py)
     "health",
+    # long-term goal progress (persona/goals.py)
+    "goals_state",
 )
 
 skipped: Counter = Counter()  # field name -> times a value of an unknown type was left out

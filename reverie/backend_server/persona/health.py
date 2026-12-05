@@ -296,8 +296,9 @@ def _refresh(reverie):
         h["saw"] = h["saw"][-20:]
         for mark in h["saw"]:
             other = mark.split("|")[0]
-            if other not in people or not _sick(people[other].scratch):
-                continue
+            oh = _sick(people[other].scratch) if other in people else None
+            if not oh or oh["stage"] == "nekahet" or mark.split("|")[1] != str(oh["since"]):
+                continue  # recovered (or on the mend): the line goes with the illness
             o = people[other].scratch
             owns = (getattr(o, "job", None) or {}).get("owns") or []
             tail = f"; {', '.join(str(x) for x in owns)} sahipsiz kaldı" if owns \

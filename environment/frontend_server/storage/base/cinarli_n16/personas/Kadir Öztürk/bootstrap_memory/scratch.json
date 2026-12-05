@@ -112,5 +112,18 @@
     "Bunu da biz yapar\u0131z, ne var.",
     "Sa\u011flam i\u015f, acele istemez.",
     "Ver \u015furaya, bakay\u0131m."
+  ],
+  "goals": [
+    {
+      "text": "Yar\u0131m kalan marangoz at\u00f6lyesi i\u00e7in para biriktirmek",
+      "kind": "money",
+      "target": 2600
+    },
+    {
+      "text": "Muhtarla mahalledeki tamir bekleyen evlerin listesini \u00e7\u0131karmak",
+      "kind": "talk",
+      "who": "Osman Erdem",
+      "target": 4
+    }
   ]
 }

@@ -629,7 +629,7 @@ def _goes_to(name, description):
 
 from persona.cognitive_modules.perceive import perceive
 from persona.memory_structures.associative_memory import AssociativeMemory
-from persona import belief, character, diary, emotions, money, needs, reflect, visitor
+from persona import belief, character, diary, emotions, goals, money, needs, reflect, visitor
 from persona import places as town_places
 from persona.turkce import fold as _fold
 from persona import recall
@@ -654,6 +654,7 @@ from persona.prompt_template.claude_structure import (
     open_evening,
     ordered_at,
     planned_with,
+    sight_waiting,
     unasked_plans,
 )
 from persona.prompt_template.claude_structure import COMPANY_TALK_WITHIN
@@ -975,6 +976,7 @@ class Persona:
         ):
             new_day = "New day"
         self.scratch.curr_time = curr_time
+        goals.observe(self)
         if new_day:
             # Set before the plan call: a midnight step that raises or whose call fails
             # must not lose the day's plan (_plan_the_day clears it)
@@ -1662,8 +1664,9 @@ class Persona:
         due = getattr(self.scratch, "town_due", None)
         due = bool(due and self.scratch.curr_time and due <= self.scratch.curr_time)
         # An awake resident with a shown thing waiting asks the model (a sleeper is not woken:
-        # the queue waits). Not one-shot: the queue leaves once the step call came back.
-        sight = bool(getattr(self.scratch, "sightings", None) and not needs.is_asleep(self.scratch))
+        # the queue waits). Not one-shot: the queue leaves once the step call came back; after
+        # SIGHT_TRIES failed calls it stops asking alone and rides on the next ordinary step.
+        sight = bool(sight_waiting(self.scratch) and not needs.is_asleep(self.scratch))
         if not urgent and not due and not sight and not self.scratch.player_inbox and self._night_goes_on():
             # The night sleeps on: only a critical need or a visitor's message asks
             # (hakem-kosu25 #2, inceleme-b31 #6)

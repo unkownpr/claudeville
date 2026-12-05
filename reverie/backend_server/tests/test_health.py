@@ -2,12 +2,15 @@
 bare scratches, plus a TownRun for the prompts, sightings, memory and save/load."""
 
 import datetime
+import json
+import shutil
+import subprocess
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from persona import almanac, belief, health, needs, persist, places, recall
+from persona import almanac, belief, health, money, needs, persist, places, recall
 from persona.prompt_template import claude_structure as cs
 from tests.fakes import TownRun
 
@@ -354,10 +357,83 @@ class TownTest(unittest.TestCase):
             health.refresh(self.server)
         self.assertEqual(len(self.town.llm.calls), calls)
 
-    def test_the_card_shows_the_mark(self):
+    def test_recovery_cuts_the_neighbours_line(self):
+        s = self.sick(B)
+        self.p[A]._in_room = {B}
+        health.refresh(self.server)
+        self.assertEqual(len(health.mind_lines(self.p[A].scratch)), 1)
+        s.health["stage"] = "nekahet"
+        health.refresh(self.server)
+        self.assertEqual(health.mind_lines(self.p[A].scratch), [])
+        s.health["stage"] = "hasta"           # a new episode seen again is a new line
+        s.health["since"] = "2026-12-20"
+        health.refresh(self.server)
+        self.assertEqual(len(health.mind_lines(self.p[A].scratch)), 1)
+        s.health.update(kind=None, stage=None, since=None)
+        health.refresh(self.server)
+        self.assertEqual(health.mind_lines(self.p[A].scratch), [])
+
+
+class WageTest(unittest.TestCase):
+    SHIFT = {"at": "Has Fırın", "from": "08:00", "to": "18:00", "days": [0, 1, 2, 3, 4, 5, 6],
+             "wage": 100}
+
+    def wage(self, s):
+        s.job = {"shifts": [self.SHIFT]}
+        s.money_time = datetime.datetime(2026, 12, 14, 10, 0)
+        s.curr_time = datetime.datetime(2026, 12, 14, 11, 0)
+        s.act_address = "Çınarlı:Has Fırın:fırın salonu:tezgâh"
+        s.act_description = "ekmek satıyor"
+        with mock.patch.object(money, "_on_site", return_value=True):
+            return money._shift_wage(s, s.job, "ekmek satıyor")
+
+    def test_an_ill_home_bound_resident_earns_no_shift_wage(self):
+        well = scratch()
+        self.assertAlmostEqual(self.wage(well), 100.0)
+        sick = scratch()
+        ill(sick)
+        self.assertTrue(health.stays_home(sick))
+        self.assertEqual(self.wage(sick), 0)
+        mild = scratch()
+        ill(mild, kind="baş ağrısı")
+        self.assertAlmostEqual(self.wage(mild), 100.0)   # a headache still works
+
+
+class CardScriptTest(unittest.TestCase):
+    """The card's renderCard from main_script.html, run by node against a stub document."""
+
+    def render(self, view):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("no node here")
+        js = (TEMPLATES / "main_script.html").read_text()
+        i = js.index("function renderCard(")
+        j = js.index("{", i)
+        depth = 0
+        for k in range(j, len(js)):
+            depth += {"{": 1, "}": -1}.get(js[k], 0)
+            if depth == 0:
+                body = js[i:k + 1]
+                break
+        prog = ("const els = {};\nconst document = {getElementById: (id) => "
+                "els[id] || (els[id] = {textContent: '', title: ''})};\n"
+                "let cardMode = 'person', selectedPersona = 'Ali';\n"
+                f"const personaView = {{Ali: {json.dumps(view)}}};\n"
+                "const shortAddress = (a) => a;\n" + body + "\nrenderCard();\n"
+                "console.log(JSON.stringify({mood: els['sel-mood'].textContent, "
+                "goal: els['sel-goal'].textContent}));")
+        out = subprocess.run([node, "-e", prog], capture_output=True, text=True, check=True)
+        return json.loads(out.stdout)
+
+    def test_the_mark_sits_beside_the_mood_and_the_goal_line_stays(self):
+        got = self.render({"mood": "😀 neşeli", "health": "🤒 hasta", "goal": "Para biriktir"})
+        self.assertEqual(got, {"mood": "😀 neşeli · 🤒 hasta", "goal": "🎯 Para biriktir"})
+        self.assertEqual(self.render({"mood": "😀 neşeli", "health": ""})["mood"], "😀 neşeli")
+        self.assertEqual(self.render({"health": "🤒 hasta"})["mood"], "🤒 hasta")
+
+    def test_the_update_keeps_the_health_of_each_step(self):
         js = (TEMPLATES / "main_script.html").read_text()
         self.assertIn('view.health = personaData["health"] || "";', js)
-        self.assertIn("set('sel-mood', [v.mood, v.health].filter(Boolean).join(' · '));", js)
 
 
 if __name__ == "__main__":

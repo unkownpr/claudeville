@@ -275,10 +275,16 @@
 				refreshBudget();
 				return;
 			} else if (result.status === 'llm_down') {
-				// The local model went away: the server stepped nothing. The start
-				// stays; the next try comes after SIM_DOWN_RETRY_MS.
+				// The model went away: the server stepped nothing. Local: the start stays and
+				// the next try comes after SIM_DOWN_RETRY_MS. Claude: stopped (below).
 				simDownUntil = Date.now() + SIM_DOWN_RETRY_MS;
 				isSimulating = false;
+				if (result.stopped) {
+					// Claude: the backend stopped the run (no free probe). Başlat shows again
+					// and no more /simulate polls go out; one press lifts the pause.
+					setStarted(false);
+					showStartMessage(result.message || 'Model cevap vermiyor');
+				}
 				updateSimStatus(result.message || 'Yerel model yanıt vermiyor', false);
 				return;
 			} else if (result.error) {
@@ -334,6 +340,99 @@
 		});
 	})();
 
+	// ---- model settings (start panel): form <-> request body <-> localStorage
+	const LLM_STORE_KEY = "claudeville.llm";
+	const LLM_STATUS_URL = "{% url 'api_status' %}";
+	const LLM_TEXT_FIELDS = [["base_url", "llm-base-url"], ["local_model", "llm-local-model"],
+		["ctx", "llm-ctx"], ["concurrency", "llm-concurrency"]];
+
+	function llmEl(id) { return document.getElementById(id); }
+
+	// Only the picked provider's fields show; a local pick also hides the dollar limit
+	function llmSyncFields() {
+		const local = llmEl("llm-provider").value === "openai";
+		llmEl("llm-claude-fields").hidden = local;
+		llmEl("llm-local-fields").hidden = !local;
+		llmEl("settings-pop").classList.toggle("pick-local", local);
+	}
+
+	// v: {provider, claude_model, base_url, local_model, ctx, concurrency} (a /status llm block
+	// or the saved choice). gapsOnly: keep what the form already holds, fill empty text fields.
+	function llmFill(v, gapsOnly) {
+		if (!v || typeof v !== "object") return;
+		if (!gapsOnly) {
+			if (v.provider === "claude" || v.provider === "openai") llmEl("llm-provider").value = v.provider;
+			if (typeof v.claude_model === "string" && v.claude_model) {
+				const sel = llmEl("llm-model");
+				if (![...sel.options].some(o => o.value === v.claude_model)) {
+					const o = document.createElement("option");
+					o.value = v.claude_model;
+					o.textContent = v.claude_model;
+					sel.appendChild(o);
+				}
+				sel.value = v.claude_model;
+			}
+		}
+		for (const [key, id] of LLM_TEXT_FIELDS) {
+			const el = llmEl(id);
+			if (gapsOnly && el.value !== "") continue;
+			if (v[key] !== undefined && v[key] !== null) el.value = String(v[key]);
+		}
+		llmSyncFields();
+	}
+
+	function llmSave() {
+		const saved = {
+			provider: llmEl("llm-provider").value,
+			claude_model: llmEl("llm-model").value,
+			base_url: llmEl("llm-base-url").value,
+			local_model: llmEl("llm-local-model").value,
+			ctx: llmEl("llm-ctx").value,
+			concurrency: llmEl("llm-concurrency").value
+		};
+		try { localStorage.setItem(LLM_STORE_KEY, JSON.stringify(saved)); } catch (err) {}
+	}
+
+	// The "llm" object of /start: the picked provider's fields only (the backend checks them).
+	// An empty concurrency is null: the provider's default.
+	function llmBody() {
+		const provider = llmEl("llm-provider").value;
+		const out = { provider: provider };
+		if (provider === "claude") {
+			out.model = llmEl("llm-model").value;
+		} else {
+			const url = llmEl("llm-base-url").value.trim();
+			const name = llmEl("llm-local-model").value.trim();
+			const ctx = llmEl("llm-ctx").value.trim();
+			const conc = llmEl("llm-concurrency").value.trim();
+			if (url) out.base_url = url;
+			if (name) out.local_model = name;
+			if (ctx) out.ctx = Number(ctx);
+			out.concurrency = conc ? Number(conc) : null;
+		}
+		llmSave();
+		return out;
+	}
+
+	async function llmLoad() {
+		let saved = null;
+		try { saved = JSON.parse(localStorage.getItem(LLM_STORE_KEY) || "null"); } catch (err) {}
+		if (saved && typeof saved === "object") llmFill(saved);
+		// /status fills what the saved choice does not have (all of it when nothing is saved)
+		const gap = !saved || LLM_TEXT_FIELDS.slice(0, 3).some(f => llmEl(f[1]).value === "");
+		if (!gap) return;
+		try {
+			const r = await fetch(LLM_STATUS_URL);
+			const st = await r.json();
+			if (st && st.llm) llmFill(st.llm, !!saved);
+		} catch (err) {}
+	}
+
+	llmEl("llm-provider").addEventListener("change", function() { llmSyncFields(); llmSave(); });
+	llmEl("llm-settings").addEventListener("change", llmSave);
+	llmLoad();
+	// ---- end model settings
+
 	document.getElementById("start-form").addEventListener("submit", async function(e) {
 		e.preventDefault();
 		const stopping = webStarted;
@@ -349,6 +448,8 @@
 			if (base) body.base = base;
 			body.budget_usd = Number(document.getElementById("start-budget").value);
 			if (document.getElementById("start-fresh").checked) body.fresh = true;
+			body.llm = llmBody();
+			if (body.llm.provider === "openai") delete body.budget_usd;  // no dollars on a local model
 		}
 		try {
 			const r = await fetch(stopping ? "{% url 'api_stop' %}" : "{% url 'api_start' %}", {
@@ -985,6 +1086,7 @@
 			if (personaData["mood"]) view.mood = personaData["mood"];
 			if (personaData["money"] !== undefined) view.money = personaData["money"];
 			view.health = personaData["health"] || "";
+			if (personaData["goal"] !== undefined) view.goal = personaData["goal"] ? personaData["goal"].line : "";
 			view.address = (description_content.split("@")[1] ?? "").trim();
 			const moodEl = document.getElementById("mood__" + curr_persona_name_os);
 			if (moodEl && view.mood) {
@@ -1632,6 +1734,8 @@
 		const placeEl = set('sel-place', '');
 		placeEl.textContent = v.address ? "📍 " + shortAddress(v.address) : "";
 		placeEl.title = v.address;
+		const goalEl = set('sel-goal', v.goal ? "🎯 " + v.goal : "");
+		goalEl.title = v.goal || "";
 	}
 
 	function openCard(mode) {

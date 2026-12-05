@@ -133,7 +133,8 @@ class OutageCounterTest(SeamBase):
             asyncio.run(self.client._send_prompt("P"))
         stats = cs.llm_stats()
         self.assertEqual(set(stats), {"provider", "model", "calls", "failed", "waiting",
-                                      "down", "last_error"})
+                                      "down", "last_error", "claude_model", "base_url",
+                                      "local_model", "ctx", "concurrency"})
         self.assertEqual((stats["calls"], stats["failed"], stats["waiting"]), (2, 1, 0))
         self.assertEqual(stats["last_error"], "api")
         cs.llm_reset()

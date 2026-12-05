@@ -107,5 +107,19 @@
     "Bir dakika, s\u0131rayla konu\u015fal\u0131m.",
     "Dinledim, \u015fimdi ikinizi de tartal\u0131m.",
     "B\u00fcy\u00fct\u00fclecek mesele de\u011fil, ama ciddiye alal\u0131m."
+  ],
+  "goals": [
+    {
+      "text": "\u00c7\u0131nar dilek\u00e7esi i\u00e7in k\u0131raathanede kasaban\u0131n derdini dinlemek",
+      "kind": "talk",
+      "who": "Cemal Ayd\u0131n",
+      "target": 8
+    },
+    {
+      "text": "Arasta esnaf\u0131yla dertle\u015fip aralar\u0131ndaki k\u00fcsl\u00fckleri gidermek",
+      "kind": "stay",
+      "place": "Arasta",
+      "target": 50
+    }
   ]
 }
