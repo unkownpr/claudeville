@@ -275,10 +275,16 @@
 				refreshBudget();
 				return;
 			} else if (result.status === 'llm_down') {
-				// The local model went away: the server stepped nothing. The start
-				// stays; the next try comes after SIM_DOWN_RETRY_MS.
+				// The model went away: the server stepped nothing. Local: the start stays and
+				// the next try comes after SIM_DOWN_RETRY_MS. Claude: stopped (below).
 				simDownUntil = Date.now() + SIM_DOWN_RETRY_MS;
 				isSimulating = false;
+				if (result.stopped) {
+					// Claude: the backend stopped the run (no free probe). Başlat shows again
+					// and no more /simulate polls go out; one press lifts the pause.
+					setStarted(false);
+					showStartMessage(result.message || 'Model cevap vermiyor');
+				}
 				updateSimStatus(result.message || 'Yerel model yanıt vermiyor', false);
 				return;
 			} else if (result.error) {

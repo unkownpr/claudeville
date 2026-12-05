@@ -654,6 +654,7 @@ from persona.prompt_template.claude_structure import (
     open_evening,
     ordered_at,
     planned_with,
+    sight_waiting,
     unasked_plans,
 )
 from persona.prompt_template.claude_structure import COMPANY_TALK_WITHIN
@@ -1663,8 +1664,9 @@ class Persona:
         due = getattr(self.scratch, "town_due", None)
         due = bool(due and self.scratch.curr_time and due <= self.scratch.curr_time)
         # An awake resident with a shown thing waiting asks the model (a sleeper is not woken:
-        # the queue waits). Not one-shot: the queue leaves once the step call came back.
-        sight = bool(getattr(self.scratch, "sightings", None) and not needs.is_asleep(self.scratch))
+        # the queue waits). Not one-shot: the queue leaves once the step call came back; after
+        # SIGHT_TRIES failed calls it stops asking alone and rides on the next ordinary step.
+        sight = bool(sight_waiting(self.scratch) and not needs.is_asleep(self.scratch))
         if not urgent and not due and not sight and not self.scratch.player_inbox and self._night_goes_on():
             # The night sleeps on: only a critical need or a visitor's message asks
             # (hakem-kosu25 #2, inceleme-b31 #6)

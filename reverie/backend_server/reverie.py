@@ -1008,6 +1008,11 @@ class ReverieServer:
                         claude_structure.PROVIDER != "openai" or not self._model_back()
                     ):
                         local = claude_structure.PROVIDER == "openai"
+                        if not local:
+                            # No free probe for Claude: the pause is a stop. The page shows
+                            # Başlat again and one press (/start) lifts it and runs on.
+                            self.started = False
+                            self.start_id = None
                         return jsonify(
                             {
                                 "status": "llm_down",
@@ -1015,6 +1020,7 @@ class ReverieServer:
                                 if local else
                                 "Model cevap vermiyor (API anahtarı ya da bağlantı). "
                                 "Düzeltip Başlat'a bas.",
+                                "stopped": not local,
                                 "steps_run": steps_run,
                                 "current_step": self.step,
                                 "queued_movements": len(self._pending_movements),
