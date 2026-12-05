@@ -92,6 +92,9 @@ PROVIDER = (os.environ.get("CLAUDEVILLE_LLM_PROVIDER") or "claude").strip().lowe
 LLM_BASE_URL = os.environ.get("CLAUDEVILLE_LLM_BASE_URL") or "http://host.docker.internal:11234/v1"
 LLM_MODEL = os.environ.get("CLAUDEVILLE_LLM_MODEL") or "mlx-community/Qwen3.5-9B-4bit"
 LLM_CTX = int(os.environ.get("CLAUDEVILLE_LLM_CTX") or 16384)
+# Floor for one local call. Parallel calls share the server's speed: with 4 at once a
+# 600-token day plan took 90-120 s and half of 16 residents timed out at 120 (2026-12-05).
+LLM_LOCAL_TIMEOUT = 300.0
 DOWN_AFTER = 5  # consecutive timeout/transport failures that mean "model is away"
 CALL_LOG = "llm_calls.jsonl"
 FAULTS = ("timeout", "transport", "api", "context")
@@ -2359,6 +2362,7 @@ class UnifiedPersonaClient:
         """Stateless call: system message (rules, identity, memory) + the unchanged
         prompt. One extra try when the answer is unusable or cut off (finish='length',
         max_tokens doubled); a call that failed (error set) is never retried."""
+        timeout = max(timeout, LLM_LOCAL_TIMEOUT)
         max_tokens = MAX_TOKENS.get(kind, MAX_TOKENS["text"])
         diary = getattr(getattr(self.persona, "scratch", None), "diary_yesterday", "")
 

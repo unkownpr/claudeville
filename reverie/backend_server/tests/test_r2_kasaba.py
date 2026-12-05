@@ -265,5 +265,13 @@ class ProbeWarmUpBudgetTest(unittest.TestCase):
         self.assertGreaterEqual(llm_openai.WARM_MAX_TOKENS, cs.MAX_TOKENS["step"])
 
 
+    def test_a_local_call_gets_the_long_timeout(self):
+        # 120 s cut half of 16 parallel day plans on the real server
+        from persona.prompt_template import claude_structure as cs
+        self.assertGreaterEqual(cs.LLM_LOCAL_TIMEOUT, 300)
+        self.assertIn("timeout = max(timeout, LLM_LOCAL_TIMEOUT)",
+                      __import__("inspect").getsource(cs.UnifiedPersonaClient._call_openai))
+
+
 if __name__ == "__main__":
     unittest.main()
