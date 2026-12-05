@@ -10,6 +10,8 @@ memory that aids in grounding their behavior in the game world.
 import json
 import os
 
+from utils.file_utils import atomic_write_json
+
 
 class MemoryTree:
     def __init__(self, f_saved):
@@ -33,8 +35,7 @@ class MemoryTree:
         _print_tree(self.tree, 0)
 
     def save(self, out_json):
-        with open(out_json, "w") as outfile:
-            json.dump(self.tree, outfile)
+        atomic_write_json(out_json, self.tree)
 
     def get_str_accessible_sectors(self, curr_world):
         """
