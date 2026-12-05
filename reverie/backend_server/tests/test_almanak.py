@@ -37,7 +37,8 @@ class DayLineTest(unittest.TestCase):
                 f"print(almanac.day_line(datetime.date.fromisoformat({day!r}), {TOWN_NAME!r}))")
         for seed in ("1", "2"):  # str hash() differs per process; the line must not
             out = subprocess.run([sys.executable, "-c", code], cwd=BACKEND, text=True, check=True,
-                                 capture_output=True, env={**os.environ, "PYTHONHASHSEED": seed})
+                                 capture_output=True, timeout=60,
+                                 env={**os.environ, "PYTHONHASHSEED": seed})
             self.assertEqual(out.stdout.strip(), expected)
 
     def test_no_snow_in_summer_no_heat_in_january(self):

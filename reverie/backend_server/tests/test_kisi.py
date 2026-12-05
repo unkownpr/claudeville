@@ -31,10 +31,8 @@ ASSISTANT = [
     "I can't help with that.",
     "Bana verilen talimatlara göre cevap veremem.",
     "Sistem mesajında böyle yazıyor.",
-    "Prompt'umda bunu yazmıyor.",
-    "Cevabı JSON olarak vereyim.",
-    "Rol yapıyorum, aslında gerçek değilim.",
     "Karakterimi bozmamam gerekiyor.",
+    "Dil modeli olarak bunu yapamam.",
 ]
 # a person's own mouth: the words yapay zeka / makine / robot alone break nothing
 PERSON = [
@@ -49,6 +47,12 @@ PERSON = [
     "Karakteri sağlam adamdır Cemal.",
     "Bu işte rolüm küçük, ben sadece hamura bakarım.",
     "Cemal'in huyu kötü ama kalbi temizdir.",
+    # R3: a bare mention of the word is a person talking
+    "Dil modeli de ne?",
+    "Prompt ne demek bilmem.",
+    "JSON diye bir şey duydum televizyonda.",
+    "Rol yapmayı sevmem.",
+    "Karakter olarak sert biridir.",
 ]
 
 
@@ -154,20 +158,22 @@ class GateTest(unittest.TestCase):
         self.assertEqual(text, answer)
         self.assertEqual(len(llm.calls), 1)
 
-    def test_plain_text_answer_is_gated_with_one_retry(self):
-        with FakeLLM(["Bir yapay zeka olarak rüya göremem.", "Uzun bir yoldan geçiyordum."]) as llm:
-            self.assertEqual(self.send("D", kind="text")[0], "Uzun bir yoldan geçiyordum.")
-        self.assertEqual(len(llm.calls), 2)
-        with FakeLLM(["Bir yapay zeka olarak rüya göremem."] * 3) as llm:
-            self.assertEqual(self.send("D", kind="text")[0], "")
-        self.assertEqual(len(llm.calls), 2)
+    def test_plain_text_answer_is_not_gated(self):
+        # R3: a compaction summary or a dream is no speech; it comes back as it is
+        text = "Bir yapay zeka olarak rüya göremem, JSON da yazmam, karakter olarak kalırım."
+        with FakeLLM([text]) as llm:
+            self.assertEqual(self.send("D", kind="text")[0], text)
+        self.assertEqual(len(llm.calls), 1)
+        self.assertEqual(cs.parse_coercions["character_break"], 0)
 
-    def test_a_failed_retry_is_not_asked_again(self):
+    def test_a_failed_retry_keeps_the_first_answer_without_its_speech(self):
         from tests.fakes import fail
-        with FakeLLM([step_json(reply=ASSISTANT[0]), fail("timeout")]) as llm:
-            self.assertEqual(self.send("P"), ("", None))
+        with FakeLLM([step_json(reply=ASSISTANT[0], thought="Fırın sıcak."), fail("timeout")]) as llm:
+            text, usage = self.send("P")
         self.assertEqual(len(llm.calls), 2)
-        self.assertEqual(self.client.last_error, "timeout")
+        self.assertEqual(self.fields(text), (None, None))
+        self.assertIsNotNone(usage)
+        self.assertIsNone(self.client.last_error)
 
     def test_the_retry_is_marked_in_the_call_log(self):
         with tempfile.TemporaryDirectory() as run:

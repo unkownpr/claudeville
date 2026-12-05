@@ -7,12 +7,13 @@ import os
 import tempfile
 import unittest
 
-from persona import belief, emotions, recall
+from persona import belief, emotions, places, recall
 from persona.memory_structures.associative_memory import AssociativeMemory
 from persona.prompt_template import claude_structure as cs
 from persona.prompt_template import local_prompt as lp
 from tests.fakes import TownRun
 from tests.test_bellek import HASAN, ME, NOW, ago, event, new_memory
+from tests.test_kasaba_prompt import DATA
 from tests.test_llm_local_prompt import persona as lp_persona
 from tests.test_persona import make_persona
 
@@ -286,6 +287,8 @@ class OldLineTest(unittest.TestCase):
 class HearsayPromptTest(FreshMinds):
     def setUp(self):
         super().setUp()
+        self.addCleanup(places.set_active, None)  # the lines are for a town run (R3)
+        places.set_active(places.Registry(DATA))
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.mem = new_memory(f"{t.name}/m")
@@ -343,6 +346,11 @@ class HearsayPromptTest(FreshMinds):
 
 
 class RelationLinePromptTest(FreshMinds):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(places.set_active, None)  # the line is for a town run (R3)
+        places.set_active(places.Registry(DATA))
+
     def step(self, names=((HASAN, "bankta oturuyor"),), chatting=None):
         p = make_persona(ME)
         p.a_mem = None

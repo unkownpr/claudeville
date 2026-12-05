@@ -232,9 +232,7 @@ def memory_block(persona, budget_chars: int = MEMORY_MAX_CHARS, diary_line: str 
     if trace:
         sections.append("Önceki günler\n" + trace)
     # Today is above (SON ANLAR, SON KONUŞMALAR); what is older comes by the cues
-    todays = [n for n in recall.all_nodes(persona)
-              if today and getattr(getattr(n, "created", None), "date", lambda: None)() == today]
-    older = recall.pick(persona, recall_cues(persona), OLD_MEMORIES, skip=todays)
+    older = recall.pick(persona, recall_cues(persona), OLD_MEMORIES, skip_date=today)
     if older:
         lines = [_old_line(persona, n) for n in older]
         if any(getattr(n, "source", None) for n in older):

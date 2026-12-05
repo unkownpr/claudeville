@@ -32,13 +32,14 @@ def all_nodes(persona):
     return out
 
 
-def _words(text):
-    return set(_WORD.findall(fold(text)))
+def _words(folded):
+    """The words of a text that is already folded."""
+    return set(_WORD.findall(folded))
 
 
 def _blob(node):
     keys = getattr(node, "keywords", None)
-    keys = keys if isinstance(keys, (set, list, tuple)) else ()
+    keys = sorted(str(k) for k in keys) if isinstance(keys, (set, list, tuple)) else ()
     return " ".join(str(x) for x in (getattr(node, "subject", ""), getattr(node, "object", ""),
                                      getattr(node, "description", "")) + tuple(keys) if x)
 
@@ -49,28 +50,79 @@ def _first_line(node):
     return str(first[1]) if isinstance(first, (list, tuple)) and len(first) >= 2 else ""
 
 
-def content_key(node):
-    """What makes two nodes 'the same memory': the folded description, plus the first spoken
-    line for a talk (two talks with one person read alike in the description)."""
+def _content_key(node):
     text = " ".join(fold(getattr(node, "description", "") or "").split())
     return text + "|" + " ".join(fold(_first_line(node)).split())
 
 
-def _cue_hit(cue, folded_blob, words):
-    c = " ".join(fold(cue).split())
-    if len(c) < MIN_TOKEN:
-        return False
-    toks = _words(c)
+def _stamp(node):
+    keys = getattr(node, "keywords", None)
+    return (getattr(node, "description", None), getattr(node, "subject", None),
+            getattr(node, "object", None), _first_line(node),
+            len(keys) if isinstance(keys, (set, list, tuple)) else 0)
+
+
+def _prep(node):
+    """What a node is compared by, folded and split once and kept on the node as a plain
+    attribute (never saved): {"blob", "words", and lazily "key", "subject"}. The stamp is the raw
+    text it was made from, so a node whose text changed is prepared again."""
+    stamp = _stamp(node)
+    kept = getattr(node, "_recall_prep", None)
+    if kept is not None and kept["stamp"] == stamp:
+        return kept
+    blob = fold(_blob(node) + " " + _first_line(node))
+    kept = {"stamp": stamp, "blob": blob, "words": _words(blob)}
+    try:
+        node._recall_prep = kept
+    except AttributeError:  # a node type that takes no new attribute: prepared on every call
+        pass
+    return kept
+
+
+def content_key(node):
+    """What makes two nodes 'the same memory': the folded description, plus the first spoken
+    line for a talk (two talks with one person read alike in the description)."""
+    kept = _prep(node)
+    if "key" not in kept:
+        kept["key"] = _content_key(node)
+    return kept["key"]
+
+
+def subject_key(node):
+    """The node's subject, folded (kept on the node like content_key)."""
+    kept = _prep(node)
+    if "subject" not in kept:
+        kept["subject"] = fold(getattr(node, "subject", "") or "")
+    return kept["subject"]
+
+
+def _cues(cues):
+    """[(folded cue, its words)] of the cues that can match anything; folded once per call."""
+    out = []
+    for cue in cues:
+        if not cue:
+            continue
+        c = " ".join(fold(str(cue)).split())
+        if len(c) >= MIN_TOKEN:
+            out.append((c, _words(c)))
+    return out
+
+
+def _cue_hit(c, toks, folded_blob, words):
     if len(toks) <= LONG_CUE_WORDS:
         return c in folded_blob or any(len(t) >= MIN_TOKEN and t in words for t in toks)
     return len([t for t in toks if len(t) >= 5 and t in words]) >= 2
 
 
+def _count(node, prepared):
+    kept = _prep(node)
+    blob, words = kept["blob"], kept["words"]
+    return sum(1 for c, toks in prepared if _cue_hit(c, toks, blob, words))
+
+
 def matches(node, cues):
     """How many of the cues this node is about (0 when it has no text)."""
-    blob = fold(_blob(node) + " " + _first_line(node))
-    words = _words(blob)
-    return sum(1 for c in cues if c and _cue_hit(str(c), blob, words))
+    return _count(node, _cues(cues))
 
 
 def _closeness(created, now):
@@ -87,28 +139,40 @@ def _poignancy(node):
         return 0.5
 
 
-def score(persona, node, cues):
-    now = getattr(getattr(persona, "scratch", None), "curr_time", None)
-    rel = BASE_RELEVANCE + min(matches(node, cues), MAX_MATCHES) if cues else 1.0
+def _score(now, node, found, has_cues):
+    rel = BASE_RELEVANCE + min(found, MAX_MATCHES) if has_cues else 1.0
     return _closeness(getattr(node, "created", None), now) * _poignancy(node) * rel
 
 
-def pick(persona, cues, k, relevant_only=False, skip=()):
+def score(persona, node, cues):
+    now = getattr(getattr(persona, "scratch", None), "curr_time", None)
+    return _score(now, node, matches(node, cues) if cues else 0, bool(cues))
+
+
+def pick(persona, cues, k, relevant_only=False, skip=(), skip_date=None):
     """The (at most) k best memories for the cues, best first; the same content never twice.
 
-    relevant_only keeps only nodes that match a cue; skip is a collection of nodes to leave out.
-    Idle events and nodes without text are never recalled."""
+    relevant_only keeps only nodes that match a cue; skip is a collection of nodes to leave out;
+    skip_date leaves out every node created on that date (today's, already in the session).
+    One pass over the memory, every node matched once. Idle events and nodes without text are
+    never recalled."""
     cues = [c for c in cues or [] if isinstance(c, str) and c.strip()]
+    prepared = _cues(cues)
     skipped = {id(n) for n in skip}
+    now = getattr(getattr(persona, "scratch", None), "curr_time", None)
     ranked = []
     for n in all_nodes(persona):
         text = getattr(n, "description", None)
+        created = getattr(n, "created", None)
         if id(n) in skipped or not text or "is idle" in text:
             continue
-        if relevant_only and not matches(n, cues):
+        if skip_date is not None and isinstance(created, datetime.datetime) \
+                and created.date() == skip_date:
             continue
-        created = getattr(n, "created", None)
-        ranked.append((score(persona, n, cues),
+        found = _count(n, prepared) if prepared else 0
+        if relevant_only and not found:
+            continue
+        ranked.append((_score(now, n, found, bool(cues)),
                        created if isinstance(created, datetime.datetime) else datetime.datetime.min,
                        n))
     ranked.sort(key=lambda r: (r[0], r[1]), reverse=True)

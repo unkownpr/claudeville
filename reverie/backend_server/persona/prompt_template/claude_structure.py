@@ -238,10 +238,9 @@ CHARACTER_NUDGE = "\n\nCevabını bu kişinin kendi ağzından, günlük konuşm
 
 def answer_break(kind: str, text: str) -> str | None:
     """Why the spoken parts of a model answer break character, else None. Step: the talk line
-    and the visitor reply (the action label and the thoughts are not speech); text: the whole
-    answer. The diary is gated in diary.usable, with its own retries."""
-    if kind == "text":
-        return character.breaks(text)
+    and the visitor reply (the action label and the thoughts are not speech). Nothing else is
+    gated here: a compaction summary and a dream (kind "text") are no speech to anyone and may
+    say "JSON" or "karakter olarak" (R3), the diary is gated in diary.usable with its own retries."""
     if kind != "step":
         return None
     data, _ = _load_json_object(text or "", [])
@@ -1817,19 +1816,35 @@ RECALL_LINES = 3
 def _recall_lines(persona, names) -> list[str]:
     """'Aklına geldi: 3 gün önce: …' for what the memory holds about the people here or in
     the open talk (recall.pick, WP22): at most RECALL_LINES, only memories older than today
-    (today's are in the session already), none when nothing matches."""
+    (today's are in the session already), none when nothing matches.
+
+    Town runs only (the_ville's prompt stays byte for byte). The session keeps what it was
+    told: the same lines (and the hearsay note) are not written again at the next step; a
+    changed set, or a new session after a compaction or a dropped one, writes them again. The
+    stateless local provider carries its own context and writes them every time."""
+    if not _town_name():
+        return []
     s = persona.scratch
     now = getattr(s, "curr_time", None)
     cues = list(dict.fromkeys(n for n in [*names, getattr(s, "chatting_with", None)]
                               if isinstance(n, str) and n and n != persona.name))
     if not now or not cues:
+        persona._recall_shown = None  # nobody to remember: what comes next is a new set
         return []
-    todays = [n for n in recall.all_nodes(persona)
-              if getattr(getattr(n, "created", None), "date", lambda: None)() == now.date()]
-    picked = recall.pick(persona, cues, RECALL_LINES, relevant_only=True, skip=todays)
+    picked = recall.pick(persona, cues, RECALL_LINES, relevant_only=True,
+                         skip_date=now.date())
     lines = ["Aklına geldi: " + local_prompt._old_line(persona, n)[2:] for n in picked]
     if any(getattr(n, "source", None) for n in picked):
         lines.append(local_prompt.HEARSAY_NOTE)
+    if PROVIDER == "openai":
+        return lines
+    # The client table has no entry before the first call of a session: an entry that appears
+    # later is that session, one that is gone (dropped) means the next call starts a new one
+    session = _persona_clients.get(persona.name)
+    shown = getattr(persona, "_recall_shown", None)
+    persona._recall_shown = (session, tuple(lines))
+    if shown and shown[1] == tuple(lines) and (shown[0] is None or shown[0] is session):
+        return []
     return lines
 
 
@@ -1841,6 +1856,8 @@ def _relation_lines(persona, names) -> list[str]:
     (at most RELATION_PEOPLE; the partner first), in words from limbic's affection, trust and
     resentment: 'Hasan: yakınsın, sözüne güvenirsin / Kemal: aranız soğuk, …'. [] when they
     have no relationship with anyone named, or only a neutral one."""
+    if not _town_name():
+        return []
     s = persona.scratch
     me = getattr(persona, "name", None) or getattr(s, "name", None)
     people = [n for n in dict.fromkeys([getattr(s, "chatting_with", None), *names])
@@ -2447,9 +2464,17 @@ class UnifiedPersonaClient:
         why = None if reply.error else answer_break(kind, reply.text)
         if why:
             parse_coercions["character_break"] += 1
+            first = reply
             reply = await self._one_call(prompt + CHARACTER_NUDGE, timeout, kind, schema,
                                          broke=why)
-            if not reply.error and answer_break(kind, reply.text):
+            if reply.error:
+                # The retry failed (timeout ...): the first answer is valid but for its speech,
+                # so the step is kept with the speech dropped; the failed retry is counted in
+                # the call log and the outage streak, but it does not lose the step
+                reply = first
+                reply.text = drop_speech(kind, reply.text)
+                self.last_error = None
+            elif answer_break(kind, reply.text):
                 parse_coercions["character_break"] += 1
                 reply.text = drop_speech(kind, reply.text)
         if reply.error:
