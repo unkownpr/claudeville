@@ -1,0 +1,283 @@
+"""Pure prompt builders for the stateless local provider (WP11).
+
+No session, no init prompt, no compaction: every call carries its own system message
+(rules + identity + memory block) and the unchanged step/plan/text prompt as the user
+message. Nothing here calls a model or touches claude_structure at import time; WP13
+wires these into the call path.
+"""
+
+from __future__ import annotations
+
+import datetime
+from typing import Any
+
+from persona import needs
+
+RULES_MAX_CHARS = 3000
+MEMORY_MAX_CHARS = 3000
+CHARS_PER_TOKEN = 2.5  # fixed window arithmetic (plan, LOCAL PROMPT)
+WINDOW_MARGIN_TOKENS = 256
+KINDS = ("step", "plan", "text", "diary")
+
+_COMMON_RULES = """KURALLAR
+- Yalnızca Türkçe yaz ve düşün. Yabancı dilde cümle kurma.
+- Yalnızca istenen biçimde cevap ver. JSON isteniyorsa tek bir JSON nesnesi döndür; öncesine ve sonrasına açıklama, başlık ya da kod çiti ekleme.
+- Yer adlarını (mahalle, bina, oda, eşya) listede nasıl yazılıysa aynen kopyala. Listede olmayan bir yer yazma.
+- Kişi, yer, eşya ya da olay uydurma. Yalnızca sana verilen bilgiye, anılarına ve gördüklerine dayan.
+- Eylemlerini kısa ve somut anlat: ne yaptığını, nerede yaptığını bir üçüncü kişi gibi söyle.
+- Kendi durumunu (saat, para, ihtiyaçlar) ezbere sayma; yalnızca işe yarıyorsa an.
+- Yapay zeka ya da asistan gibi konuşma; sıradan bir kasaba sakini gibi davran."""
+
+_KIND_RULES = {
+    "step": """ŞU AN NE YAPACAĞINA KARAR VERİYORSUN
+- Cevabın, istenen alanları taşıyan tek bir JSON nesnesi olur.
+- Yaptığın iş sürüyorsa ve önemli bir şey değişmediyse "continuing": true yaz ve "action" alanını boş bırak.
+- Bir eylem yazıyorsan "description" üçüncü tekil kişiyle, şimdiki zamanda olur ("kahvaltı yapıyor"); asla "ben" deme.
+- Konuşmak istemiyorsan "wants_to_talk": false yaz. Yalnızca yakındaki kişilerle konuşabilirsin.
+- Karşındaki ziyaretçiye "visitor_reply" alanıyla, en çok iki cümleyle cevap ver; ona "social" ile konuşma.""",
+    "plan": """GÜNÜNÜ PLANLIYORSUN
+- Cevabın tek bir JSON nesnesi olur: uyanma saati, günün hedefleri ve süreleriyle program.
+- Program, kendi yaşamında gerçekten yapacağın somut işlerden oluşur; "çalışmak" gibi genel etiketler yazma.
+- Programın süreleri toplam 1440 dakika (24 saat) etmeli ve uykuyla başlamalı.""",
+    "text": """KISA BİR METİN YAZIYORSUN
+- Düz Türkçe metin yaz; JSON, madde işareti ya da başlık kullanma.
+- İstenenden uzun yazma; birkaç kısa cümle yeter.""",
+    "diary": """GÜNLÜK YAZIYORSUN
+- Düz Türkçe metin yaz; JSON, madde işareti ya da başlık kullanma.
+- Yalnızca gerçekten yaşadıklarını yaz; birinci tekil kişiyle, içten ve sade anlat.""",
+}
+
+
+def system_message(kind: str) -> str:
+    """Name-free rules: the same text for every resident of one call kind."""
+    if kind not in _KIND_RULES:
+        raise ValueError(f"unknown call kind: {kind!r}")
+    text = _COMMON_RULES + "\n\n" + _KIND_RULES[kind]
+    assert len(text) <= RULES_MAX_CHARS
+    return text
+
+
+def _s(value: Any) -> str:
+    return " ".join(str(value).split()) if value else ""
+
+
+def identity_block(persona) -> str:
+    """Who the resident is, from scratch: name, age, work, temperament, soul, home."""
+    sc = persona.scratch
+    job = getattr(sc, "job", None) or {}
+    temp = getattr(sc, "temperament", None) or {}
+    lines = ["KİMSİN", f"Adın: {_s(getattr(sc, 'name', None)) or 'bilinmiyor'}"]
+    if _s(getattr(sc, "age", None)):
+        lines.append(f"Yaşın: {_s(sc.age)}")
+    if _s(job.get("title")):
+        lines.append(f"Mesleğin: {_s(job['title'])}")
+    if job.get("owns"):
+        lines.append(f"Sahibi olduğun yer: {', '.join(str(x) for x in job['owns'])}")
+    for attr, label in (("innate", "Mizacın"), ("learned", "Geçmişin"),
+                        ("lifestyle", "Yaşam tarzın"), ("living_area", "Yaşadığın yer")):
+        if _s(getattr(sc, attr, None)):
+            lines.append(f"{label}: {_s(getattr(sc, attr))}")
+    for key, label in (("likes", "Sevdiklerin"), ("dislikes", "Sevmediklerin"),
+                       ("humor", "Espri anlayışın")):
+        if temp.get(key):
+            lines.append(f"{label}: {', '.join(str(x) for x in temp[key])}")
+    if _s(getattr(sc, "soul", None)):
+        lines.append(f"İç dünyan (özel, yüksek sesle söyleme): {_s(sc.soul)}")
+    return "\n".join(lines)
+
+
+def _clock(t) -> str:
+    return f"{t:%H:%M}" if isinstance(t, datetime.datetime) else ""
+
+
+def _now_section(persona) -> str:
+    sc = persona.scratch
+    lines = ["ŞU AN"]
+    clock = _clock(getattr(sc, "curr_time", None))
+    if clock:
+        lines.append(f"Saat: {clock}")
+    parts = (getattr(sc, "act_address", None) or "").split(":")
+    if len(parts) > 1 and parts[1]:
+        lines.append(f"Yer: {parts[1]}")
+    if _s(getattr(sc, "act_description", None)):
+        lines.append(f"Yaptığın: {_s(sc.act_description)}")
+    body = getattr(sc, "needs", None)
+    if body:
+        lines.append(f"Bedenin: {needs.describe(body)}")
+    money = getattr(sc, "money", None)
+    if isinstance(money, (int, float)):
+        lines.append(f"Paran: {round(money)} TL (rakamı söyleme)")
+    return "\n".join(lines)
+
+
+def _nodes(persona, attr: str) -> list:
+    nodes = getattr(getattr(persona, "a_mem", None), attr, None)
+    return list(nodes) if isinstance(nodes, list) else []
+
+
+def _moment_nodes(persona) -> list:
+    """Events and thoughts that are not idle noise, newest first."""
+    nodes = [n for n in _nodes(persona, "seq_event") + _nodes(persona, "seq_thought")
+             if getattr(n, "description", None) and "is idle" not in n.description]
+    nodes.sort(key=lambda n: getattr(n, "created", None) or datetime.datetime.min,
+               reverse=True)
+    return nodes
+
+
+def _talks_section(persona, count: int = 3, lines: int = 4) -> str:
+    out = []
+    for node in reversed(_nodes(persona, "seq_chat")[:count]):  # newest-first -> oldest-first
+        filling = getattr(node, "filling", None)
+        if not isinstance(filling, list) or not filling:
+            continue
+        who = getattr(node, "object", None) or "biri"
+        clock = _clock(getattr(node, "created", None))
+        out.append(f"[{clock}] {who} ile konuşma:" if clock else f"{who} ile konuşma:")
+        out += [f'  {e[0]}: "{e[1]}"' for e in filling[-lines:] if len(e) >= 2]
+    return "\n".join(["SON KONUŞMALAR"] + out) if out else ""
+
+
+def memory_block(persona, budget_chars: int = MEMORY_MAX_CHARS, diary_line: str = "") -> str:
+    """Priority-ordered memory from saved state; cut from the end when over budget.
+
+    Order: ŞU AN, DÜNKÜ GÜNLÜĞÜN (diary_line, WP21), SON ANLAR, SON KONUŞMALAR,
+    ESKİ ANILAR. Whatever does not fit is lost from the tail, so the oldest goes first.
+    """
+    if budget_chars <= 0:
+        return ""
+    sections = [_now_section(persona)]
+    if _s(diary_line):
+        sections.append("DÜNKÜ GÜNLÜĞÜN\n" + _s(diary_line))
+    sc = persona.scratch
+    today = getattr(getattr(sc, "curr_time", None), "date", lambda: None)()
+    nodes = _moment_nodes(persona)
+    recent = [n for n in nodes if today and getattr(n, "created", None)
+              and n.created.date() == today][:8]
+    if recent:
+        sections.append("SON ANLAR\n" + "\n".join(
+            f"[{_clock(n.created)}] {_s(n.description)}" for n in reversed(recent)))
+    talks = _talks_section(persona)
+    if talks:
+        sections.append(talks)
+    older = sorted((n for n in nodes if n not in recent),
+                   key=lambda n: getattr(n, "poignancy", 0) or 0, reverse=True)[:5]
+    if older:
+        sections.append("ESKİ ANILAR\n" + "\n".join(f"- {_s(n.description)}" for n in older))
+    text = "\n\n".join(sections)
+    if len(text) <= budget_chars:
+        return text
+    return text[:budget_chars - 1].rstrip() + "…"
+
+
+def build_messages(persona, kind: str, user_prompt: str, ctx_tokens: int, max_tokens: int,
+                   diary_line: str = "") -> list[dict] | None:
+    """[system = rules + identity + memory, user = prompt], or None when it cannot fit.
+
+    Window = (ctx - max_tokens - 256) x 2.5 chars. The memory block shrinks first;
+    None means rules + identity + user prompt alone overflow (caller: last_error='context').
+    """
+    window = int((ctx_tokens - max_tokens - WINDOW_MARGIN_TOKENS) * CHARS_PER_TOKEN)
+    rules, identity = system_message(kind), identity_block(persona)
+    sep = "\n\n"
+    fixed = len(rules) + len(sep) + len(identity) + len(user_prompt)
+    if window <= 0 or fixed > window:
+        return None
+    room = window - fixed - len(sep)
+    memory = memory_block(persona, min(MEMORY_MAX_CHARS, room), diary_line) if room > 0 else ""
+    system = sep.join(p for p in (rules, identity, memory) if p)
+    return [{"role": "system", "content": system}, {"role": "user", "content": user_prompt}]
+
+
+def _enum(base: dict, values) -> dict:
+    values = [v for v in dict.fromkeys(values) if v]
+    return {**base, "enum": values} if values else dict(base)
+
+
+def step_schema(valid_sectors, nearby_names) -> dict:
+    """JSON schema of a local step answer (field names as parse_step_response reads them)."""
+    names = [n for n in dict.fromkeys(nearby_names or []) if n]
+    target: dict = {"type": ["string", "null"]}
+    if names:
+        target["enum"] = names + [None]
+    return {
+        "type": "object",
+        "properties": {
+            "continuing": {"type": "boolean"},
+            "action": {
+                "type": "object",
+                "properties": {
+                    "description": {"type": "string"},
+                    "duration_minutes": {"type": "integer", "minimum": 1},
+                    "location": {
+                        "type": "object",
+                        "properties": {
+                            "sector": _enum({"type": "string"}, valid_sectors or []),
+                            "arena": {"type": "string"},
+                            "object": {"type": "string"},
+                        },
+                        "required": ["sector", "arena", "object"],
+                    },
+                    "emoji": {"type": "string"},
+                },
+                "required": ["description", "duration_minutes", "location", "emoji"],
+            },
+            "social": {
+                "type": "object",
+                "properties": {
+                    "wants_to_talk": {"type": "boolean"},
+                    "target": target,
+                    "conversation_line": {"type": ["string", "null"]},
+                },
+                "required": ["wants_to_talk"],
+            },
+            "thoughts": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"content": {"type": "string"},
+                                   "importance": {"type": "integer", "minimum": 1,
+                                                  "maximum": 10}},
+                    "required": ["content"],
+                },
+            },
+            "feelings": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "event": {"type": "string"},
+                        "summary": {"type": "string"},
+                        "valence": {"type": "number"},
+                        "intensity": {"type": "number"},
+                        "relevance": {"type": "number"},
+                        "agency": {"type": "string", "enum": ["self", "other", "circumstance"]},
+                        "target": {"type": ["string", "null"]},
+                    },
+                    "required": ["event", "summary"],
+                },
+            },
+            "visitor_reply": {"type": "string", "maxLength": 200},
+        },
+        "required": ["continuing", "social"],
+    }
+
+
+def plan_schema() -> dict:
+    """JSON schema of a local day plan (fields as parse_day_planning_response reads them)."""
+    return {
+        "type": "object",
+        "properties": {
+            "wake_up_hour": {"type": "integer", "minimum": 0, "maximum": 23},
+            "daily_goals": {"type": "array", "items": {"type": "string"}},
+            "schedule": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"activity": {"type": "string"},
+                                   "duration_minutes": {"type": "integer", "minimum": 1}},
+                    "required": ["activity", "duration_minutes"],
+                },
+            },
+        },
+        "required": ["wake_up_hour", "daily_goals", "schedule"],
+    }
