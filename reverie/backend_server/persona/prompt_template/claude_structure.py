@@ -35,7 +35,8 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
-from persona import emotions, money, needs, visitor
+from persona import emotions, money, needs, places, visitor
+from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
 
 if TYPE_CHECKING:
@@ -374,6 +375,7 @@ ORDER_WAIT = datetime.timedelta(minutes=10)
 SHOPPED_QUIET = datetime.timedelta(minutes=10)
 # What a compaction replays: the summary (capped), the day's ledger, the last 3 talks
 SUMMARY_MAX_CHARS = 6000
+DIARY_MAX_CHARS = 400  # yesterday's diary in a fresh session's memory
 # The date in Turkish in every prompt: on 13 February Isabella said the party on
 # 14 February was "not tomorrow" (the TIME line is English and has no "tomorrow").
 TR_MONTHS = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos",
@@ -569,6 +571,47 @@ async def _cleanup_all_clients():
 # ============================================================================
 # #####################[SECTION 4: PROMPT BUILDERS] ##########################
 # ============================================================================
+
+
+def _town_name() -> str:
+    """The active registry's town name, "" while no town registry is loaded (the_ville)."""
+    reg = places.active()
+    return reg.town if reg.town and reg.sectors else ""
+
+
+_WEEKDAYS = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
+
+# Said once per prompt kind when a town registry is active. Names the wrong state
+# ("a place not on the list") instead of banning places: a "don't go to X" sentence
+# once locked residents into three venues (AGENTS 2026-11-03).
+_COPY_NAMES_TR = ("Gidebileceğin yerlerin adını listedeki gibi, Türkçe harfleriyle "
+                  "aynen kopyala (çevirme, kısaltma); listede olmayan yer adı uydurma.")
+
+
+def _shift_text(shift) -> str:
+    if not isinstance(shift, dict):
+        return ""
+    days = [d for d in shift.get("days") or [] if isinstance(d, int) and 0 <= d <= 6]
+    when = "her gün" if len(days) == 7 else ", ".join(_WEEKDAYS[d] for d in days)
+    text = f"{shift.get('at', '')} {shift.get('from', '')}-{shift.get('to', '')}".strip()
+    return f"{text} ({when})" if when else text
+
+
+def _town_work_line(scratch) -> str:
+    """Turkish line naming the town and the resident's trade and shifts ("" without a town)."""
+    town = _town_name()
+    if not town:
+        return ""
+    job = getattr(scratch, "job", None) or {}
+    parts = [f"{town} kasabasında yaşıyorsun."]
+    if job.get("title"):
+        parts.append(f"Mesleğin: {job['title']}.")
+    if job.get("owns"):
+        parts.append(f"Sahibi olduğun yer: {', '.join(str(x) for x in job['owns'])}.")
+    shifts = [t for t in (_shift_text(x) for x in job.get("shifts") or []) if t]
+    if shifts:
+        parts.append(f"Vardiyaların: {'; '.join(shifts)}.")
+    return "KASABA VE İŞİN: " + " ".join(parts)
 
 
 def _humor(scratch) -> str:
@@ -814,6 +857,15 @@ def build_initial_prompt(
 {scratch.soul}
 """
 
+    town = _town_name()
+    town_label = town or "Smallville"
+    work_block = f"\n{_town_work_line(scratch)}" if town else ""
+    names_rule = (
+        "Keep \"event\" and every place name in English exactly as written on the town's\n"
+        "signs, because that is how those places are officially named."
+        if not town else
+        "Keep \"event\" in English. " + _COPY_NAMES_TR)
+
     # Memory context
     memory_section = ""
     if compaction_summary:
@@ -851,8 +903,14 @@ You wrote these memories a little while ago; what is around you now counts more.
 === RECENT MEMORIES ===
 {memories}
 """
+        diary = getattr(scratch, "diary_yesterday", "")
+        if isinstance(diary, str) and diary.strip():
+            memory_section += f"""
+=== Dünkü günlüğün ===
+{" ".join(diary.split())[:DIARY_MAX_CHARS]}
+"""
 
-    return f"""You are {name}, a {age}-year-old living in Smallville.
+    return f"""You are {name}, a {age}-year-old living in {town_label}.
 
 === WHO YOU ARE ===
 Core traits: {innate}
@@ -860,12 +918,12 @@ Background: {learned}
 Lifestyle: {lifestyle}
 Home: {living_area}
 Current focus: {currently}
-{_own_life_lines(scratch)}
+{_own_life_lines(scratch)}{work_block}
 {soul_section}
 === YOUR LIFE ===
 You are {name}, a real human being, and this is your one real life. You were born,
 you grew up, you have a family somewhere, a childhood full of memories, things you
-are proud of and things you regret. You live in a small town called Smallville.
+are proud of and things you regret. You live in a small town called {town_label}.
 Time passes; you cannot pause or rewind it. You interact with neighbors, keep your
 routines and decide for yourself how to spend your days.
 You have a body: you get hungry, tired and need the bathroom, you feel cold, aches
@@ -883,8 +941,7 @@ You live in a Turkish-speaking town. Speak and think in Turkish: write
 Write "description" in Turkish too (e.g. "kahvaltı yapıyor", "yatakta uyuyor"):
 a short label of what you are doing as someone watching you would say it -
 third person, present tense, never "I", and no amounts copied from your status.
-Keep "event" and every place name in English exactly as written on the town's
-signs, because that is how those places are officially named.
+{names_rule}
 {memory_section}
 === YOUR JOURNAL ===
 Each moment you will read what your senses tell you about your surroundings.
@@ -1501,7 +1558,7 @@ You're working but there are NO CUSTOMERS or people around right now.
 - It's quiet. Acknowledge the reality - don't pretend it's busy
 - Your thoughts should reflect the actual slow/quiet situation
 - Consider: organizing, cleaning, taking a break, reading, an errand or a short walk{_errand_text(persona)}
-- Smallville is small: the people you know are all there is. Don't go looking for
+- {_town_name() or 'Smallville'} is small: the people you know are all there is. Don't go looking for
   made-up regulars or customers who aren't there."""
     elif nearby_personas:
         decision_guidance = """
@@ -1521,6 +1578,9 @@ Time remaining: {int(remaining)} minutes
 Unless something important changed, use "continuing": true to keep doing what you're doing.
 Only set "continuing": false with a new action if you have a compelling reason to change."""
 
+    work_line = f"\n{_town_work_line(scratch)}" if _town_name() else ""
+    copy_rule = f"\n{_COPY_NAMES_TR}" if _town_name() else ""
+
     feel_now = _feel_now(persona, conversation_context, moment_asked=bool(moment))
     feel_now_section = f"\n\n=== FEELINGS NOW ===\n{feel_now}" if feel_now else ""
 
@@ -1535,7 +1595,7 @@ DATE: {date_str}
 CURRENT LOCATION: {where}
 CURRENT ACTIVITY: {current_action}{action_context}
 YOUR BODY: you feel {body_str}
-YOUR MONEY (keep the figures to yourself: never quote a price, a total or what someone paid; the till settles itself): {money_str}
+YOUR MONEY (keep the figures to yourself: never quote a price, a total or what someone paid; the till settles itself): {money_str}{work_line}
 {today_section}
 === HOW YOU FEEL INSIDE (let it colour you, never recite it) ===
 {feel_str}
@@ -1547,7 +1607,7 @@ YOUR MONEY (keep the figures to yourself: never quote a price, a total or what s
 {nearby_str}{in_sight_str}
 
 === ACCESSIBLE LOCATIONS ===
-{location_str}
+{location_str}{copy_rule}
 
 === YOUR SCHEDULE FOR TODAY ===
 {schedule_str}
@@ -1674,7 +1734,9 @@ def build_day_planning_prompt(persona: Persona, date_str: str) -> str:
     news = "".join(f"- {n}\n" for n in _town_news(scratch))
     news = f"\n=== NEWS IN TOWN (kasabada olanlar) ===\n{news}" if news else ""
 
-    return f"""You are {name}, a {age}-year-old real person living in Smallville.
+    town = _town_name()
+    work_block = f"\n{_town_work_line(scratch)}" if town else ""
+    return f"""You are {name}, a {age}-year-old real person living in {town or "Smallville"}.
 
 === WHO YOU ARE ===
 Core traits: {innate}
@@ -1682,7 +1744,7 @@ Background: {learned}
 Lifestyle: {lifestyle}
 Home: {living_area}
 Current focus: {currently}
-{_own_life_lines(scratch)}{soul}
+{_own_life_lines(scratch)}{work_block}{soul}
 
 === TODAY ===
 Today is {date_str}. Plan your day.
@@ -2047,7 +2109,11 @@ def parse_step_response(
 
         # Validate location (with fuzzy matching)
         if sector and sector not in valid_sectors:
-            closest = _fuzzy_match(sector, valid_sectors)
+            closest = _spelled_sector(sector, valid_sectors)
+            if closest:
+                _coerced(co, "sector_spelling")
+            else:
+                closest = _fuzzy_match(sector, valid_sectors)
             if closest:
                 sector = closest
             elif current_sector and current_sector in valid_sectors:
@@ -2138,6 +2204,24 @@ def parse_step_response(
                     result.schedule_update.append((str(item[0]), duration))
 
     return result
+
+
+def _spelled_sector(spoken: str, valid_sectors: list[str]) -> str | None:
+    """The one valid sector a Turkish spelling names: same name once folded (case, ı/i,
+    ş/s, ç/c, ğ/g, ö/o, ü/u), else one place alias of the registry. None while no town
+    registry is active, or when no sector or several sectors fit."""
+    reg = places.active()
+    if not reg.sectors:
+        return None
+    key = fold(spoken).strip()
+    for found in ([v for v in valid_sectors if fold(v) == key],
+                  [v for v in valid_sectors
+                   if key in {fold(a) for a in reg.aliases(v)}]):
+        if len(found) == 1:
+            return found[0]
+        if found:  # two sectors fit: stay put rather than guess
+            return None
+    return None
 
 
 def _fuzzy_match(target: str, options: list[str]) -> str | None:
