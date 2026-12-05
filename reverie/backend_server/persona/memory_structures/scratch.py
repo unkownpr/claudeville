@@ -10,7 +10,8 @@ import datetime
 import json
 import os
 
-from persona import needs
+from persona import needs, persist
+from utils.file_utils import atomic_write_json
 
 
 class Scratch:
@@ -266,6 +267,9 @@ class Scratch:
             self.act_path_set = scratch_load["act_path_set"]
             self.planned_path = scratch_load["planned_path"]
 
+            # Dynamic money/needs/appointment state; an old save has none.
+            persist.load_state(self, scratch_load.get("state"))
+
     def save(self, out_json):
         """
         Save persona's scratch.
@@ -346,8 +350,9 @@ class Scratch:
         scratch["act_path_set"] = self.act_path_set
         scratch["planned_path"] = self.planned_path
 
-        with open(out_json, "w") as outfile:
-            json.dump(scratch, outfile, indent=2)
+        scratch["state"] = persist.dump_state(self)
+
+        atomic_write_json(out_json, scratch, indent=2)
 
     def get_f_daily_schedule_index(self, advance=0):
         """

@@ -4,6 +4,9 @@ Description: CSV utility functions for reading maze data files.
 """
 
 import csv
+import json
+import os
+import tempfile
 
 
 def read_file_to_list(curr_file, header=False, strip_trail=True):
@@ -26,3 +29,27 @@ def read_file_to_list(curr_file, header=False, strip_trail=True):
     if header:
         return analysis_list[0], analysis_list[1:]
     return analysis_list
+
+
+def atomic_write_text(path, text):
+    """Write `text` to `path` so a crash never leaves a half-written file: temp file in
+    the same directory, flush + fsync, then os.replace. The old file stays until the swap."""
+    path = os.fspath(path)
+    directory = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix="." + os.path.basename(path) + ".",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def atomic_write_json(path, obj, indent=None):
+    """json.dumps first (a bad object never touches the file), then atomic_write_text."""
+    atomic_write_text(path, json.dumps(obj, indent=indent))

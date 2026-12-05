@@ -12,6 +12,8 @@ agents paper.
 import datetime
 import json
 
+from utils.file_utils import atomic_write_json
+
 
 class ConceptNode:
     def __init__(
@@ -176,14 +178,12 @@ class AssociativeMemory:
             r[node_id]["keywords"] = list(node.keywords)
             r[node_id]["filling"] = node.filling
 
-        with open(out_json + "/nodes.json", "w") as outfile:
-            json.dump(r, outfile)
+        atomic_write_json(out_json + "/nodes.json", r)
 
         r = dict()
         r["kw_strength_event"] = self.kw_strength_event
         r["kw_strength_thought"] = self.kw_strength_thought
-        with open(out_json + "/kw_strength.json", "w") as outfile:
-            json.dump(r, outfile)
+        atomic_write_json(out_json + "/kw_strength.json", r)
 
         # NOTE: embeddings.json is no longer saved
 
