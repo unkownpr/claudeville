@@ -117,10 +117,14 @@
 		May: "Mayıs", June: "Haziran", July: "Temmuz", August: "Ağustos",
 		September: "Eylül", October: "Ekim", November: "Kasım", December: "Aralık"};
 
-	// "February 13, 2023, 06:09:40" -> "13 Şubat 2023, 06:09"
+	const TR_MONTHS_SHORT = {January: "Oca", February: "Şub", March: "Mar", April: "Nis",
+		May: "May", June: "Haz", July: "Tem", August: "Ağu",
+		September: "Eyl", October: "Eki", November: "Kas", December: "Ara"};
+
+	// "February 13, 2023, 06:09:40" -> "13 Şub 06:09" (one short line in the bar)
 	function formatTimeTr(timeStr) {
 		const m = /^(\w+) (\d+), (\d+), (\d+:\d+)/.exec(timeStr || "");
-		return m ? `${m[2]} ${TR_MONTHS[m[1]] || m[1]} ${m[3]}, ${m[4]}` : timeStr;
+		return m ? `${m[2].padStart(2, "0")} ${TR_MONTHS_SHORT[m[1]] || m[1]} ${m[4].padStart(5, "0")}` : timeStr;
 	}
 
 	function updateDayNightCycle(timeStr) {
@@ -158,50 +162,25 @@
 
 	// "Çınarlı:Yılmazların evi:ana oda:kapı" -> "Yılmazların evi · ana oda": the world name
 	// (first part) and the object (last part) are dropped; the full address stays in the title.
+	// An arena that only repeats the sector's name is dropped too ("Fırın · Fırın" -> "Fırın").
+	function sameName(a, b) {
+		const x = a.toLocaleLowerCase("tr"), y = b.toLocaleLowerCase("tr");
+		// containment only for real names (a 2-letter "Ev" is not inside "çevre")
+		return x === y || (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x)));
+	}
+
 	function shortAddress(addr) {
 		const parts = String(addr || "").split(":").map(p => p.trim()).filter(Boolean);
-		if (parts.length >= 3) return parts[1] + " · " + parts[2];
+		if (parts.length >= 3) {
+			if (sameName(parts[1], parts[2])) return parts[1];
+			return parts[1] + " · " + parts[2];
+		}
 		if (parts.length === 2) return parts[1];
 		return parts[0] || "";
 	}
 
-	// Persona activity tracking for dynamic panel ordering
-	let personaLastActivity = {};  // { personaName: timestamp }
-
-	function updatePersonaActivity(personaNames) {
-		// Update activity timestamp for active personas
-		const now = Date.now();
-		for (const name of personaNames) {
-			personaLastActivity[name] = now;
-		}
-		reorderPersonaPanel();
-	}
-
-	function reorderPersonaPanel() {
-		const panelContent = document.querySelector('#persona-panel .panel-content');
-		if (!panelContent) return;
-
-		const cards = Array.from(panelContent.querySelectorAll('.persona-card'));
-		if (cards.length === 0) return;
-
-		// Sort cards by last activity (most recent first), then alphabetically for ties
-		cards.sort((a, b) => {
-			const nameA = a.getAttribute('data-persona-name');
-			const nameB = b.getAttribute('data-persona-name');
-			const activityA = personaLastActivity[nameA] || 0;
-			const activityB = personaLastActivity[nameB] || 0;
-
-			if (activityB !== activityA) {
-				return activityB - activityA;  // Most recent first
-			}
-			return nameA.localeCompare(nameB);  // Alphabetical fallback
-		});
-
-		// Reorder DOM elements
-		for (const card of cards) {
-			panelContent.appendChild(card);
-		}
-	}
+	// What the card shows about each resident, filled by startSegment: name -> {action, mood, money, address}
+	let personaView = {};
 
 	let curr_maze = "the_ville";
 	let tile_width = 32;
@@ -327,24 +306,41 @@
 		document.getElementById("start-choices").hidden = on;
 		const settingsEl = document.getElementById("start-settings");
 		if (settingsEl) settingsEl.hidden = on;
+		document.getElementById("start-hero").hidden = on;  // the big Başlat only before the start
 		document.getElementById("budget-panel").hidden = !on;
 		document.getElementById("start-button").textContent = on ? "Durdur" : "Başlat";
 		document.getElementById("start-button").classList.toggle("stop", on);
 		document.getElementById("start-button").classList.toggle("primary", !on);
 		if (on) refreshBudget();
-		// Gönder in the visitor card follows the started state (outside_script)
+		// Gönder in the card follows the started state (outside_script)
 		if (typeof syncSendState === "function") syncSendState();
 	}
 
 	function showStartMessage(text) {
 		document.getElementById("start-message").textContent = text;
+		document.getElementById("hero-message").textContent = text;
 	}
+
+	// The hero's set picker mirrors the popover's (the popover's select stays the one the form reads)
+	(function initHero() {
+		const base = document.getElementById("start-base");
+		const hero = document.getElementById("hero-base");
+		for (const o of base.options) hero.appendChild(o.cloneNode(true));
+		hero.value = base.value;
+		hero.addEventListener("change", function() { base.value = hero.value; });
+		base.addEventListener("change", function() { hero.value = base.value; });
+		document.getElementById("hero-start").addEventListener("click", function() {
+			document.getElementById("start-form").requestSubmit();
+		});
+	})();
 
 	document.getElementById("start-form").addEventListener("submit", async function(e) {
 		e.preventDefault();
 		const stopping = webStarted;
 		const button = document.getElementById("start-button");
+		const heroButton = document.getElementById("hero-start");
 		button.disabled = true;
+		heroButton.disabled = true;
 		showStartMessage("");
 		const body = {};
 		if (!stopping) {
@@ -385,6 +381,7 @@
 			showStartMessage("Sunucuya ulaşılamadı.");
 		}
 		button.disabled = false;
+		heroButton.disabled = false;
 	});
 
 	// ==========================================================================
@@ -480,6 +477,7 @@
 	// simulating green, ready neutral, waiting (model) yellow, paused red.
 	let simStatusLast = { text: "Hazır", simulating: false };
 	let modelHealth = "";  // "" | "waiting" | "down", from the feed stats (outside_script)
+	let modelNote = "";
 
 	function simStatusView(text, simulating, health) {
 		const t = String(text || "");
@@ -499,8 +497,18 @@
 		if (textEl) textEl.textContent = label;
 		if (statusEl) {
 			statusEl.dataset.state = state;
-			statusEl.title = simStatusLast.text;  // the full sentence on hover
+			statusEl.title = label;  // the dot's word on hover
 			statusEl.classList.toggle('simulating', state === "simulating");
+		}
+		// One line under the bar when the model is down / unreachable (or the spend limit hit)
+		let note = "";
+		// (requests merely waiting only turn the dot yellow)
+		if (modelHealth === "down") note = modelNote || "Model ulaşılamıyor";
+		else if (/^Bütçe doldu|model yanıt vermiyor/.test(simStatusLast.text)) note = simStatusLast.text;
+		const strip = document.getElementById('status-strip');
+		if (strip) {
+			strip.textContent = note;
+			strip.hidden = !note;
 		}
 	}
 
@@ -509,9 +517,11 @@
 		renderSimStatus();
 	}
 
-	function setModelHealth(health) {
-		if (health === modelHealth) return;
+	// note: the local model's sentence for the line under the bar (outside_script)
+	function setModelHealth(health, note) {
+		if (health === modelHealth && (note || "") === modelNote) return;
 		modelHealth = health;
+		modelNote = note || "";
 		renderSimStatus();
 	}
 
@@ -666,11 +676,15 @@
 
 	// Asleep (or lying down to rest) on a bed tile: "uyu"/"uzan" or a sleep
 	// emoji; waking up ("uyan", "kalk") stands up again.
-	function bedPoseFor(data) {
+	// Asleep or lying down (the map label gets a 💤 for it)
+	function isSleepy(data) {
 		const action = String(data.description || "").split("@")[0];
-		const sleepy = SLEEP_EMOJI.test(data.pronunciatio || "") ||
+		return SLEEP_EMOJI.test(data.pronunciatio || "") ||
 			(/uyu|uzan/i.test(action) && !/kalk|uyan/i.test(action));
-		return sleepy ? bedPoses[data.movement[0] + "," + data.movement[1]] || null : null;
+	}
+
+	function bedPoseFor(data) {
+		return isSleepy(data) ? bedPoses[data.movement[0] + "," + data.movement[1]] || null : null;
 	}
 
 	// Seated on the seat object on (or next to) the tile: the step's object,
@@ -838,9 +852,16 @@
 			if (shownLines.has(key)) continue;
 			shownLines.add(key);
 			if (shownLines.size > 500) shownLines = new Set([...shownLines].slice(-200));
-			if (!personas[speaker] || !line) continue;  // visitor lines: chat panel only
-			const convo = [speaker, (movement.persona[speaker] || {}).chatting_with || name].sort().join("|");
+			if (!personas[speaker] || !line) continue;  // visitor lines: the card's Konuş only
+			const partner = (movement.persona[speaker] || {}).chatting_with || name;
+			const convo = [speaker, partner].sort().join("|");
 			showBubble(speaker, line, convo);
+			// the card's Konuş keeps the last lines of each resident; a new conversation dots both chips
+			if (typeof addTalkLine === "function") {
+				addTalkLine(speaker, speaker, line, "theirs");
+				if (partner !== speaker && personas[partner]) addTalkLine(partner, speaker, line, "theirs");
+			}
+			if (chat.length === 1) { markChipNew(speaker, true); markChipNew(partner, true); }
 			showCaption(speaker, line);
 			need = Math.max(need, readMs(speechBubbles[speaker].text));
 		}
@@ -911,11 +932,13 @@
 		for (const name in personas) setIdle(name, allowGlance);
 	}
 
-	// A fetched step becomes the walk goal; panels and chat update when it is shown.
+	// A fetched step becomes the walk goal; the chips, the card and the labels update when it is shown.
 	function startSegment(movement) {
 		segment = { movement, t: 0, spent: 0, minDur: 0 };
 		const currTime = movement["meta"]["curr_time"];
-		document.getElementById("game-time-content").textContent = formatTimeTr(currTime);
+		const clock = formatTimeTr(currTime);
+		document.getElementById("game-time-content").textContent = clock;
+		document.getElementById("video-clock").textContent = clock;
 		updateDayNightCycle(currTime);
 
 		for (const curr_persona_name in personas) {
@@ -949,24 +972,27 @@
 			const actionText = description_content.split("@")[0].trim();
 			actionEl.textContent = actionText;
 			actionEl.title = actionText;
-			const cardEl = document.getElementById("card__" + curr_persona_name_os);
-			if (cardEl && actionText) cardEl.classList.add("has-data");
-			// video mode: the followed / selected resident's new action is the caption
+			const chipEl = document.getElementById("chip__" + curr_persona_name_os);
+			if (chipEl && actionText) chipEl.classList.add("has-data");
+			// video mode: the selected resident's new action is the caption; with nobody
+			// selected the newest changed action of anyone is
 			if (actionText && lastActionText[curr_persona_name] !== actionText) {
 				lastActionText[curr_persona_name] = actionText;
-				if (curr_persona_name === selectedPersona) showCaption(curr_persona_name, actionText);
+				if (!selectedPersona || curr_persona_name === selectedPersona) showCaption(curr_persona_name, actionText);
 			}
+			const view = personaView[curr_persona_name] || (personaView[curr_persona_name] = {});
+			view.action = actionText;
+			if (personaData["mood"]) view.mood = personaData["mood"];
+			if (personaData["money"] !== undefined) view.money = personaData["money"];
+			view.address = (description_content.split("@")[1] ?? "").trim();
 			const moodEl = document.getElementById("mood__" + curr_persona_name_os);
-			const moodText = personaData["mood"];
-			if (moodEl && moodText) moodEl.textContent = moodText;
-			const moneyEl = document.getElementById("money__" + curr_persona_name_os);
-			const moneyVal = personaData["money"];
-			if (moneyEl && moneyVal !== undefined) moneyEl.textContent = moneyVal + " TL";
-			const placeEl = document.getElementById("target_address__" + curr_persona_name_os);
-			const fullAddress = (description_content.split("@")[1] ?? "").trim();
-			placeEl.textContent = fullAddress ? "📍 " + shortAddress(fullAddress) : "";
-			placeEl.title = fullAddress;
+			if (moodEl && view.mood) {
+				moodEl.textContent = firstGrapheme(view.mood);  // the chip keeps only the emoji
+				moodEl.title = view.mood;
+			}
+			setNameLabelSleep(nameLabels[curr_persona_name], isSleepy(personaData));
 		}
+		if (selectedPersona) renderCard();
 
 		// Two on one tile: the later ones (by name) step a little to the side
 		const byTile = {};
@@ -978,15 +1004,10 @@
 		}
 
 		displayedStep++;
-		updateChatPopup(movement);
 		// A new line holds the step until it can be read (not while skipping)
 		const readNeed = showNewChatLines(movement);
 		if (!isSkipping) segment.minDur = readNeed;
 		const hadNewAction = movement.meta && movement.meta.had_new_action;
-		if (hadNewAction) {
-			const activePersonas = movement.meta?.active_personas || [];
-			if (activePersonas.length > 0) updatePersonaActivity(activePersonas);
-		}
 		// During skip mode, stop (and pause) at the first step with an LLM action
 		if (isSkipping && hadNewAction) handleSkipActionFound(movement);
 	}
@@ -1115,26 +1136,44 @@
 
 	// Name label: dark pill (container = pill graphics + text), 1.6x the old 10 px.
 	// Text resolution 4 keeps it sharp at the 3x camera zoom (the game is pixelArt).
+	// Always on, one style; the selected resident's is highlighted, a sleeper's ends in 💤.
 	const NAME_FONT = "bold 16px sans-serif";
 	function makeNameLabel(scene, name) {
 		const text = scene.add.text(0, 0, name.split(" ")[0], {
 			font: NAME_FONT, color: "#ffffff", resolution: 4
 		}).setOrigin(0.5, 0.5);
-		let w = Math.ceil(text.width) + 14, h = Math.ceil(text.height) + 4;
-		w += w % 2;   // whole pixels: no half-pixel blur under roundPixels
-		h += h % 2;
-		text.setPosition(0, h / 2);
 		const pill = scene.add.graphics();
 		const box = scene.add.container(0, 0, [pill, text]).setDepth(LABEL_DEPTH);
 		box.pill = pill;
-		box.pillSize = { w, h };
+		box.text = text;
+		box.baseName = name.split(" ")[0];
+		box.selected = false;
+		sizeNameLabel(box);
 		paintNameLabel(box, false);
 		return box;
+	}
+
+	// Pill size follows the text (whole pixels: no half-pixel blur under roundPixels)
+	function sizeNameLabel(box) {
+		let w = Math.ceil(box.text.width) + 14, h = Math.ceil(box.text.height) + 4;
+		w += w % 2;
+		h += h % 2;
+		box.text.setPosition(0, h / 2);
+		box.pillSize = { w, h };
+	}
+
+	function setNameLabelSleep(box, asleep) {
+		if (!box || box.asleep === asleep) return;
+		box.asleep = asleep;
+		box.text.setText(box.baseName + (asleep ? " 💤" : ""));
+		sizeNameLabel(box);
+		paintNameLabel(box, box.selected);
 	}
 
 	// Selected resident: lighter green pill with an outline
 	function paintNameLabel(box, selected) {
 		if (!box || !box.pill) return;
+		box.selected = selected;
 		const { w, h } = box.pillSize;
 		box.pill.clear();
 		box.pill.fillStyle(selected ? 0x1d4d2b : 0x14141e, selected ? 0.95 : 0.82);
@@ -1143,6 +1182,24 @@
 			box.pill.lineStyle(2, 0x7dd87d, 1);
 			box.pill.strokeRoundedRect(-w / 2, 0, w, h, h / 2);
 		}
+	}
+
+	// The resident whose sprite or name label is under a world point (nearest feet when several)
+	function personaAtPoint(wx, wy) {
+		let best = null, bestD = Infinity;
+		for (const name in personas) {
+			const s = personas[name], label = nameLabels[name];
+			const inSprite = wx >= s.x - 16 && wx <= s.x + 16 && wy >= s.y - 36 && wy <= s.y + 2;
+			let inLabel = false;
+			if (label && label.pillSize) {
+				const { w, h } = label.pillSize;
+				inLabel = wx >= label.x - w / 2 && wx <= label.x + w / 2 && wy >= label.y && wy <= label.y + h;
+			}
+			if (!inSprite && !inLabel) continue;
+			const d = Math.hypot(wx - s.x, wy - s.y);
+			if (d < bestD) { best = name; bestD = d; }
+		}
+		return best;
 	}
 
 	function create() {
@@ -1226,8 +1283,13 @@
 	    }
 	  });
 
+	  // A still release (a click, not a drag) on a sprite or its name label selects the resident
 	  this.input.on('pointerup', function(pointer) {
+	    const wasDown = isDragging;
 	    isDragging = false;
+	    if (!wasDown || pointer.button !== 0 || pointer.getDistance() >= 5) return;
+	    const hit = personaAtPoint(pointer.worldX, pointer.worldY);
+	    if (hit) selectPersona(hit);
 	  });
 
 	  // Mouse wheel zoom
@@ -1367,17 +1429,26 @@
 
 	let lastFrameTime = null;
 
-	// A followed persona sits in the free band between the control bar and the
-	// chat popup (when open), a bit low so its speech bubble fits above it.
+	// A followed persona sits in the free area: between the bar (and its status line) and
+	// the strip, and left of the card when one is open. A bit low so its bubble fits above.
 	function updateFollowOffset() {
 		if (!mainCamera || !mainCamera._follow) return;
-		const H = mainCamera.height;
-		const bar = document.getElementById("control-bar");
-		const pop = document.getElementById("chat-popup");
-		const top = bar ? bar.getBoundingClientRect().bottom : 0;
-		const bottom = pop && !pop.classList.contains("hidden") ? pop.getBoundingClientRect().top : H;
-		const want = bottom - top >= 120 ? top + 0.6 * (bottom - top) : H / 2;
-		mainCamera.followOffset.set(0, tile_width / 2 + (want - H / 2) / mainCamera.zoom);
+		const W = mainCamera.width, H = mainCamera.height;
+		const rect = id => {
+			const el = document.getElementById(id);
+			return el && !el.hidden && el.getBoundingClientRect().height > 0 ? el.getBoundingClientRect() : null;
+		};
+		const bar = rect("control-bar"), note = rect("status-strip"), strip = rect("bottom-strip");
+		const top = Math.max(bar ? bar.bottom : 0, note ? note.bottom : 0);
+		const bottom = strip ? strip.top : H;
+		const cardEl = document.getElementById("side-card");
+		const card = cardEl && cardEl.classList.contains("open") ? cardEl.getBoundingClientRect() : null;
+		const right = card ? card.left - 8 : W;
+		const wantY = bottom - top >= 120 ? top + 0.6 * (bottom - top) : H / 2;
+		const wantX = right >= 160 ? right / 2 : W / 2;
+		mainCamera.followOffset.set(
+			(wantX - W / 2) / mainCamera.zoom,
+			tile_width / 2 + (wantY - H / 2) / mainCamera.zoom);
 	}
 
 	function update(time, delta) {
@@ -1473,13 +1544,6 @@
 		isPaused = false;
 		isSkipping = false;
 		updateButtonStates();
-		// Fade out any "new" message highlights when resuming playback
-		document.querySelectorAll('.chat-bubble.new').forEach(bubble => {
-			bubble.classList.add('fading');
-			setTimeout(() => {
-				bubble.classList.remove('new', 'fading');
-			}, 1500);
-		});
 	});
 
 	// Pause button
@@ -1503,6 +1567,8 @@
 		if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
 		// Ignore if menu is open
 		if (isMenuOpen()) return;
+		// Strip chips, the card and the popover use Space themselves (select / press)
+		if (e.target.closest && e.target.closest('#bottom-strip, #side-card, #settings-pop, #start-hero')) return;
 
 		if (e.code === "Space") {
 			e.preventDefault();  // Prevent page scroll and slider interaction
@@ -1528,61 +1594,153 @@
 	});
 
 	// ==========================================================================
-	// Panel Controls
+	// Selection: chips in the strip, the one card, the settings popover
 	// ==========================================================================
 
-	// Toggle panel collapse
-	document.getElementById('toggle-panel').addEventListener('click', function() {
-		const panel = document.getElementById('persona-panel');
-		panel.classList.toggle('collapsed');
-	});
-
-	// Camera follow: clicking a persona card follows that persona until the
-	// map is dragged (or another pan takes over).
+	// Camera follow: selecting a resident follows them until the map is dragged
 	function stopFollowing() {
 		if (mainCamera) mainCamera.stopFollow();
-		document.querySelectorAll('.persona-card.following').forEach(c => c.classList.remove('following'));
 	}
 
-	// Selected resident: card highlight, map label highlight, and the left panel's
-	// visitor and diary pickers point at them.
+	// Selected resident (or null); cardMode is "person" | "visitor" | null (card closed)
 	let selectedPersona = null;
-	function selectPersona(name) {
-		selectedPersona = name;
-		document.querySelectorAll('.persona-card').forEach(function(c) {
-			const on = c.getAttribute('data-persona-name') === name;
+	let cardMode = null;
+
+	const chipOf = name => document.getElementById('chip__' + String(name).replace(/ /g, '_'));
+
+	// A small dot on a chip: a new conversation or a reply nobody has looked at yet
+	function markChipNew(name, on) {
+		const chip = name && chipOf(name);
+		if (chip) chip.classList.toggle('chip-has-new', on);
+	}
+
+	// Fill the card header for the current selection (text only)
+	function renderCard() {
+		const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; return el; };
+		if (cardMode === 'visitor') {
+			set('sel-name', 'Ziyaretçi');
+			set('sel-action', 'Cüzdan: ' + document.getElementById('outside-wallet').textContent);
+			return;
+		}
+		if (cardMode !== 'person' || !selectedPersona) return;
+		const v = personaView[selectedPersona] || {};
+		set('sel-name', selectedPersona);
+		set('sel-action', v.action || '');
+		set('sel-mood', v.mood || '');
+		set('sel-money', v.money !== undefined ? v.money + ' TL' : '');
+		const placeEl = set('sel-place', '');
+		placeEl.textContent = v.address ? "📍 " + shortAddress(v.address) : "";
+		placeEl.title = v.address;
+	}
+
+	function openCard(mode) {
+		cardMode = mode;
+		const card = document.getElementById('side-card');
+		card.dataset.mode = mode;
+		card.classList.add('open');
+		closeSettings();
+		renderCard();
+	}
+
+	function paintChips() {
+		document.querySelectorAll('.persona-chip').forEach(function(c) {
+			const on = c.getAttribute('data-persona-name') === selectedPersona;
 			c.classList.toggle('selected', on);
 			c.setAttribute('aria-pressed', String(on));
 		});
-		for (const id of ['outside-name', 'diary-name']) {
-			const sel = document.getElementById(id);
-			if (!sel || !Array.from(sel.options).some(o => o.value === name)) continue;
-			sel.value = name;
-			if (id === 'diary-name') sel.dispatchEvent(new Event('change'));  // loads that diary
-		}
-		for (const n in nameLabels) paintNameLabel(nameLabels[n], n === name);
+		const v = document.getElementById('visitor-chip');
+		v.classList.toggle('selected', cardMode === 'visitor');
+		v.setAttribute('aria-pressed', String(cardMode === 'visitor'));
+		for (const n in nameLabels) paintNameLabel(nameLabels[n], n === selectedPersona);
 	}
 
-	function focusPersona(card) {
-		const personaName = card.getAttribute('data-persona-name');
-		if (!personaName || !personas[personaName] || !mainCamera) return;
+	function selectPersona(name) {
+		if (!name || !personas[name] || !mainCamera) return;
+		selectedPersona = name;
 		stopFollowing();
-		mainCamera.startFollow(personas[personaName], true, 0.1, 0.1, 0, tile_width / 2);
-		card.classList.add('following');
-		selectPersona(personaName);
+		mainCamera.startFollow(personas[name], true, 0.1, 0.1, 0, tile_width / 2);
+		markChipNew(name, false);
+		openCard('person');
+		syncCard('person', name);  // outside_script: tabs, Konuş lines, diary
+		for (const n in nameLabels) paintNameLabel(nameLabels[n], n === name);
+		paintChips();
+		const chip = chipOf(name);
+		if (chip && chip.scrollIntoView) chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 	}
 
-	document.querySelectorAll('.persona-card').forEach(function(card) {
-		card.addEventListener('click', function() { focusPersona(this); });
-		card.addEventListener('keydown', function(e) {
-			if (e.key === 'Enter') { e.preventDefault(); focusPersona(this); }
-		});
+	function selectVisitor() {
+		if (cardMode === 'visitor') { closeCard(); return; }
+		selectedPersona = null;
+		stopFollowing();
+		openCard('visitor');
+		syncCard('visitor');
+		paintChips();
+	}
+
+	function closeCard() {
+		if (!cardMode) return;
+		selectedPersona = null;
+		cardMode = null;
+		stopFollowing();
+		const card = document.getElementById('side-card');
+		card.classList.remove('open');
+		card.dataset.mode = '';
+		if (card.contains(document.activeElement)) document.activeElement.blur();  // focus must not stay in a closed card
+		if (typeof syncCard === 'function') syncCard(null);
+		paintChips();
+	}
+
+	// Space and Enter select, like a click (the global Space hotkey leaves the strip alone)
+	function onChipKey(e, act) {
+		if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); }
+	}
+
+	document.querySelectorAll('.persona-chip').forEach(function(chip) {
+		const act = () => selectPersona(chip.getAttribute('data-persona-name'));
+		chip.addEventListener('click', act);
+		chip.addEventListener('keydown', function(e) { onChipKey(e, act); });
+	});
+	(function() {
+		const v = document.getElementById('visitor-chip');
+		v.addEventListener('click', selectVisitor);
+		v.addEventListener('keydown', function(e) { onChipKey(e, selectVisitor); });
+	})();
+	document.getElementById('card-close').addEventListener('click', closeCard);
+
+	// Settings popover (⚙): opens under the bar, closes on a click outside or Esc
+	function closeSettings() {
+		const pop = document.getElementById('settings-pop');
+		if (!pop.classList.contains('open')) return false;
+		pop.classList.remove('open');
+		document.getElementById('settings_button').setAttribute('aria-expanded', 'false');
+		if (pop.contains(document.activeElement)) document.activeElement.blur();
+		return true;
+	}
+
+	// Right edge under the ⚙ button, wherever the centred bar ends
+	function placeSettings() {
+		const pop = document.getElementById('settings-pop');
+		const r = document.getElementById('settings_button').getBoundingClientRect();
+		pop.style.top = (r.bottom + 10) + 'px';
+		pop.style.right = Math.max(16, window.innerWidth - r.right) + 'px';
+	}
+
+	document.getElementById('settings_button').addEventListener('click', function(e) {
+		e.stopPropagation();
+		if (closeSettings()) return;
+		placeSettings();
+		document.getElementById('settings-pop').classList.add('open');
+		this.setAttribute('aria-expanded', 'true');
+	});
+	window.addEventListener('resize', placeSettings);
+	document.addEventListener('click', function(e) {
+		if (!e.target.closest('#settings-pop, #settings_button')) closeSettings();
 	});
 
 	// ==========================================================================
-	// Video mode: V or the 🎬 button. Both panels slide off, the map is all there is;
-	// a title badge sits top left and the newest conversation / feed line shows as
-	// a one-line caption for CAPTION_MS. Not remembered (always off after a reload).
+	// Video mode: V or the 🎬 button (in ⚙). Bar, strip, card and popover go, the map is all
+	// there is; a title + clock badge sits top left and the newest conversation / feed /
+	// action line shows as a one-line caption for CAPTION_MS. Not remembered (off after a reload).
 	// ==========================================================================
 	const CAPTION_MS = 6000;
 	let videoMode = false;
@@ -1594,9 +1752,10 @@
 		const btn = document.getElementById('video_button');
 		if (btn) btn.setAttribute('aria-pressed', String(on));
 		if (on && document.activeElement && document.activeElement.closest &&
-				document.activeElement.closest('#player-panel, #persona-panel')) {
-			document.activeElement.blur();  // focus must not stay in a hidden panel
+				document.activeElement.closest('#settings-pop, #side-card, #bottom-strip')) {
+			document.activeElement.blur();  // focus must not stay in a hidden surface
 		}
+		if (on) closeSettings();
 		if (!on) hideCaption();
 	}
 
@@ -1632,274 +1791,6 @@
 
 	// Initialize button states
 	updateButtonStates();
-
-	// ==========================================================================
-	// Chat Popup System
-	// ==========================================================================
-
-	// Track conversations by group
-	let conversations = {};  // {convoId: {participants: Set, lines: [], location: {x, y}}}
-	let activeConvoId = null;
-	let lastConvoActivity = 0;  // For fade-out timer
-	let chatMinimized = false;
-	let displayedMessageKeys = [];  // Keys of the bubbles shown, in transcript order
-	let previousConvoIds = [];  // Track previous conversation tabs for highlighting
-
-	function updateChatPopup(movements) {
-		const chatPopup = document.getElementById('chat-popup');
-		if (!chatPopup || !movements || !movements.persona) return;
-
-		// Use backend's authoritative conversation groups if available
-		const backendConvos = movements.meta?.conversations || {};
-
-		// A persona's chat is the transcript of its own current conversation
-		// (the backend copies a group's full transcript to every participant).
-		const chatOf = name => {
-			const data = movements.persona[name];
-			return data && data.chat && data.chat.length > 0 ? data.chat : null;
-		};
-		const locationOf = name => {
-			const data = movements.persona[name];
-			return data ? { x: data.movement[0], y: data.movement[1] } : null;
-		};
-		const toLines = chat => chat.map(([speaker, line]) => ({ speaker, line }));
-
-		// Build conversation objects using backend's participant list; each
-		// group shows only its participants' transcript at their location.
-		let activeConvos = {};
-		const grouped = new Set();
-		for (const [groupId, groupInfo] of Object.entries(backendConvos)) {
-			if (groupInfo.participants && groupInfo.participants.length > 0) {
-				groupInfo.participants.forEach(n => grouped.add(n));
-				let source = groupInfo.participants.find(n => movements.persona[n]);
-				for (const n of groupInfo.participants) {
-					const chat = chatOf(n);
-					if (chat && (!chatOf(source) || chat.length > chatOf(source).length)) source = n;
-				}
-				activeConvos[groupId] = {
-					participants: new Set(groupInfo.participants),
-					lines: chatOf(source) ? toLines(chatOf(source)) : [],
-					location: locationOf(source) || { x: 0, y: 0 }
-				};
-			}
-		}
-
-		// Personas talking outside any backend group (e.g. just saying
-		// something): one tab per distinct transcript; a transcript that is a
-		// prefix of another one (partner not synced yet) joins the longer one.
-		const loose = Object.keys(movements.persona)
-			.filter(n => !grouped.has(n) && chatOf(n))
-			.sort((a, b) => chatOf(b).length - chatOf(a).length);
-		const clusters = [];
-		for (const name of loose) {
-			const chat = chatOf(name);
-			const owner = clusters.find(c => chat.every((l, i) =>
-				c.chat[i] && c.chat[i][0] === l[0] && c.chat[i][1] === l[1]));
-			if (!owner) clusters.push({ chat, source: name });
-		}
-		for (const { chat, source } of clusters) {
-			const speakers = new Set(chat.map(([speaker]) => speaker));
-			let convoId = [...speakers].sort().join('_');
-			while (activeConvos[convoId]) convoId += '+';
-			activeConvos[convoId] = {
-				participants: speakers,
-				lines: toLines(chat),
-				location: locationOf(source)
-			};
-		}
-
-		// Update stored conversations
-		conversations = activeConvos;
-		const convoIds = Object.keys(conversations);
-
-		if (convoIds.length === 0) {
-			// Start fade timer if no activity
-			if (Date.now() - lastConvoActivity > 5000) {
-				chatPopup.classList.add('hidden');
-				// Clear displayed messages when chat hides (for fresh start next time)
-				displayedMessageKeys = [];
-				previousConvoIds = [];
-			}
-			return;
-		}
-
-		lastConvoActivity = Date.now();
-		chatPopup.classList.remove('hidden');
-
-		// Auto-select closest conversation to camera if none selected or current is gone
-		if (!activeConvoId || !conversations[activeConvoId]) {
-			activeConvoId = findClosestConversation();
-		}
-
-		// Update tabs
-		updateConversationTabs(convoIds);
-
-		// Update messages for active conversation (if not minimized)
-		if (!chatMinimized) {
-			updateConversationMessages(activeConvoId);
-		}
-	}
-
-	function findClosestConversation() {
-		if (!mainCamera) return Object.keys(conversations)[0] || null;
-
-		// Get camera center position
-		const camX = mainCamera.scrollX + mainCamera.width / 2;
-		const camY = mainCamera.scrollY + mainCamera.height / 2;
-
-		let closest = null;
-		let minDist = Infinity;
-
-		for (const [convoId, convo] of Object.entries(conversations)) {
-			const dx = convo.location.x * tile_width - camX;
-			const dy = convo.location.y * tile_width - camY;
-			const dist = dx * dx + dy * dy;
-			if (dist < minDist) {
-				minDist = dist;
-				closest = convoId;
-			}
-		}
-		return closest;
-	}
-
-	function getInitials(name) {
-		// Extract initials from a name (e.g., "Maria Lopez" -> "ML")
-		const rgx = new RegExp(/(\p{L}{1})\p{L}+/, 'gu');
-		const matches = [...name.matchAll(rgx)] || [];
-		return ((matches.shift()?.[1] || '') + (matches.pop()?.[1] || '')).toUpperCase();
-	}
-
-	function updateConversationTabs(convoIds) {
-		const chatTabs = document.getElementById('chat-tabs');
-		if (!chatTabs) return;
-
-		// Check for new conversations (not in previous list)
-		const newConvoIds = convoIds.filter(id => !previousConvoIds.includes(id));
-
-		// Only rebuild tabs if the list changed
-		const tabsChanged = convoIds.length !== previousConvoIds.length ||
-			convoIds.some((id, i) => id !== previousConvoIds[i]);
-
-		if (tabsChanged) {
-			chatTabs.innerHTML = '';
-
-			for (const convoId of convoIds) {
-				const convo = conversations[convoId];
-				const tab = document.createElement('button');
-				const isNew = newConvoIds.includes(convoId);
-				tab.className = 'chat-tab' + (convoId === activeConvoId ? ' active' : '') + (isNew ? ' new' : '');
-				tab.dataset.convoId = convoId;
-				// Show initials of first two participants
-				const participantInitials = [...convo.participants].slice(0, 2).map(getInitials);
-				tab.textContent = participantInitials.join(' & ');
-				if (convo.participants.size > 2) {
-					tab.textContent += ` +${convo.participants.size - 2}`;
-				}
-				// Add tooltip with full names
-				tab.title = [...convo.participants].join(', ');
-				tab.onclick = () => {
-					activeConvoId = convoId;
-					// Pan camera to the conversation's current location
-					const current = conversations[convoId] || convo;
-					if (mainCamera && current.location) {
-						stopFollowing();
-						mainCamera.pan(
-							current.location.x * tile_width,
-							current.location.y * tile_width,
-							500, 'Power2'
-						);
-					}
-					updateConversationTabs(convoIds);
-					updateConversationMessages(convoId);
-				};
-				chatTabs.appendChild(tab);
-
-				// Remove 'new' highlight after animation
-				if (isNew) {
-					setTimeout(() => tab.classList.remove('new'), 1500);
-				}
-			}
-			previousConvoIds = [...convoIds];
-		} else {
-			// Just update active state without rebuilding
-			chatTabs.querySelectorAll('.chat-tab').forEach(tab => {
-				const isActive = tab.dataset.convoId === activeConvoId;
-				tab.classList.toggle('active', isActive);
-			});
-		}
-	}
-
-	function updateConversationMessages(convoId, forceRebuild = false) {
-		const chatMessages = document.getElementById('chat-messages');
-		if (!chatMessages) return;
-
-		const convo = conversations[convoId];
-		if (!convo) {
-			chatMessages.innerHTML = '<p class="chat-empty">Şu an konuşma yok</p>';
-			displayedMessageKeys = [];
-			return;
-		}
-
-		// Key each line by its position in the transcript, so a repeated
-		// identical line ("Tamam.") is still a separate message.
-		const keys = convo.lines.map(({ speaker, line }, i) => `${i}:${speaker}:${line}`);
-		const isContinuation = displayedMessageKeys.length <= keys.length &&
-			displayedMessageKeys.every((k, i) => k === keys[i]);
-
-		// If conversation changed, the transcript restarted, or forced rebuild: clear and rebuild
-		const currentConvoMarker = chatMessages.dataset.convoId;
-		if (currentConvoMarker !== convoId || forceRebuild || !isContinuation) {
-			chatMessages.innerHTML = '';
-			chatMessages.dataset.convoId = convoId;
-			displayedMessageKeys = [];
-		}
-
-		// Add only the lines after the ones already displayed
-		let addedNew = false;
-		for (let i = displayedMessageKeys.length; i < convo.lines.length; i++) {
-			const { speaker, line } = convo.lines[i];
-			displayedMessageKeys.push(keys[i]);
-
-			const bubble = document.createElement('div');
-			// Only highlight as "new" if simulation is paused (skip ahead was used)
-			// When playing, messages flow naturally so no highlight needed
-			// Note: 'new' class removal when unpausing is handled in play button handler
-			bubble.className = isPaused ? 'chat-bubble new' : 'chat-bubble';
-			// LLM/visitor-influenced text: textContent, never innerHTML
-			const speakerEl = document.createElement('span');
-			speakerEl.className = 'speaker';
-			speakerEl.textContent = speaker;
-			const messageEl = document.createElement('span');
-			messageEl.className = 'message';
-			messageEl.textContent = line;
-			bubble.appendChild(speakerEl);
-			bubble.appendChild(messageEl);
-			chatMessages.appendChild(bubble);
-			addedNew = true;
-		}
-
-		// Only scroll if new messages were added
-		if (addedNew) {
-			chatMessages.scrollTop = chatMessages.scrollHeight;
-		}
-	}
-
-	// Chat minimize button
-	document.getElementById('chat-minimize').addEventListener('click', function() {
-		const chatPopup = document.getElementById('chat-popup');
-		chatMinimized = !chatMinimized;
-		if (chatMinimized) {
-			chatPopup.classList.add('minimized');
-			this.textContent = '+';
-		} else {
-			chatPopup.classList.remove('minimized');
-			this.textContent = '−';
-			// Refresh messages when expanding
-			if (activeConvoId) {
-				updateConversationMessages(activeConvoId);
-			}
-		}
-	});
 
 	// ==========================================================================
 	// Menu System (ESC key)
@@ -2003,9 +1894,13 @@
 		}
 	}
 
-	// ESC key handler
+	// ESC key handler: the popover first, then the card, then the menu
 	document.addEventListener('keydown', function(e) {
 		if (e.key === 'Escape') {
+			if (!isMenuOpen()) {
+				if (closeSettings()) return;
+				if (cardMode) { closeCard(); return; }
+			}
 			toggleMenu();
 		}
 	});

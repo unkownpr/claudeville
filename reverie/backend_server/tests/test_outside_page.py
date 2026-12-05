@@ -38,8 +38,8 @@ class PanelTest(unittest.TestCase):
         for ident in (
             "outside-form", "outside-action", "outside-name", "outside-text", "outside-amount",
             "outside-place", "outside-item", "outside-at", "outside-event", "outside-error",
-            "outside-wallet", "outside-events", "outside-stats", "player-log",
-            "outside-segment", "outside-send", "outside-hint",
+            "outside-events", "player-log", "talk-log", "card-tabs", "card-close",
+            "outside-send", "outside-hint", "pane-diary", "pane-feed",
         ):
             self.assertIn(f'id="{ident}"', html)
         self.assertIn("Ayşe Demir", html)
@@ -72,6 +72,7 @@ class PanelTest(unittest.TestCase):
             self.assertNotIn("innerHTML", render(name))
             self.assertNotIn("insertAdjacentHTML", render(name))
         self.assertIn("textContent", render("outside_script.html"))
+        self.assertNotIn("innerHTML", (FRONTEND / "templates" / "home" / "home.html").read_text())
 
     def test_model_status_lines(self):
         js = render("outside_script.html")
@@ -81,30 +82,45 @@ class PanelTest(unittest.TestCase):
 
     def test_budget_controls_only_for_the_claude_provider(self):
         # UI2: dollar fields show only when the feed says provider === "claude";
-        # before that (and for any other provider) #player-panel keeps `no-budget`.
+        # before that (and for any other provider) #settings-pop keeps `no-budget` (UI4: the popover).
         js = render("outside_script.html")
         self.assertRegex(js, r"provider\s*===\s*[\"']claude[\"']")
-        self.assertIn('classList.toggle("no-budget", !claude)', js)
+        self.assertIn('$("settings-pop").classList.toggle("no-budget", !claude)', js)
         home = (FRONTEND / "templates" / "home" / "home.html").read_text()
-        self.assertIn('class="ui-overlay no-budget"', home)  # hidden until the feed names claude
-        self.assertIn("#player-panel.no-budget #start-budget-field,#player-panel.no-budget #budget-panel{display:none !important}", home)
+        self.assertIn('class="ui-overlay settings-pop no-budget"', home)  # hidden until the feed names claude
+        css = (FRONTEND / "static_dirs" / "css" / "style.css").read_text()
+        self.assertIn("#settings-pop.no-budget #start-budget-field,#settings-pop.no-budget #budget-panel", css.replace(",\n", ","))
         for ident in ('id="budget-panel"', 'id="start-budget-field"'):
             self.assertIn(ident, home)
 
-    def test_segment_drives_the_hidden_action_select(self):
+    def test_tabs_drive_the_hidden_action_select(self):
         html = render("outside_panel.html")
         # the select stays (hidden) with every value the page posts, incl. event_cancel
         self.assertRegex(html, r'<select id="outside-action" hidden')
-        buttons = re.findall(r'<button type="button" class="pp-seg[^"]*"[^>]*data-action="(\w+)">([^<]+)</button>', html)
-        self.assertEqual(buttons, [("say", "Konuş"), ("give", "Para ver"), ("order", "Sipariş"), ("event", "Olay")])
-        self.assertNotIn('data-action="event_cancel"', html)  # cancel = button in the open-events list
+        tabs = re.findall(r'<button type="button" class="sc-tab" role="tab" data-for="(\w+)" data-tab="(\w+)"[^>]*>([^<]+)</button>', html)
+        self.assertEqual(tabs, [
+            ("person", "say", "Konuş"), ("person", "give", "Ver"), ("person", "diary", "Günlük"),
+            ("visitor", "order", "Sipariş"), ("visitor", "event", "Olay"), ("visitor", "feed", "Akış"),
+        ])
+        self.assertNotIn('data-tab="event_cancel"', html)  # cancel = button in the open-events list
         js = render("outside_script.html")
         self.assertIn('const SEGMENT_ACTIONS = ["say", "give", "order", "event"];', js)
-        # a segment click sets the select and fires its change event (fields + place list)
+        # a tab click sets the select and fires its change event (fields + place list)
         pick = js.split("function pickAction(")[1].split("function updateSendState")[0]
         self.assertIn("sel.value = action;", pick)
         self.assertIn('sel.dispatchEvent(new Event("change"))', pick)
         self.assertIn('send({ type: "event_cancel", id: ev.id })', js)
+        # one card at a time: the person tabs and the visitor tabs are never both shown
+        css = (FRONTEND / "static_dirs" / "css" / "style.css").read_text()
+        self.assertIn('.side-card[data-mode="person"] [data-for="visitor"]', css)
+        self.assertIn('.side-card[data-mode="visitor"] [data-for="person"]', css)
+
+    def test_say_goes_to_the_selected_resident_and_waits_in_the_talk_log(self):
+        js = render("outside_script.html")
+        self.assertIn("window.syncCard = ", js)
+        self.assertIn('if (ok && type === "say") setPending(cmd.name);', js)
+        self.assertIn("window.addTalkLine = ", js)  # main_script feeds resident-to-resident lines in
+        self.assertIn("talkLines[name]", js)
 
     def test_field_label_follows_the_action(self):
         js = render("outside_script.html")
@@ -130,41 +146,41 @@ class PanelTest(unittest.TestCase):
         js = render("outside_script.html")
         self.assertIn('"Gönderiliyor…"', js)
         self.assertIn("yanıt bekleniyor", js)
-        # the dots go when that resident's reply arrives, new lines stay in front of them
+        # the wait line (in the Konuş log) goes when that resident's reply arrives
         self.assertIn('item.type === "reply" && pending && pending.name === item.name', js)
-        self.assertIn("log.insertBefore(el, pending.el)", js)
+        self.assertIn('first(pending.name) + " yanıt bekleniyor…"', js)
         self.assertIn('if (ok && type === "say") setPending(cmd.name);', js)
 
-    def test_empty_feed_points_the_way(self):
-        home = (FRONTEND / "templates" / "home" / "home.html").read_text()
-        self.assertIn("Kasabayı başlat, sonra bir sakine yaz.", home)
+    def test_empty_talk_log_points_the_way(self):
+        css = (FRONTEND / "static_dirs" / "css" / "style.css").read_text()
+        self.assertIn("Henüz konuşma yok. Aşağıya yazıp gönder.", css)
         self.assertIn('aria-live="polite"', render("outside_panel.html"))
-        # diary is a fold, closed by default (no `open`)
-        self.assertRegex(render("outside_panel.html"), r'<details class="pp-card pp-fold" id="diary-card">')
 
-    def test_start_card_is_one_row_with_settings_fold(self):
+    def test_start_form_lives_in_the_settings_popover_and_the_hero(self):
         home = (FRONTEND / "templates" / "home" / "home.html").read_text()
-        self.assertRegex(home, r'<details id="start-settings"[^>]*>\s*<summary>Ayarlar</summary>')
-        settings = home.split('id="start-settings"')[1].split("</details>")[0]
-        self.assertIn('id="start-fresh"', settings)
-        self.assertIn('id="start-budget"', settings)
-        row = home.split('class="pp-start-row"')[1].split("</details>")[0].split('id="start-settings"')[0]
-        self.assertIn('id="start-base"', row)
-        self.assertIn('id="start-button"', row)
+        pop = home.split('id="settings-pop"')[1].split('id="bottom-strip"')[0]
+        for ident in ('id="start-base"', 'id="start-fresh"', 'id="start-budget"', 'id="start-button"'):
+            self.assertIn(ident, pop)
+        hero = home.split('id="start-hero"')[1].split("</div>")[0:3]
+        hero = "".join(hero)
+        self.assertIn('id="hero-base"', hero)
+        self.assertIn('id="hero-start"', hero)
 
     def test_tl_wallet_uses_visitor_money(self):
         js = render("outside_script.html")
         self.assertIn("visitor.money", js)
         self.assertIn(" TL", js)
+        home = (FRONTEND / "templates" / "home" / "home.html").read_text()
+        self.assertRegex(home, r'id="visitor-chip"[\s\S]*Ziyaretçi · <span id="outside-wallet"')
 
 
 class DiaryPanelTest(unittest.TestCase):
-    def test_panel_has_the_diary_section(self):
+    def test_card_has_the_diary_tab(self):
         html = render("outside_panel.html")
         self.assertIn("Günlük", html)
-        for ident in ("diary-name", "diary-log", "diary-msg"):
+        for ident in ("diary-log", "diary-msg"):
             self.assertIn(f'id="{ident}"', html)
-        self.assertRegex(html, r'<select id="diary-name"[^>]*>\s*<option value="Ayşe Demir">')
+        self.assertNotIn('id="diary-name"', html)  # the diary is the selected resident's
 
     def test_script_reads_the_diary_api_and_sets_text_only(self):
         js = render("outside_script.html")

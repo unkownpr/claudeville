@@ -1,9 +1,11 @@
 <script type="text/javascript">
 (function () {
-	// Outside desk: one form for every action, wallet, open events, model status and
-	// the town feed. Text is set with textContent only.
+	// Outside desk, inside the one card (outside_panel.html): the selected resident's
+	// Konuş / Ver / Günlük and the visitor's Sipariş / Olay / Akış. One form for every
+	// action; wallet, open events, model status and the town feed. Text is set with
+	// textContent only. main_script owns the selection and calls syncCard().
 	const $ = id => document.getElementById(id);
-	const log = $("player-log");
+	const log = $("player-log");      // Akış: the whole town feed
 	const feedUrl = "{% url 'api_feed' %}";
 	const outsideUrl = "{% url 'api_outside' %}";
 	const diaryUrl = "/api/diary/";
@@ -11,6 +13,10 @@
 	let runId = null;
 	let polling = false;
 	let openEvents = [];
+	let mode = null;   // "person" | "visitor" | null (card closed), set by syncCard
+	let tab = null;    // the open tab (data-tab)
+	let who = null;    // the selected resident in person mode
+	const TABS = { person: ["say", "give", "diary"], visitor: ["order", "event", "feed"] };
 
 	const ITEM_TR = { meal: "yemek", snack: "atıştırmalık", drink: "içecek", purchase: "alışveriş" };
 	// Which fields each action needs
@@ -21,6 +27,8 @@
 		event: ["text", "place", "at"],
 		event_cancel: ["event"]
 	};
+	// ...and its placeholder
+	const PLACEHOLDERS = { say: "Ne söylemek istersin?", event: "Ne oluyor?" };
 	// The primary field's label follows the action: [field, label]
 	const FIELD_LABELS = {
 		say: ["text", "Mesaj"],
@@ -28,8 +36,8 @@
 		order: ["item", "Ne istersin?"],
 		event: ["text", "Ne oluyor?"]
 	};
-	// Segment buttons (data-action) drive the hidden #outside-action select; "Olay iptal"
-	// has no segment (cancel is the button in the open-events list)
+	// Tabs (data-tab) drive the hidden #outside-action select; "Olay iptal"
+	// has no tab (cancel is the button in the open-events list)
 	const SEGMENT_ACTIONS = ["say", "give", "order", "event"];
 	const PENDING_MAX_MS = 180000;  // a reply that never comes must not leave the dots up
 	// One Turkish line per feed type: [who, text]
@@ -46,59 +54,85 @@
 	// Conversation lines are chat bubbles (visitor right, resident left); money,
 	// orders and events are small centred system lines.
 	const BUBBLE_SIDE = { say: "mine", reply: "theirs" };
+	const TALK_SHOWN = 4;   // Konuş shows the last four lines
+	const TALK_KEEP = 20;
+	const first = name => String(name || "").split(" ")[0];
 
-	function line(who, text, side) {
+	function bubbleEl(whoSays, text, side) {
+		const el = document.createElement("div");
+		el.className = "pp-bubble-row " + side;
+		const w = document.createElement("span");
+		w.className = "pp-who";
+		w.textContent = whoSays;
+		const bubble = document.createElement("div");
+		bubble.className = "pp-bubble";
+		bubble.textContent = text;
+		el.appendChild(w);
+		el.appendChild(bubble);
+		return el;
+	}
+
+	// Akış: every feed line, newest last
+	function line(whoSays, text, side) {
 		let el;
 		if (side) {
-			el = document.createElement("div");
-			el.className = "pp-bubble-row " + side;
-			const w = document.createElement("span");
-			w.className = "pp-who";
-			w.textContent = who;
-			const bubble = document.createElement("div");
-			bubble.className = "pp-bubble";
-			bubble.textContent = text;
-			el.appendChild(w);
-			el.appendChild(bubble);
+			el = bubbleEl(whoSays, text, side);
 		} else {
 			el = document.createElement("div");
 			el.className = "pp-sys";
 			const b = document.createElement("b");
-			b.textContent = who + ": ";
+			b.textContent = whoSays + ": ";
 			el.appendChild(b);
 			el.appendChild(document.createTextNode(text));
 		}
-		// a waiting row stays last: new lines go in front of it
-		if (pending) log.insertBefore(el, pending.el); else log.appendChild(el);
+		log.appendChild(el);
 		log.scrollTop = log.scrollHeight;
 	}
 
-	// "<name> yanıt bekleniyor ..." row after a sent message, until that resident's reply arrives
-	let pending = null;  // { el, name, timer }
+	// Konuş: the selected resident's last lines (the owner's, the replies, and what the
+	// resident said to other residents, which main_script passes in through addTalkLine)
+	const talkLines = {};  // name -> [{ who, text, side }]
+
+	function renderTalk() {
+		const box = $("talk-log");
+		box.textContent = "";
+		if (!who) return;
+		for (const l of (talkLines[who] || []).slice(-TALK_SHOWN)) {
+			box.appendChild(bubbleEl(l.who, l.text, l.side));
+		}
+		if (pending && pending.name === who) {
+			const el = document.createElement("div");
+			el.className = "pp-pending";
+			el.id = "outside-pending";
+			el.textContent = first(pending.name) + " yanıt bekleniyor…";
+			box.appendChild(el);
+		}
+		box.scrollTop = box.scrollHeight;
+	}
+
+	function addTalk(name, whoSays, text, side) {
+		if (!name || !text) return;
+		const list = talkLines[name] || (talkLines[name] = []);
+		list.push({ who: whoSays, text, side });
+		if (list.length > TALK_KEEP) list.splice(0, list.length - TALK_KEEP);
+		if (mode === "person" && who === name && tab === "say") renderTalk();
+	}
+	window.addTalkLine = addTalk;
+
+	// "<name> yanıt bekleniyor…" in Konuş after a sent message, until that resident's reply arrives
+	let pending = null;  // { name, timer }
 
 	function clearPending() {
 		if (!pending) return;
 		clearTimeout(pending.timer);
-		pending.el.remove();
 		pending = null;
+		renderTalk();
 	}
 
 	function setPending(name) {
 		clearPending();
-		const el = document.createElement("div");
-		el.className = "pp-pending";
-		el.id = "outside-pending";
-		const t = document.createElement("span");
-		t.textContent = name + " yanıt bekleniyor";
-		const dots = document.createElement("span");
-		dots.className = "pp-dots";
-		dots.setAttribute("aria-hidden", "true");
-		for (let i = 0; i < 3; i++) dots.appendChild(document.createElement("i"));
-		el.appendChild(t);
-		el.appendChild(dots);
-		log.appendChild(el);
-		log.scrollTop = log.scrollHeight;
-		pending = { el, name, timer: setTimeout(clearPending, PENDING_MAX_MS) };
+		pending = { name, timer: setTimeout(clearPending, PENDING_MAX_MS) };
+		renderTalk();
 	}
 
 	function show(item) {
@@ -107,6 +141,14 @@
 		if (item.type === "reply" && pending && pending.name === item.name) clearPending();
 		const parts = f(item);
 		line(...parts, BUBBLE_SIDE[item.type]);
+		if (item.type === "say") addTalk(item.name, "Ziyaretçi", item.text, "mine");
+		if (item.type === "reply") {
+			addTalk(item.name, item.name, item.text, "theirs");
+			// a reply nobody is looking at yet: a dot on that resident's chip
+			if (!(mode === "person" && who === item.name && tab === "say") && typeof markChipNew === "function") {
+				markChipNew(item.name, true);
+			}
+		}
 		// video mode shows the newest feed line as a caption (main_script)
 		if (typeof showCaption === "function") showCaption(parts[0], parts[1]);
 	}
@@ -147,19 +189,11 @@
 			const label = document.querySelector('label[for="outside-' + lab[0] + '"]');
 			if (label) label.textContent = lab[1];
 		}
+		if (PLACEHOLDERS[action]) $("outside-text").placeholder = PLACEHOLDERS[action];
 		$("outside-place").dataset.kind = action;
-		syncSegment();
-	}
-
-	// Segment follows the select (the select stays the source of truth)
-	function syncSegment() {
-		const action = $("outside-action").value;
-		for (const b of document.querySelectorAll("#outside-segment .pp-seg")) {
-			const on = b.dataset.action === action;
-			b.classList.toggle("active", on);
-			b.setAttribute("aria-checked", String(on));
-			b.tabIndex = on ? 0 : -1;
-		}
+		$("outside-form").dataset.action = action;  // the CSS lays the fields out per action
+		$("talk-log").hidden = action !== "say";
+		$("outside-events").hidden = action !== "event";
 	}
 
 	function pickAction(action, focus) {
@@ -170,10 +204,41 @@
 			sel.dispatchEvent(new Event("change"));  // same path as before: fields + place list
 		}
 		if (focus) {
-			const b = document.querySelector('#outside-segment .pp-seg[data-action="' + action + '"]');
+			const b = document.querySelector('#card-tabs .sc-tab[data-tab="' + action + '"]');
 			if (b) b.focus();
 		}
 	}
+
+	// Open a tab of the current mode: form tabs set the action, Günlük and Akış are panes
+	function setTab(t, focus) {
+		tab = t;
+		for (const b of document.querySelectorAll("#card-tabs .sc-tab")) {
+			const on = b.dataset.tab === t;
+			b.setAttribute("aria-selected", String(on));
+			b.tabIndex = on ? 0 : -1;
+			if (on && focus) b.focus();
+		}
+		const isForm = SEGMENT_ACTIONS.includes(t);
+		$("outside-form").hidden = !isForm;
+		$("pane-diary").hidden = t !== "diary";
+		$("pane-feed").hidden = t !== "feed";
+		if (isForm) { pickAction(t, false); updateFields(); }
+		if (t === "say") renderTalk();
+		if (t === "diary") loadDiary();
+		if (t === "feed") log.scrollTop = log.scrollHeight;
+		if (t === "say" && who && typeof markChipNew === "function") markChipNew(who, false);
+	}
+
+	// main_script: the selection changed (mode null = card closed)
+	window.syncCard = function (newMode, name) {
+		const changed = newMode !== mode;
+		mode = newMode;
+		who = newMode === "person" ? name : null;
+		if (!mode) return;
+		if (who) $("outside-name").value = who;
+		const tabs = TABS[mode];
+		setTab(changed || !tabs.includes(tab) ? tabs[0] : tab);
+	};
 
 	// Gönder works only once the town is started (Başlat); main_script calls this from setStarted
 	let sending = false;
@@ -211,29 +276,23 @@
 	}
 
 	function renderStats(stats) {
-		const el = $("outside-stats");
-		el.className = "pp-pill";
 		// Dollar fields (limit, spent) exist only for the Claude provider; until the feed
-		// names it they stay hidden (CSS: #player-panel.no-budget)
+		// names it they stay hidden (CSS: #settings-pop.no-budget)
 		const claude = !!stats && stats.provider === "claude";
-		$("player-panel").classList.toggle("no-budget", !claude);
-		// top bar status: red = model down, yellow = requests waiting
+		$("settings-pop").classList.toggle("no-budget", !claude);
+		// top bar dot + the line under the bar: red = model down, yellow = requests waiting
 		if (typeof setModelHealth === "function") {
+			const local = !!stats && stats.provider === "openai";
 			// only an explicit down === true is red, only a number waiting > 0 is yellow;
 			// a stats block without these fields (replay, older backend) says nothing
-			setModelHealth(!stats ? "" : (stats.down === true ? "down" :
-				(typeof stats.waiting === "number" && stats.waiting > 0 ? "waiting" : "")));
-		}
-		if (!stats || !stats.provider) { el.textContent = ""; return; }
-		const local = stats.provider === "openai";
-		// green = live, yellow = requests waiting, red = paused
-		if (local) el.classList.add(stats.down ? "bad" : (stats.waiting > 0 ? "warn" : "ok"));
-		el.textContent = local
-			? (stats.down
+			const health = !stats ? "" : (stats.down === true ? "down" :
+				(typeof stats.waiting === "number" && stats.waiting > 0 ? "waiting" : ""));
+			const note = !local ? "" : (stats.down
 				? "Duraklatıldı: model sunucusu yanıt vermiyor"
 				: "Yerel model: " + (stats.model || "?") + " · bekleyen " + (stats.waiting || 0) +
-					" · hata " + (stats.failed || 0))
-			: "";
+					" · hata " + (stats.failed || 0));
+			setModelHealth(health, note);
+		}
 	}
 
 	async function poll() {
@@ -250,6 +309,7 @@
 						// Another run (new town, broken save): its feed starts over
 						after = 0;
 						log.textContent = "";
+						for (const k of Object.keys(talkLines)) delete talkLines[k];
 						clearPending();
 						polling = false;
 						return poll();
@@ -260,6 +320,7 @@
 				const visitor = data.visitor || {};
 				$("outside-wallet").textContent =
 					(typeof visitor.money === "number" ? visitor.money + " TL" : "-");
+				if (typeof renderCard === "function") renderCard();  // the visitor card shows the wallet
 				openEvents = data.events || [];
 				renderEvents();
 				const shops = (data.shops || []).map(placeName).filter(Boolean);
@@ -294,11 +355,11 @@
 		return false;
 	}
 
-	// A resident's diary, newest entry first; every text is set with textContent
+	// The selected resident's diary, newest entry first; every text is set with textContent
 	async function loadDiary() {
-		const sel = $("diary-name"), box = $("diary-log"), msg = $("diary-msg");
-		if (!sel || !box || !msg || !sel.value) return;
-		const name = sel.value;
+		const box = $("diary-log"), msg = $("diary-msg");
+		if (!box || !msg || !who) return;
+		const name = who;
 		let entries = [];
 		let note = "";
 		try {
@@ -314,7 +375,7 @@
 		} catch (err) {
 			note = "Günlük okunamadı.";
 		}
-		if (sel.value !== name) return;  // another resident was picked meanwhile
+		if (who !== name) return;  // another resident was picked meanwhile
 		box.textContent = "";
 		if (!entries.length && !note) note = "Henüz günlük yazılmadı.";
 		msg.textContent = note;
@@ -331,19 +392,18 @@
 			box.appendChild(d);
 		}
 	}
-
-	if ($("diary-name")) $("diary-name").addEventListener("change", loadDiary);
+	// ---- end diary
 
 	$("outside-action").addEventListener("change", function () { updateFields(); poll(); });
 
-	for (const b of document.querySelectorAll("#outside-segment .pp-seg")) {
-		b.addEventListener("click", function () { pickAction(this.dataset.action, false); });
+	for (const b of document.querySelectorAll("#card-tabs .sc-tab")) {
+		b.addEventListener("click", function () { setTab(this.dataset.tab, false); });
 		b.addEventListener("keydown", function (e) {
 			const step = e.key === "ArrowRight" ? 1 : (e.key === "ArrowLeft" ? -1 : 0);
-			if (!step) return;
+			if (!step || !mode) return;
 			e.preventDefault();
-			const i = SEGMENT_ACTIONS.indexOf(this.dataset.action);
-			pickAction(SEGMENT_ACTIONS[(i + step + SEGMENT_ACTIONS.length) % SEGMENT_ACTIONS.length], true);
+			const tabs = TABS[mode];
+			setTab(tabs[(tabs.indexOf(this.dataset.tab) + step + tabs.length) % tabs.length], true);
 		});
 	}
 
@@ -383,19 +443,10 @@
 		if (ok && type === "say") setPending(cmd.name);
 	});
 
-	// Collapse / open the whole panel (the map stays visible while recording)
-	$("pp-toggle").addEventListener("click", function () {
-		const panel = $("player-panel");
-		const collapsed = panel.classList.toggle("collapsed");
-		this.textContent = collapsed ? "▶" : "◀";
-		this.setAttribute("aria-expanded", String(!collapsed));
-	});
-
 	updateFields();
 	updateSendState();
 	poll();
-	loadDiary();
 	setInterval(poll, 2000);
-	setInterval(loadDiary, 30000);
+	setInterval(function () { if (mode === "person" && tab === "diary") loadDiary(); }, 30000);
 })();
 </script>

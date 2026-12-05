@@ -1,80 +1,79 @@
-<!-- Outside desk: the owner talks, gives money, orders, announces or cancels a town event;
-     wallet, open events, local model status and the town feed; below it each resident's diary.
-     The 4 segments drive the hidden #outside-action select (it keeps the values the page posts).
-     Cards share the look of the Sakinler panel (styles live in home.html, #player-panel). -->
-<div class="pp-card" id="visitor-card">
-  <div class="pp-title">
-    <span>Ziyaretçi</span>
-    <span id="outside-wallet" class="pp-wallet" title="Cüzdan">-</span>
-  </div>
-  <div id="outside-stats" class="pp-pill"></div>
-  <form id="outside-form">
-    <div id="outside-segment" class="pp-segment" role="radiogroup" aria-label="Eylem">
-      <button type="button" class="pp-seg active" role="radio" aria-checked="true" tabindex="0" data-action="say">Konuş</button>
-      <button type="button" class="pp-seg" role="radio" aria-checked="false" tabindex="-1" data-action="give">Para ver</button>
-      <button type="button" class="pp-seg" role="radio" aria-checked="false" tabindex="-1" data-action="order">Sipariş</button>
-      <button type="button" class="pp-seg" role="radio" aria-checked="false" tabindex="-1" data-action="event">Olay</button>
+<!-- The one card (bottom right, above the strip). Two modes, never both:
+     person  = the selected resident: Konuş / Ver / Günlük
+     visitor = the owner's own actions: Sipariş / Olay / Akış
+     The tabs Konuş, Ver, Sipariş, Olay drive the hidden #outside-action select (it keeps the
+     values the page posts). Styles: style.css (.side-card). Script: outside_script.html. -->
+<div id="side-card" class="ui-overlay side-card" data-mode="" role="region" aria-label="Kart">
+  <div class="sc-head">
+    <div class="sc-title">
+      <span id="sel-name" class="sc-name"></span>
+      <span id="sel-action" class="sc-action"></span>
     </div>
-    <select id="outside-action" hidden tabindex="-1" aria-hidden="true">
-      <option value="say">Konuş</option>
-      <option value="give">Para ver</option>
-      <option value="order">Sipariş</option>
-      <option value="event">Olay duyur</option>
-      <option value="event_cancel">Olay iptal</option>
-    </select>
-    <div class="pp-field">
-      <label class="pp-label" for="outside-name">Sakin</label>
-      <select id="outside-name">
+    <button id="card-close" type="button" class="sc-close" aria-label="Kartı kapat" title="Kapat (Esc)">×</button>
+  </div>
+  <div class="sc-meta" data-for="person">
+    <span id="sel-mood"></span><span class="sep" aria-hidden="true">·</span><span id="sel-money"></span><span id="sel-place" class="sc-place"></span>
+  </div>
+  <div id="card-tabs" class="sc-tabs" role="tablist" aria-label="Eylem">
+    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="say" aria-selected="false" tabindex="-1">Konuş</button>
+    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="give" aria-selected="false" tabindex="-1">Ver</button>
+    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="diary" aria-selected="false" tabindex="-1">Günlük</button>
+    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="order" aria-selected="false" tabindex="-1">Sipariş</button>
+    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="event" aria-selected="false" tabindex="-1">Olay</button>
+    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="feed" aria-selected="false" tabindex="-1">Akış</button>
+  </div>
+  <div class="sc-body">
+    <form id="outside-form" class="sc-pane" data-action="say">
+      <div id="talk-log" class="sc-talk" aria-live="polite"></div>
+      <select id="outside-action" hidden tabindex="-1" aria-hidden="true">
+        <option value="say">Konuş</option>
+        <option value="give">Para ver</option>
+        <option value="order">Sipariş</option>
+        <option value="event">Olay duyur</option>
+        <option value="event_cancel">Olay iptal</option>
+      </select>
+      <select id="outside-name" hidden tabindex="-1" aria-hidden="true">
         {% for p_name, p_name_os in persona_names %}<option value="{{ p_name }}">{{ p_name }}</option>{% endfor %}
       </select>
+      <select id="outside-event" hidden tabindex="-1" aria-hidden="true"></select>
+      <div class="sc-fields">
+        <div class="pp-field">
+          <label class="pp-label" for="outside-place">Mekân</label>
+          <select id="outside-place"></select>
+        </div>
+        <div class="pp-field">
+          <label class="pp-label" for="outside-item">Ne istersin?</label>
+          <select id="outside-item">
+            <option value="meal">Yemek</option>
+            <option value="snack">Atıştırmalık</option>
+            <option value="drink">İçecek</option>
+            <option value="purchase">Alışveriş</option>
+          </select>
+        </div>
+        <div class="pp-field">
+          <label class="pp-label" for="outside-amount">Tutar</label>
+          <input id="outside-amount" type="number" min="1" step="1" placeholder="Tutar (TL)">
+        </div>
+        <div class="pp-field">
+          <label class="pp-label" for="outside-at">Başlangıç saati</label>
+          <input id="outside-at" type="time" title="Başlangıç saati">
+        </div>
+        <div class="pp-field">
+          <label class="pp-label" for="outside-text">Mesaj</label>
+          <input id="outside-text" maxlength="200" placeholder="Ne söylemek istersin?" autocomplete="off">
+        </div>
+        <button id="outside-send" type="submit" class="pp-btn primary">Gönder</button>
+      </div>
+      <div id="outside-hint" class="pp-hint" hidden>Önce kasabayı başlat</div>
+      <div id="outside-error" role="alert"></div>
+      <div id="outside-events" class="pp-events"></div>
+    </form>
+    <div id="pane-diary" class="sc-pane" hidden>
+      <div id="diary-msg" class="pp-note"></div>
+      <div id="diary-log" class="pp-scroll" aria-live="polite"></div>
     </div>
-    <div class="pp-field">
-      <label class="pp-label" for="outside-place">Mekân</label>
-      <select id="outside-place"></select>
+    <div id="pane-feed" class="sc-pane" hidden>
+      <div id="player-log" class="pp-scroll" aria-live="polite"></div>
     </div>
-    <div class="pp-field">
-      <label class="pp-label" for="outside-item">Ne istersin?</label>
-      <select id="outside-item">
-        <option value="meal">Yemek</option>
-        <option value="snack">Atıştırmalık</option>
-        <option value="drink">İçecek</option>
-        <option value="purchase">Alışveriş</option>
-      </select>
-    </div>
-    <div class="pp-field">
-      <label class="pp-label" for="outside-event">Olay</label>
-      <select id="outside-event"></select>
-    </div>
-    <div class="pp-field">
-      <label class="pp-label" for="outside-amount">Tutar</label>
-      <input id="outside-amount" type="number" min="1" step="1" placeholder="Tutar (TL)">
-    </div>
-    <div class="pp-field">
-      <label class="pp-label" for="outside-at">Başlangıç saati</label>
-      <input id="outside-at" type="time" title="Başlangıç saati">
-    </div>
-    <div class="pp-field">
-      <label class="pp-label" for="outside-text">Mesaj</label>
-      <input id="outside-text" maxlength="200" placeholder="Ne söylemek istersin?">
-    </div>
-    <button id="outside-send" type="submit" class="pp-btn primary">Gönder</button>
-    <div id="outside-hint" class="pp-hint" hidden>Önce kasabayı başlat</div>
-  </form>
-  <div id="outside-error" role="alert"></div>
-  <div id="outside-events" class="pp-events"></div>
-</div>
-<div class="pp-card" id="feed-card">
-  <div class="pp-title">Kasaba akışı</div>
-  <div id="player-log" class="pp-scroll" aria-live="polite"></div>
-</div>
-<details class="pp-card pp-fold" id="diary-card">
-  <summary>Günlük</summary>
-  <div class="pp-field">
-    <label class="pp-label" for="diary-name">Sakin</label>
-    <select id="diary-name">
-      {% for p_name, p_name_os in persona_names %}<option value="{{ p_name }}">{{ p_name }}</option>{% endfor %}
-    </select>
   </div>
-  <div id="diary-msg" class="pp-note"></div>
-  <div id="diary-log" class="pp-scroll" aria-live="polite"></div>
-</details>
+</div>
