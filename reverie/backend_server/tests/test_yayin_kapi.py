@@ -228,7 +228,10 @@ class BackendLockTest(unittest.TestCase):
     # --- resident set (base) ---------------------------------------------
 
     def test_start_bases_are_a_fixed_allow_list(self):
-        self.assertEqual(reverie.START_BASES, {"3": BASE3, "10": BASE10})
+        self.assertEqual(
+            reverie.START_BASES,
+            {"6": "base_cinarli_n6", "16": "base_cinarli_n16", "3": BASE3, "10": BASE10},
+        )
 
     def test_start_rejects_base_outside_the_allow_list(self):
         for bad in ("5", "25", BASE10, "the_ville_n10", "../runs/x", "", 10, ["10"], {"b": 1}):

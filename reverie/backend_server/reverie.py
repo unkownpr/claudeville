@@ -30,6 +30,7 @@ from persona.prompt_template import claude_structure
 from persona.prompt_template.claude_structure import _run_async, over_budget, spent_usd
 from utils import (
     debug,
+    maze_assets_loc,
     fs_storage,
     fs_storage_base,
     fs_storage_runs,
@@ -212,7 +213,17 @@ SERVE = os.environ.get("CLAUDEVILLE_SERVE") == "1"
 # restart or a stop carries an old one and is refused.
 START_ID_HEADER = "X-Start-Id"
 # Resident sets the web start may pick: a fixed list, never a path from the request
-START_BASES = {"3": "base_the_ville_isabella_maria_klaus", "10": "base_the_ville_n10"}
+START_BASES = {
+    "6": "base_cinarli_n6",
+    "16": "base_cinarli_n16",
+    "3": "base_the_ville_isabella_maria_klaus",
+    "10": "base_the_ville_n10",
+}
+DEFAULT_FORK = START_BASES["6"]
+# A down local model is probed this many times, this many seconds apart, before /simulate
+# gives up without a step (the outage pause)
+LLM_PROBE_TRIES = 5
+LLM_PROBE_WAIT = 3
 # Spend limit the web panel may set, in USD
 BUDGET_MIN_USD = 0.1
 BUDGET_MAX_DEFAULT_USD = 20.0
@@ -249,6 +260,8 @@ def _reset_modules():
     money.OWNERS.clear()
     money._pending_income.clear()
     money._guests.clear()
+    money.set_tills({})
+    places.set_active(None)
     emotions._minds.clear()
     emotions._store = None
 
@@ -395,6 +408,10 @@ class ReverieServer:
         # e.g., Maze("double_studio")
         self.maze = Maze(reverie_meta["maze_name"])
 
+        # The town's place registry (a maze without places.json: none, nothing of a
+        # former town stays); _reset_modules just emptied it
+        places.set_active(places.load(f"{maze_assets_loc}/{reverie_meta['maze_name']}"))
+
         # <step> denotes the number of steps that our game has taken. A step here
         # literally translates to the number of moves our personas made in terms
         # of the number of tiles.
@@ -466,6 +483,15 @@ class ReverieServer:
                 curr_persona.scratch.get_curr_event_and_desc()
             )
             self.__dict__.setdefault("_event_tiles", {})[persona_name] = (p_x, p_y)
+
+        # Tills: the counters (registry service 'counter') their owners keep
+        registry = places.active()
+        money.set_tills({
+            place: persona_name
+            for persona_name, persona in self.personas.items()
+            for place in persona.scratch.job.get("owns", [])
+            if registry.service(place) == "counter"
+        })
 
         # Money state that lives outside the personas (cleared by _reset_modules)
         if os.path.exists(f"{sim_folder}/reverie/world.json") and not persist.load_world(
@@ -630,6 +656,18 @@ class ReverieServer:
             if type(fresh) is not bool:
                 return jsonify({"error": "fresh must be true or false", "message": "Geçersiz istek."}), 400
 
+            # A local model must answer before a run starts (a blocking HTTP call: no
+            # step lock is held, the event loop is not involved)
+            if claude_structure.PROVIDER == "openai":
+                ok, message = claude_structure.llm_probe()
+                if not ok:
+                    return jsonify(
+                        {
+                            "status": "llm_unreachable",
+                            "message": message or "Yerel modele ulaşılamadı; sunucuyu açıp tekrar dene.",
+                        }
+                    ), 503
+
             reload = False
             if fresh or (base is not None and base != self._base_key()):
                 # An untouched run is replaced freely; a stepped one only on
@@ -742,6 +780,25 @@ class ReverieServer:
                 }
             )
 
+        @self.flask_app.route("/diary", methods=["GET"])
+        def handle_diary():
+            """A resident's diary, newest entry first: ?name=<resident>&limit=<n>."""
+            if not _from_loopback():
+                return jsonify({"error": "forbidden"}), 403
+            name = request.args.get("name", "")
+            persona = self.personas.get(name)
+            if persona is None:
+                return jsonify({"error": "unknown resident", "message": "Böyle bir sakin yok."}), 404
+            entries = list(getattr(persona, "diary_entries", []))[::-1]
+            if "limit" in request.args:
+                raw = request.args["limit"]
+                if not raw.isascii() or not raw.isdigit() or int(raw) < 1:
+                    return jsonify(
+                        {"error": "limit must be a positive integer", "message": "Geçersiz sayı."}
+                    ), 400
+                entries = entries[: int(raw)]
+            return jsonify({"name": name, "entries": entries})
+
         @self.flask_app.route("/save", methods=["POST"])
         def handle_save():
             """Save simulation state."""
@@ -811,6 +868,17 @@ class ReverieServer:
                                 "queued_movements": len(self._pending_movements),
                             }
                         )
+                    # The model went away: wait for it, never burn steps on failures
+                    if claude_structure.llm_down() and not self._model_back():
+                        return jsonify(
+                            {
+                                "status": "llm_down",
+                                "message": "Yerel model yanıt vermiyor; açılınca simülasyon devam eder.",
+                                "steps_run": steps_run,
+                                "current_step": self.step,
+                                "queued_movements": len(self._pending_movements),
+                            }
+                        )
                     # Print step header like CLI does
                     cli.print_step_start(self.step, self.curr_time)
                     moved = self._process_step_unlocked({"environment": environment})
@@ -866,6 +934,18 @@ class ReverieServer:
                         except (OSError, json.JSONDecodeError, KeyError):
                             pass
             return jsonify({"saves": saves})
+
+    @staticmethod
+    def _model_back():
+        """Probe a down local model up to LLM_PROBE_TRIES times; True (counters reset)
+        once it answers."""
+        for attempt in range(LLM_PROBE_TRIES):
+            if attempt:
+                time.sleep(LLM_PROBE_WAIT)
+            if claude_structure.llm_probe()[0]:
+                claude_structure.llm_reset()
+                return True
+        return False
 
     def _get_desk(self):
         """The owner's desk of the current run (a new one after a resident-set switch)."""
@@ -1194,7 +1274,8 @@ class ReverieServer:
             last = getattr(s, "curr_time", None)
             if (not callable(night) or not last or last.date() != now.date()
                     or getattr(s, "player_inbox", None) or getattr(s, "player_heard", None)
-                    or getattr(s, "chatting_with", None) or not night()):
+                    or getattr(s, "chatting_with", None) or getattr(s, "diary_pending", None)
+                    or not night()):
                 return None
             ends.append(s.act_start_time + datetime.timedelta(minutes=s.act_duration))
             minutes = needs.critical_in(s)
@@ -2784,7 +2865,7 @@ def load_local_config():
     except FileNotFoundError:
         # Return default config if file doesn't exist
         return {
-            "default_fork": "base_the_ville_isabella_maria_klaus",
+            "default_fork": DEFAULT_FORK,
             "last_simulation": None,
         }, config_path
 
@@ -2873,7 +2954,7 @@ def run_server(rs):
 
 if __name__ == "__main__":
     config, config_path = load_local_config()
-    default_fork = config.get("default_fork", "the_ville_isabella_maria_klaus")
+    default_fork = config.get("default_fork", DEFAULT_FORK)
     # A run deleted outside `discard` must not be offered as "continue"
     last_sim = existing_last_simulation(config.get("last_simulation"))
     if SERVE:
