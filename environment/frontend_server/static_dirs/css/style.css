@@ -1382,6 +1382,8 @@ body.video-mode .start-hero {
 #side-card .sc-meta { flex-wrap: wrap; }
 #side-card .sc-place { display: block; flex: 0 0 100%; min-width: 0; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+#side-card #sel-goal { white-space: normal; }  /* the goal wraps: its progress stays readable */
+
 /* The chosen-residents form is taller than the card: its button stays in reach */
 #outside-form .pp-show > .pp-btn {
   position: sticky;
