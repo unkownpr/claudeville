@@ -1372,3 +1372,9 @@ body.video-mode .start-hero {
 /* The place has its own line in the card: on the meta line it was cut after a few letters */
 #side-card .sc-meta { flex-wrap: wrap; }
 #side-card .sc-place { display: block; flex: 0 0 100%; min-width: 0; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The chosen-residents form is taller than the card: its button stays in reach */
+#outside-form .pp-show > .pp-btn {
+  position: sticky;
+  bottom: 0;
+}
