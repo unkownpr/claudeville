@@ -10,6 +10,8 @@ from maze import Maze
 from persona import persona as persona_mod
 from persona.prompt_template import claude_structure as cs
 from tests.test_dunya import WorldCase, open_tile
+from persona import visitor
+from tests.test_canli_kosu_hatalari import HALIME, stranger_scratch
 from tests.test_persona import make_persona
 
 STRIP = (18, 66)  # walkable, on the strip round the map: no way into town (run 2, Hasan)
@@ -147,6 +149,34 @@ class NoWayTest(unittest.TestCase):
     def test_a_street_tile_has_the_street_as_its_address(self):
         self.assertEqual(self.maze.place_address(STRIP), "Çınarlı:sokak")
         self.assertEqual(self.maze.place_address(HASAN_BED), "Çınarlı:Yılmazların evi:ana oda")
+
+
+KADER = "Kimsesizlikte duyulan bir ses; belki bu bir işaret, belki rüya. Ama ben, kadere sükûnetle karşılanırım."
+
+
+class VoiceAgainTest(unittest.TestCase):
+    """3: the unseen voice asked Halime "Beni duyuyor musun?" at 05:31:50 and 05:37:00; both
+    answers were KADER word for word."""
+
+    def halime(self, heard="Beni duyuyor musun?"):
+        return stranger_scratch(player_channel=visitor.VOICE, voice_count=2, visitor_name=None,
+                                voice_scene={"where": "Korkmazların evi", "near": []},
+                                player_talk=[[visitor.VISITOR, "Beni duyuyor musun?"], [HALIME, KADER]],
+                                player_heard=[[visitor.VISITOR, heard]])
+
+    def test_the_same_line_again_names_her_first_answer(self):
+        s = self.halime()
+        note = cs._visitor_again_note(s)
+        self.assertIn("Bu sözü az önce de duydun", note)
+        self.assertIn(KADER[:60], note)
+        self.assertIn("aynı söz yeniden söylendi", note)
+        block = visitor.block(s, note)
+        self.assertIn("bu 2. kez", block)
+        self.assertIn(note, block)
+
+    def test_a_new_line_has_no_such_note(self):
+        self.assertEqual(cs._visitor_again_note(self.halime("Neredesin?")), "")
+        self.assertEqual(cs._visitor_again_note(self.halime("beni  DUYUYOR musun?")) != "", True)
 
 
 if __name__ == "__main__":

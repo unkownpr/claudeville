@@ -1616,7 +1616,8 @@ def build_step_prompt(
     if scratch.player_inbox:
         scratch.player_heard = scratch.player_inbox
         scratch.player_inbox = []
-    visitor_section = _sight_block(persona) + visitor.block(scratch, _visitor_repeat_note(scratch))
+    visitor_section = _sight_block(persona) + visitor.block(
+        scratch, " ".join(n for n in (_visitor_again_note(scratch), _visitor_repeat_note(scratch)) if n))
 
     # Format perceptions
     if perceptions:
@@ -5812,6 +5813,27 @@ def _visitor_repeat_note(scratch) -> str:
         return ""
     words = ", ".join(f'"{w}" sözünü {n} kez' for w, n in repeats)
     return f"(Ona son {len(said)} sözünde {words} kullandın.)"
+
+
+def _visitor_again_note(scratch) -> str:
+    """The line just heard was said before in this talk: what the resident answered to it then.
+    Run 2 (2026-12-06): the unseen voice asked Halime "Beni duyuyor musun?" twice; her first
+    answer stood in "Daha önce" with the count ("bu 2. kez"), and the second answer copied it
+    word for word (temperature 0.7, no cache, no canned text: the model's own line). The
+    repeat is named with her answer, no model call."""
+    heard = {fold(visitor.plain(line[1])) for line in getattr(scratch, "player_heard", None) or []
+             if isinstance(line, (list, tuple)) and len(line) == 2}
+    talk = visitor._talk(scratch)
+    for i in range(len(talk) - 1, -1, -1):
+        who, text = talk[i]
+        if who == scratch.name or fold(visitor.plain(text)) not in heard:
+            continue
+        answer = next((t for w, t in talk[i + 1:] if w == scratch.name), None)
+        if not answer:
+            return ""
+        return (f"(Bu sözü az önce de duydun; o zaman '{visitor.plain(answer)[:120]}' demiştin. "
+                "Sözüne karşılık gelmedi, aynı söz yeniden söylendi.)")
+    return ""
 
 
 def _topic_words(text, names) -> list[tuple[str, str]]:
