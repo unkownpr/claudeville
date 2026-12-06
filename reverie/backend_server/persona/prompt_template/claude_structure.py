@@ -1283,7 +1283,7 @@ def _sight_text(item) -> str:
 def sight_waiting(scratch) -> bool:
     """A sighting is waiting that may still make the resident ask the model (fewer than
     SIGHT_TRIES failed step calls with it). One past the limit waits for an ordinary step."""
-    return any((i.get("tries") or 0) < SIGHT_TRIES
+    return any((i.get("tries") or 0) < SIGHT_TRIES and not i.get("quiet")
                for i in (getattr(scratch, "sightings", None) or []) if isinstance(i, dict))
 
 
@@ -1311,8 +1311,9 @@ def _sight_block(persona) -> str:
         text = _sight_text(item)
         if not text:
             continue
-        rows.append(f'- "{text}"')
         persona._sights_shown.append(item)
+        if not item.get("quiet"):  # a quiet sighting (an illness) is remembered, not shown
+            rows.append(f'- "{text}"')
     if not rows:
         return ""
     return ("\n=== GÖRDÜKLERİN ===\nAz önce kendi gözünle gördün. Aşağıdaki tırnaklı satırlar "
@@ -1347,6 +1348,11 @@ def _sight_commit(persona) -> None:
         mem.add_event(now, now + datetime.timedelta(days=SIGHT_KEEP_DAYS), persona.name,
                       "gördü", item.get("place") or here, framed,
                       {"gördü"}, SIGHT_POIGNANCY, text, [], source=None, certainty=1.0)
+
+
+def _sentence_join(head, tail):
+    """`head` and `tail` as two sentences with one full stop between them ("yemedin.. Başın")."""
+    return f"{head.rstrip('. ')}. {tail}" if head else tail
 
 
 def build_step_prompt(
@@ -1401,16 +1407,16 @@ def build_step_prompt(
         body_str += f"; {'tok (full), ' if full else ''}{meal}"
     starving, first = needs.starving(scratch)
     if starving:
-        body_str += f". {starving}"
+        body_str = _sentence_join(body_str, starving)
         if first:  # the body is no feeling, what an hour of it does to you may be
             emotions.note_moment(persona, "bir saattir çok açsın; açlığın kendisi duygu değil "
                                           "ama seni sinirli, sabırsız ya da dalgın yapabilir")
     no_coffee = needs.night_coffee_line(scratch)
     if no_coffee:  # late and worn out: the body, not the plan (hakem-24 #1)
-        body_str = f"{body_str}. {no_coffee}" if body_str else no_coffee
+        body_str = _sentence_join(body_str, no_coffee)
     sick = health.line(scratch)
     if sick:
-        body_str = f"{body_str}. {sick}" if body_str else sick
+        body_str = _sentence_join(body_str, sick)
     money.update(scratch)
     stream = money.stream_event(scratch)
     if stream:
@@ -4428,7 +4434,7 @@ def _errand_text(persona: Persona) -> str:
         out.append(f"Listende {', '.join(things)} var ve bugün henüz almadın: "
                    f"{' ya da '.join(shops[:2])} satıyor. Burası sessizken gidip alabilirsin.")
     if parks and not work.bad_weather(now, _town_name()):  # no stroll in rain or snow
-        out.append(f"Ya da biraz hava al: {parks[0]}'ta kısa bir yürüyüş.")
+        out.append(f"Ya da biraz hava al: {turkce.locative(parks[0])} kısa bir yürüyüş.")
     return "".join(f"\n- {x}" for x in out)
 
 
@@ -5461,15 +5467,7 @@ def _without_place(task) -> str:
     return " ".join(out)
 
 
-def _at_clock(when) -> str:
-    """ "12:03'te", "11:31'de": the time with its locative, as it is read aloud."""
-    n = when.minute or when.hour % 24
-    if n % 10:
-        suffix = {1: "de", 2: "de", 3: "te", 4: "te", 5: "te", 6: "da", 7: "de", 8: "de",
-                  9: "da"}[n % 10]
-    else:
-        suffix = {0: "da", 1: "da", 2: "de", 3: "da", 4: "ta", 5: "de"}[n // 10 % 6]
-    return f"{when:%H:%M}'{suffix}"
+_at_clock = turkce.at_clock  # "12:03'te", "11:31'de"
 
 
 def _already_eaten(scratch, task, start_min) -> str:

@@ -137,6 +137,10 @@ class StageTest(unittest.TestCase):
 
 
 class EffectTest(unittest.TestCase):
+    def setUp(self):  # the illness is the town's: without a town file nobody falls ill (R6 #9)
+        self.addCleanup(places.set_active, places.active())
+        places.set_active(places.Registry({"town": "Çınarlı", "sectors": {"Arasta": {}}}))
+
     def reverie(self, *scratches, now="2026-12-14 10:00"):
         t = datetime.datetime.fromisoformat(now)
         people = {s.name: types.SimpleNamespace(scratch=s) for s in scratches}
@@ -289,8 +293,11 @@ class TownTest(unittest.TestCase):
         self.assertIn(B, queue[0]["text"])
         self.assertFalse(getattr(self.p[C].scratch, "sightings", None))   # not there: nothing
         self.assertIn("Recep hasta", health.mind_lines(self.p[A].scratch)[0])
+        self.assertTrue(queue[0]["quiet"])  # the news line says it once; no section, no call of its own
+        self.assertFalse(cs.sight_waiting(self.p[A].scratch))
         prompt = cs.build_step_prompt(self.p[A], [], [], {}, None, None)
-        self.assertIn("=== GÖRDÜKLERİN ===", prompt)
+        self.assertNotIn("=== GÖRDÜKLERİN ===", prompt)
+        self.assertEqual(prompt.count("Recep hasta"), 1)
         cs._sight_commit(self.p[A])
         node = [n for n in recall.all_nodes(self.p[A]) if n.description.startswith("Kendi gözünle")]
         self.assertEqual([(n.source, n.certainty) for n in node], [(None, 1.0)])
@@ -316,10 +323,13 @@ class TownTest(unittest.TestCase):
 
     def test_the_owner_who_stays_home_is_named_to_the_seer(self):
         s = self.sick(B)
-        s.job = {"owns": ["Şen Bakkal"]}
+        s.job = {"owns": ["Şen Bakkal"], "shifts": [{"at": "Şen Bakkal", "from": "08:00",
+                                                     "to": "20:00", "wage": 0}]}
         self.p[A]._in_room = {B}
-        health.refresh(self.server)
-        self.assertIn("Şen Bakkal sahipsiz kaldı", health.mind_lines(self.p[A].scratch)[0])
+        with mock.patch.dict(money.OWNERS, {"Şen Bakkal": B}), mock.patch.dict(money._people, {B: s}):
+            health.refresh(self.server)
+        self.assertIn("Şen Bakkal şu an kapalı, istersen onun yerine açabilirsin",
+                      health.mind_lines(self.p[A].scratch)[0])
 
     def test_state_survives_save_and_load(self):
         s = self.sick(A)

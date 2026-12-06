@@ -194,6 +194,10 @@ def _order_check(desk, cmd):
         return Reply(False, "Bu mekânın sahibi yok; sipariş verilemez.")
     if item not in ITEMS:
         return Reply(False, "Sipariş türü yemek, atıştırmalık, içecek ya da alışveriş olmalı.")
+    now = getattr(desk.reverie, "curr_time", None)
+    if money.shop_open(places.active().town, place, now, True) is False:  # a shut place sells nothing
+        return Reply(False, f"{place} şu an kapalı ({money.shop_closed_note(place, now) or 'çalışma saati dışı'}); "
+                            "sipariş verilemez.", 409)
     price = _price(place, item)
     if price < 1:
         return Reply(False, "Bu ücretsiz; sipariş gerekmez.")
@@ -365,6 +369,23 @@ def _seed_news(persona, event, seen):
         pass
 
 
+def _arrivals(reverie, events, now):
+    """Someone who reaches the place of a running event after it began, not having seen it,
+    SEES it now (once): their line turns from "Duydun" to "Gördün". Only events with a plan."""
+    for e in events:
+        reach = e.get("reach")
+        if not reach or not e.get("place") or e["start"] > now:
+            continue
+        saw = e.setdefault("saw", set())
+        for name, persona in reverie.personas.items():
+            got = reach.get(name)
+            if got is None or got[1] or name in saw:
+                continue
+            if fold(_sector_now(reverie, persona) or "") == fold(e["place"]):
+                saw.add(name)
+                reach[name] = (min(got[0], now), True, None)
+
+
 def _refresh_news(desk, reverie):
     """Every step start: each resident's town_news is the open events (derived), and an
     event that has just started wakes each awake, idle resident once. An event at a place
@@ -384,6 +405,7 @@ def _refresh_news(desk, reverie):
                 if not e["woken"] and e["start"] <= now and not e["reach"]]
     spreading = [e for e in desk.events if not e["woken"] and e.get("reach")]
     health.refresh(reverie)
+    _arrivals(reverie, desk.events, now)
     for persona in reverie.personas.values():
         s = persona.scratch
         s.town_news = _news_for(desk.events, persona, now)

@@ -392,7 +392,7 @@ class NightCarryTest(DiaryTestCase):
         self.assertEqual(emotions.mind(p).state.mood["p"], before)
         p.scratch.curr_time = at(8, 0, days=1)
         lines = heart.tick(p)
-        self.assertEqual(lines, ["Dünden kalan his: Isabella'nın sözü içime oturdu"])
+        self.assertEqual(lines, ['Dünden kalan his: "Isabella\'nın sözü içime oturdu"'])
         after = emotions.mind(p).state.mood["p"]
         self.assertLess(after, before)
         p.scratch.curr_time = at(8, 30, days=1)

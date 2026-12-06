@@ -17,6 +17,7 @@ from path_finder import PathFinder
 from utils import collision_block_id
 
 import cli_interface as cli
+from persona import turkce
 
 # Conversation range constants
 # Must be within this range to START a conversation
@@ -586,11 +587,7 @@ def _condition_keys(condition, names=()):
 
 def _locative(place):
     """ "yurtta", "Hobbs Cafe'de": in the place (a kind of place or a sector)."""
-    if place in PLACE_LOCATIVE:
-        return PLACE_LOCATIVE[place]
-    hard = place[-1:].lower() in "fstkçşhp"
-    vowel = "a" if _last_vowel(place) in "aıou" else "e"
-    return f"{place}'{'t' if hard else 'd'}{vowel}"
+    return PLACE_LOCATIVE.get(place) or turkce.locative(place)
 
 
 def _place_of(address):
@@ -601,24 +598,10 @@ def _place_of(address):
     return PLACE_KINDS.get(_low(kind.group(1)), sector) if kind else sector
 
 
-_VOWELS = "aıoueiöü"
-
-
-def _last_vowel(word):
-    return next((ch for ch in reversed(word.lower()) if ch in _VOWELS), "e")
-
-
-def _dative(name):
-    """ "Hobbs Cafe'ye", "Oak Hill College'a": a name with the Turkish -(y)a/-(y)e."""
-    ending = "a" if _last_vowel(name) in "aıou" else "e"
-    return f"{name}'{'y' if name[-1:].lower() in _VOWELS else ''}{ending}"
-
-
-def _genitive(name):
-    """ "Maria'nın", "Klaus'un": a name with the Turkish -(n)ın/in/un/ün."""
-    vowel = {"a": "ı", "ı": "ı", "e": "i", "i": "i", "o": "u", "u": "u", "ö": "ü",
-             "ü": "ü"}[_last_vowel(name)]
-    return f"{name}'{'n' if name[-1:].lower() in _VOWELS else ''}{vowel}n"
+_VOWELS = turkce.VOWELS
+_last_vowel = turkce.last_vowel
+_dative = turkce.dative  # "Hobbs Cafe'ye", "Zehra'ya"
+_genitive = turkce.genitive  # "Maria'nın", "Klaus'un"
 
 
 def _goes_to(name, description):
@@ -633,7 +616,6 @@ from persona.memory_structures.associative_memory import AssociativeMemory
 from persona import (almanac, belief, character, dayflow, diary, emotions, goals, health, heart,
                      money, needs, reflect, stance, visitor, work)
 from persona import places as town_places
-from persona import turkce
 from persona.turkce import fold as _fold
 from persona import recall
 from persona.needs import is_travel  # an action that is itself a walk
@@ -3419,7 +3401,8 @@ class Persona:
                 chatting_end_time = self.scratch.curr_time + max(
                     datetime.timedelta(minutes=action.duration_minutes), LINE_KEEPS_TALK
                 )
-                if heart.talk_short(self, nearby_targets) or \
+                began = {x for x in nearby_targets if x != was_with}  # not a talk under way
+                if heart.talk_short(self, nearby_targets, began) or \
                         self._stance_now in stance.CLOSES:  # a grudge, a no: the line ends it
                     chatting_end_time = self.scratch.curr_time + LINE_KEEPS_TALK
 

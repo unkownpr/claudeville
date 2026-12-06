@@ -239,7 +239,7 @@ def _known(tree, places, home_sector, home_arena):
     return out
 
 
-def _scratch(person, extra, src, members=()):
+def _scratch(person, extra, src, members=(), base=""):
     s = json.loads(_template("personas/Klaus Mueller/bootstrap_memory/scratch.json"))
     first, last = person["name"].split(" ", 1)
     job = person["job"]
@@ -261,7 +261,14 @@ def _scratch(person, extra, src, members=()):
     if person.get("voice"):  # tone examples; absent in older town files
         s["voice"] = person["voice"]
     # long-term goals; one about a person outside a smaller set could never be reached there
-    kept = [g for g in person.get("goals", []) if extra or g.get("who") in (None, *members)]
+    # (a money goal may carry `targets`: {set: amount}, for a set whose town earns less or more)
+    kept = []
+    for g in person.get("goals", []):
+        if extra or g.get("who") in (None, *members):
+            targets = g.get("targets") or {}
+            g = {k: v for k, v in g.items() if k != "targets"}
+            g["target"] = targets.get(base, g["target"])
+            kept.append(g)
     if kept:
         s["goals"] = kept
     return s
@@ -292,7 +299,7 @@ def render_bases(town):
             env[name] = {"maze": town, **_start_tile(width, names, grid, home_sector, home_arena)}
             root = f"{base}/personas/{name}/bootstrap_memory"
             extra = len(members) == len(cast)  # ties to people outside a smaller set are left out
-            out[f"{root}/scratch.json"] = _json(_scratch(person, extra, src, members))
+            out[f"{root}/scratch.json"] = _json(_scratch(person, extra, src, members, base))
             out[f"{root}/spatial_memory.json"] = _json(
                 {src["world"]: _known(tree, places, home_sector, home_arena)}
             )

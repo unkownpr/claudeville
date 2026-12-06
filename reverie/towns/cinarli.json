@@ -656,7 +656,8 @@
         {
           "text": "Eskiyen fırın ocağını yenilemek için para biriktirmek",
           "kind": "money",
-          "target": 7300
+          "target": 6300,
+          "targets": {"cinarli_n6": 3800}
         }
       ]
     },
@@ -826,7 +827,8 @@
         {
           "text": "Dükkânı büyütmek için yeni raf ve soğutucu parası biriktirmek",
           "kind": "money",
-          "target": 2900
+          "target": 2900,
+          "targets": {"cinarli_n6": 2550}
         },
         {
           "text": "Hasan'la fırın ve bakkal için ortak sipariş düzeni kurmak",
@@ -908,7 +910,7 @@
         {
           "text": "Parası yetmeyenlerin ilacı için bir destek kasası ayırmak",
           "kind": "money",
-          "target": 3600
+          "target": 3200
         },
         {
           "text": "Muhtar Osman'la ilaç yardımı için bir düzen kurmak",
@@ -990,7 +992,7 @@
         {
           "text": "Yarım kalan marangoz atölyesi için para biriktirmek",
           "kind": "money",
-          "target": 4000
+          "target": 4400
         },
         {
           "text": "Muhtarla mahalledeki tamir bekleyen evlerin listesini çıkarmak",
@@ -1328,7 +1330,8 @@
         {
           "text": "Kıraathanenin rehinini kaldıracak parayı biriktirmek",
           "kind": "money",
-          "target": 7500
+          "target": 7500,
+          "targets": {"cinarli_n6": 5000}
         },
         {
           "text": "Halil Öğretmen'le eski kasaba fotoğraflarını duvara asmak",
