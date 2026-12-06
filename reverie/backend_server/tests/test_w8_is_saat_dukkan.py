@@ -144,8 +144,10 @@ class ShutDoorTest(Town):
         cemal = body("Cemal", {}, "Çınarlı:Aydınların evi:ana oda:masa", at(6, 34))
         address, text = work.closed_door(cemal, SHOPS, "Şen Bakkal'a yürüyor, çay ve şeker alacak")
         self.assertEqual(address, "Çınarlı:Aydınların evi:ana oda:masa")
-        self.assertIn("kapalı", text)
-        self.assertIn("08:00'de açılır", text)
+        # the caption is the resident's own action, never the model's closing-hours note
+        self.assertEqual(text, "Şen Bakkal kapalı olduğundan olduğu yerde kalıyor.")
+        for note in ("(", "08:00", "vazgeç", "açılır"):
+            self.assertNotIn(note, text)
 
     def test_open_shop_owner_staff_and_non_shops_are_left_alone(self):
         self.see(body("Recep", GROCER_JOB, SHOPS, at(9)))

@@ -225,6 +225,28 @@ class StartProbeTest(ServerCase):
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(self.server.started)
 
+    def test_start_after_a_down_streak_clears_down_once_the_local_probe_passes(self):
+        # the page pressed Başlat after the model server was restarted: /status must stop saying down
+        with (
+            mock.patch.object(claude_structure, "PROVIDER", "openai"),
+            mock.patch.object(claude_structure, "llm_probe", return_value=(True, "")),
+            mock.patch.dict(claude_structure._stats, {"streak": claude_structure.DOWN_AFTER}),
+        ):
+            self.assertTrue(claude_structure.llm_down())
+            resp = self.client.post("/start", json={})
+            self.assertEqual(resp.status_code, 200)
+            self.assertFalse(claude_structure.llm_down())
+            self.assertFalse(claude_structure.llm_stats()["down"])
+
+    def test_start_keeps_down_when_the_local_probe_fails(self):
+        with (
+            mock.patch.object(claude_structure, "PROVIDER", "openai"),
+            mock.patch.object(claude_structure, "llm_probe", return_value=(False, "x")),
+            mock.patch.dict(claude_structure._stats, {"streak": claude_structure.DOWN_AFTER}),
+        ):
+            self.assertEqual(self.client.post("/start", json={}).status_code, 503)
+            self.assertTrue(claude_structure.llm_down())
+
     def test_claude_never_probes(self):
         with (
             mock.patch.object(claude_structure, "PROVIDER", "claude"),

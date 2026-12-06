@@ -276,7 +276,7 @@ class ClosedPlaceTest(Town):
         home = body("Buse", {}, HOME, at(15), "evde")
         address, text = work.closed_door(home, HOUSE, "Kıraathane'ye gidiyor")
         self.assertEqual(address, HOME)
-        self.assertIn("şu an kapalı", text)
+        self.assertEqual(text, "Çınaraltı Kıraathane kapalı olduğundan olduğu yerde kalıyor.")
         home.curr_time = at(9)
         self.assertEqual(work.closed_door(home, HOUSE, "Kıraathane'ye gidiyor")[0], HOUSE)
 

@@ -58,10 +58,21 @@
 	let isDragging = false;
 	let dragStart = { x: 0, y: 0 };
 	let scrollStart = { x: 0, y: 0 };
+	// ---- zoom steps
+	// Only zooms where a 32 px tile is a whole number of screen pixels (32 * z is an integer):
+	// at a fractional zoom (0.7, 1.3 ...) the tile edges of the layers land between pixels and
+	// show as thin dark seams every few tiles.
+	const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
 	let zoomLevel = 1.0;
-	const zoomMin = 0.3;
-	const zoomMax = 3.0;
-	const zoomStep = 0.1;
+
+	// The next step in (dir > 0) or out (dir < 0) from `current`; clamped to the ends
+	function stepZoom(current, dir) {
+		let i = ZOOM_STEPS.findIndex(z => z >= current - 1e-9);
+		if (i < 0) i = ZOOM_STEPS.length - 1;
+		else if (ZOOM_STEPS[i] > current + 1e-9 && dir > 0) i -= 1;  // between steps: round toward the move
+		return ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, i + (dir > 0 ? 1 : -1)))];
+	}
+	// ---- end zoom steps
 	let mainCamera = null;
 	let mapBounds = { width: 0, height: 0 };
 
@@ -343,12 +354,15 @@
 	// ---- simsui: life-sim style card (needs, goal, now / next, relations), mood colours, joining a run
 	// Needs are severities (persona/needs.py: 0 = fine, 100 = desperate), the bars show how well off
 	// someone is, so they are 100 - value. Critical from 85 (needs.CRITICAL).
-	const NEED_ROWS = [["hunger", "Açlık"], ["fatigue", "Yorgunluk"], ["bladder", "Tuvalet"]];
+	const NEED_ROWS = [["hunger", "Tokluk"], ["fatigue", "Dinçlik"], ["bladder", "Rahatlık"]];
 	const NEED_CRITICAL_AT = 85;
 	const MOOD_COLORS = { good: "#4caf50", neutral: "#e6c34a", bad: "#e5534b" };
 	const START_URL = "{% url 'api_start' %}";
 	const START_FORBIDDEN = "Bu adresten başlatma izni yok (güvenlik). Sayfayı kasabanın kendi adresinden aç.";
 	const NO_RELATIONS = "Henüz kimseyle arası belli değil";
+	// The mood mark beside the emoji: as big as the emoji (22 px) so it can be told apart at 1280x720, zoom 1
+	const MOOD_DOT_FONT = "22px sans-serif";
+	const MOOD_DOT_DX = 26, MOOD_DOT_DY = 6;
 	const moodDots = {};  // name -> Phaser text beside the emoji above the head
 
 	function needGood(value) {
@@ -472,7 +486,7 @@
 
 	function placeMoodDot(name) {
 		const dot = moodDots[name], emoji = pronunciatios[name];
-		if (dot && emoji) dot.setPosition(emoji.x + 14, emoji.y + 9);
+		if (dot && emoji) dot.setPosition(emoji.x + MOOD_DOT_DX, emoji.y + MOOD_DOT_DY);
 	}
 
 	function startFailText(status, data) {
@@ -1075,7 +1089,11 @@
 	function placeBubble(name) {
 		placeMoodDot(name);
 		const b = speechBubbles[name] || actionBubbles[name];
-		if (b) b.box.setPosition(pronunciatios[name].x, pronunciatios[name].y - 12);
+		if (!b) return;
+		b.box.setPosition(pronunciatios[name].x, pronunciatios[name].y - 12);
+		// Zoomed out the world shrinks: grow the box back (up to 2.5x) so the words stay readable
+		const zoom = typeof zoomLevel === "number" && zoomLevel > 0 ? zoomLevel : 1;
+		b.box.setScale && b.box.setScale(Math.min(2.5, Math.max(1, 1 / zoom)));
 	}
 
 	function removeBubble(name) {
@@ -1093,7 +1111,8 @@
 	}
 
 	// A speech-bubble-sized box: LLM text goes into a Phaser text object (canvas), never into HTML
-	function makeBubbleBox(txt, style, fill, stroke, alpha) {
+	// thought: two small circles lead to the head instead of the speech tail
+	function makeBubbleBox(txt, style, fill, stroke, alpha, thought) {
 		const label = gameScene.add.text(0, 0, txt, style);
 		const pad = 4, w = label.width + pad * 2, h = label.height + pad * 2;
 		label.setPosition(-w / 2 + pad, -h - 6 + pad);
@@ -1102,9 +1121,16 @@
 		g.lineStyle(1, stroke, 1);
 		g.fillRoundedRect(-w / 2, -h - 6, w, h, 4);
 		g.strokeRoundedRect(-w / 2, -h - 6, w, h, 4);
-		g.fillTriangle(-4, -6.5, 4, -6.5, 0, 0);
-		g.lineBetween(-4, -6, 0, 0);
-		g.lineBetween(4, -6, 0, 0);
+		if (thought) {
+			g.fillCircle(0, -4, 2.5);
+			g.strokeCircle(0, -4, 2.5);
+			g.fillCircle(0, 0, 1.5);
+			g.strokeCircle(0, 0, 1.5);
+		} else {
+			g.fillTriangle(-4, -6.5, 4, -6.5, 0, 0);
+			g.lineBetween(-4, -6, 0, 0);
+			g.lineBetween(4, -6, 0, 0);
+		}
 		return gameScene.add.container(0, 0, [g, label]).setDepth(LABEL_DEPTH + 0.5);
 	}
 
@@ -1125,7 +1151,8 @@
 		showCaption(name, line);
 	}
 
-	// Pale italic note of what a resident just started doing; not while speaking or asleep
+	// Warm paper box with dark text and a thought-bubble tail: what a resident just started doing;
+	// not while speaking or asleep. Opaque and as readable as speech (dark on near-white)
 	function showActionBubble(name, text, asleep) {
 		text = String(text || "").trim();
 		if (!text || lastBubbleAction[name] === text) return;
@@ -1134,10 +1161,9 @@
 		removeActionBubble(name);
 		if (text.length > ACTION_BUBBLE_CHARS) text = text.slice(0, ACTION_BUBBLE_CHARS - 1).trimEnd() + "…";
 		const box = makeBubbleBox(text, {
-			font: "italic 9px sans-serif", color: "#555555", resolution: 2,
-			wordWrap: { width: 120, useAdvancedWrap: true }
-		}, 0xf2f2f2, 0x999999, 0.7);
-		box.setAlpha && box.setAlpha(0.8);
+			font: "bold 12px sans-serif", color: "#1b1b1b", resolution: 2,
+			wordWrap: { width: 150, useAdvancedWrap: true }
+		}, 0xfff4cc, 0x8a6d00, 1, true);
 		actionBubbles[name] = { box, remaining: ACTION_BUBBLE_MS };
 		placeBubble(name);
 	}
@@ -1644,11 +1670,7 @@
 
 	  // Mouse wheel zoom
 	  this.input.on('wheel', function(pointer, gameObjects, deltaX, deltaY, deltaZ) {
-	    if (deltaY < 0) {
-	      zoomLevel = Math.min(zoomMax, zoomLevel + zoomStep);
-	    } else if (deltaY > 0) {
-	      zoomLevel = Math.max(zoomMin, zoomLevel - zoomStep);
-	    }
+	    if (deltaY !== 0) zoomLevel = stepZoom(zoomLevel, deltaY < 0 ? 1 : -1);
 
 	    camera.setZoom(zoomLevel);
 
@@ -1721,7 +1743,7 @@
 	    pronunciatios[persona_name] = emojiText;
 	    // Mood mark beside the emoji (colour and 🤒 are set per step: paintMoodDot)
 	    moodDots[persona_name] = this.add.text(0, 0, "●", {
-	      font: "13px sans-serif", color: MOOD_COLORS.neutral, resolution: 4,
+	      font: MOOD_DOT_FONT, color: MOOD_COLORS.neutral, resolution: 4,
 	      stroke: "#000000", strokeThickness: 3
 	    }).setOrigin(0.5, 0.5).setDepth(LABEL_DEPTH);
 

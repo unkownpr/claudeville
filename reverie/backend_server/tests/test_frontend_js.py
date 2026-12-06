@@ -4,6 +4,7 @@ animateMovements indexes movements["persona"][name] for every persona, so a
 step must contain an entry for each persona even when a move raises.
 """
 
+import re
 import tempfile
 from pathlib import Path
 import unittest
@@ -158,7 +159,8 @@ class HomeTemplatesTest(unittest.TestCase):
     def test_bar_is_one_thin_line_with_settings_popover(self):
         home = (self.TEMPLATES / "home.html").read_text()
         bar = home.split('id="control-bar"')[1].split('id="status-strip"')[0]
-        self.assertIn("Claudeville", bar)
+        self.assertIn("Çınarlı", bar)
+        self.assertNotIn("Claudeville", bar)
         for ident in ("game-time-content", "play_button", "pause_button", "skip_button", "speed_label",
                       "sim-status", "settings_button"):
             self.assertIn(f'id="{ident}"', bar)
@@ -285,7 +287,7 @@ class HomeTemplatesTest(unittest.TestCase):
         self.assertNotIn("innerHTML", caption)
         home = (self.TEMPLATES / "home.html").read_text()
         for ident in ('id="video_button"', 'id="video-badge"', 'id="video-caption"', 'id="video-clock"',
-                      "Claudeville · yapay zekâ kasabası"):
+                      "Çınarlı · yapay zekâ kasabası"):
             self.assertIn(ident, home)
         css = (self.TEMPLATES.parents[1] / "static_dirs/css/style.css").read_text()
         # video mode hides the bar, the strip, the card, the popover and the status line: map + title + clock + caption
@@ -438,15 +440,17 @@ const fs = require("fs");
 const code = fs.readFileSync(process.argv[2], "utf8");
 function mk(store) {
   const boxes = [], talk = [], caps = [], chips = [];
-  const gfx = () => new Proxy({}, { get: () => () => gfx() });
+  const calls = [];
+  const gfx = () => new Proxy({}, { get: (_t, k) => (...a) => { calls.push([k, ...a]); return gfx(); } });
   const scene = { add: {
     text: (x, y, t, st) => ({ text: t, style: st, width: 60, height: 12, setPosition() { return this; } }),
     graphics: gfx,
     container: (x, y, kids) => { const c = { kids, dead: false, setDepth() { return c; },
-      setPosition() { return c; }, destroy() { c.dead = true; } }; boxes.push(c); return c; },
+      setPosition() { return c; }, setScale(v) { c.scale = v; return c; }, destroy() { c.dead = true; } };
+      boxes.push(c); return c; },
   } };
   const sb = { gameScene: scene, LABEL_DEPTH: 5, playbackSpeed: 5, console,
-    personas: { A: {}, B: {} }, pronunciatios: { A: { x: 1, y: 30 }, B: { x: 9, y: 30 } },
+    zoomLevel: 1, personas: { A: {}, B: {} }, pronunciatios: { A: { x: 1, y: 30 }, B: { x: 9, y: 30 } },
     addTalkLine: (v, s, l) => talk.push([v, s, l]), markChipNew: (n) => chips.push(n),
     showCaption: (n, l) => caps.push([n, l]), placeMoodDot: () => {},
     localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } },
@@ -454,7 +458,7 @@ function mk(store) {
   vm.runInNewContext(code + "\n;this.api = { showNewChatLines, tickBubbles, showActionBubble };", sb);
   const live = () => boxes.filter(b => !b.dead).map(b => ({ text: b.kids[1].text,
     italic: /italic/.test(b.kids[1].style.font) }));
-  return { api: sb.api, live, boxes, talk, caps, chips };
+  return { api: sb.api, live, boxes, talk, caps, chips, calls, sb };
 }
 const chat = n => [["A", "l1"], ["B", "l2"], ["A", "l3"], ["B", "l4"], ["A", "l5"]].slice(0, n);
 const mv = n => ({ persona: { A: { chat: chat(n), chatting_with: "B" }, B: { chat: chat(n), chatting_with: "A" } } });
@@ -491,6 +495,25 @@ out.b_speaking = e.live().map(b => b.text);
 e = mk({});
 e.api.showActionBubble("A", "Uyuyor", true);
 out.b_asleep = e.live().length;
+// d: the action bubble reads as well as speech: opaque light box, dark bold text >= 11 px, thought tail
+e = mk({});
+e.api.showActionBubble("A", "Çay demliyor", false);
+const ab = e.boxes[0].kids[1].style;
+out.d_style = { font: ab.font, color: ab.color };
+out.d_fill = e.calls.filter(c => c[0] === "fillStyle");
+out.d_line = e.calls.filter(c => c[0] === "lineStyle");
+out.d_circles = e.calls.filter(c => c[0] === "fillCircle").length;
+out.d_triangles = e.calls.filter(c => c[0] === "fillTriangle").length;
+const sp = mk({});
+sp.api.showNewChatLines({ persona: { A: { chat: [["A", "merhaba"]], chatting_with: "B" }, B: {} } });
+out.d_speech_fill = sp.calls.filter(c => c[0] === "fillStyle");
+out.d_speech_triangles = sp.calls.filter(c => c[0] === "fillTriangle").length;
+// e: zoomed out the box grows back, zoomed in it stays 1
+for (const z of [1, 2, 0.5, 0.3]) {
+  e = mk({}); e.sb.zoomLevel = z;
+  e.api.showActionBubble("A", "Çay demliyor", false);
+  (out.e_scale = out.e_scale || []).push(e.boxes[0].scale);
+}
 // c: the setting is off
 e = mk({ "claudeville.balloons": "0" });
 e.api.showActionBubble("A", "Çay demliyor", false);
@@ -534,12 +557,27 @@ console.log(JSON.stringify(out));
 
     def test_action_bubble_follows_a_changed_action_only(self):
         got = self.run_node()
-        self.assertEqual(got["b_first"], [{"text": "Çay demliyor", "italic": True}])
+        self.assertEqual(got["b_first"], [{"text": "Çay demliyor", "italic": False}])
         self.assertEqual(got["b_gone"], 0)
         self.assertEqual(got["b_same"], 0)
         self.assertEqual(got["b_changed"], ["Kitap okuyor"])
         self.assertEqual(len(got["b_long"]), 60)
         self.assertTrue(got["b_long"].endswith("…"))
+
+    def test_action_bubble_is_opaque_dark_on_light_and_not_a_speech_balloon(self):
+        got = self.run_node()
+        size = int(re.match(r"(?:bold )?(\d+)px", got["d_style"]["font"]).group(1))
+        self.assertGreaterEqual(size, 11)
+        self.assertNotIn("italic", got["d_style"]["font"])
+        self.assertEqual(got["d_style"]["color"], "#1b1b1b")  # as dark as the speech text
+        self.assertEqual(got["d_fill"], [["fillStyle", 0xfff4cc, 1]])  # alpha 1: not see-through
+        self.assertEqual(got["d_line"][0][1], 1)
+        self.assertEqual((got["d_circles"], got["d_triangles"]), (2, 0))  # a thought tail, not the speech tail
+        self.assertEqual(got["d_speech_fill"], [["fillStyle", 0xffffff, 0.95]])
+        self.assertEqual(got["d_speech_triangles"], 1)
+
+    def test_bubbles_grow_back_when_the_camera_zooms_out(self):
+        self.assertEqual(self.run_node()["e_scale"], [1, 1, 2, 2.5])
 
     def test_no_action_bubble_while_speaking_or_asleep(self):
         got = self.run_node()
@@ -555,6 +593,52 @@ console.log(JSON.stringify(out));
         html = (self.TEMPLATES / "home.html").read_text()
         self.assertRegex(html, r'<input id="balloons-on" type="checkbox" checked>')
         self.assertIn("claudeville.balloons", (self.TEMPLATES / "main_script.html").read_text())
+
+
+class ZoomStepsScriptRunTest(unittest.TestCase):
+    """Wheel zoom lands only on steps where 32 * zoom is a whole number (no tile seams); run by node."""
+
+    TEMPLATES = Path(__file__).resolve().parents[3] / "environment/frontend_server/templates/home"
+    DRIVER = r"""
+const vm = require("vm"), fs = require("fs");
+const sb = {};
+vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n;this.api = { ZOOM_STEPS, stepZoom };", sb);
+const { ZOOM_STEPS, stepZoom } = sb.api;
+const out = { steps: ZOOM_STEPS };
+let z = 1; const ins = [];
+for (let i = 0; i < 12; i++) { z = stepZoom(z, 1); ins.push(z); }
+out.ins = ins;
+z = 1; const outs = [];
+for (let i = 0; i < 12; i++) { z = stepZoom(z, -1); outs.push(z); }
+out.outs = outs;
+out.between = [stepZoom(0.7, 1), stepZoom(0.7, -1), stepZoom(1.3, 1), stepZoom(1.3, -1), stepZoom(9, -1), stepZoom(0.1, 1)];
+console.log(JSON.stringify(out));
+"""
+
+    def test_every_step_is_a_whole_number_of_pixels_per_tile_and_the_ends_hold(self):
+        import json
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node yok")
+        js = (self.TEMPLATES / "main_script.html").read_text()
+        block = js.split("// ---- zoom steps")[1].split("// ---- end zoom steps")[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "b.js").write_text(block, encoding="utf-8")
+            (Path(tmp) / "d.js").write_text(self.DRIVER, encoding="utf-8")
+            done = subprocess.run([node, "d.js", "b.js"], cwd=tmp, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = json.loads(done.stdout.strip().splitlines()[-1])
+        for z in got["steps"]:
+            self.assertEqual(32 * z, int(32 * z), z)
+        self.assertEqual(got["steps"], sorted(got["steps"]))
+        self.assertEqual(got["ins"], [1.25, 1.5, 2, 2.5, 3] + [3] * 7)
+        self.assertEqual(got["outs"], [0.75, 0.5, 0.25] + [0.25] * 9)
+        self.assertEqual(got["between"], [0.75, 0.5, 1.5, 1.25, 2.5, 0.25])
+        # the wheel handler uses the steps, not an additive fractional step
+        self.assertNotIn("zoomStep", js)
 
 
 if __name__ == "__main__":

@@ -61,7 +61,7 @@ class SickOwnerTest(Town):
         self.assertEqual(money._pending_income, {})
         address, text = work.closed_door(cemal, SHOPS, "Şen Bakkal'a yürüyor")
         self.assertEqual(address, HOME)
-        self.assertIn("kapalı (sahibi hasta)", text)
+        self.assertEqual(text, "Şen Bakkal kapalı olduğundan olduğu yerde kalıyor.")
 
     def test_a_sick_resident_is_not_told_they_are_late(self):
         s = body("Hasan", BAKER_JOB, HOME, at(6, 10), "yatıyor")

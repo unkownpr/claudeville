@@ -849,8 +849,8 @@ class ReverieServer:
                             }
                         ), 503
 
-                if claude_structure.PROVIDER != "openai":
-                    claude_structure.llm_clear_outage()  # Başlat lifts a Claude outage pause
+                # Başlat lifts an outage pause: Claude's (no probe) or a local one whose probe just passed
+                claude_structure.llm_clear_outage()
 
                 reload = False
                 if fresh or (base is not None and base != self._base_key()):
