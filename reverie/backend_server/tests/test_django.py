@@ -143,8 +143,8 @@ class CsrfTest(InRunDir):
         home = "".join(
             (templates / "home" / f).read_text() for f in ("main_script.html", "outside_script.html")
         )
-        self.assertEqual(home.count("method: 'POST'") + home.count('method: "POST"'), 5)
-        self.assertEqual(home.count('"X-CSRFToken": CSRF_TOKEN'), 5)
+        self.assertEqual(home.count("method: 'POST'") + home.count('method: "POST"'), 6)
+        self.assertEqual(home.count('"X-CSRFToken": CSRF_TOKEN'), 6)
         outside = (templates / "home" / "outside_script.html").read_text()
         self.assertEqual(outside.count('method: "POST"'), 1)
         self.assertEqual(outside.count('"X-CSRFToken": CSRF_TOKEN'), 1)
