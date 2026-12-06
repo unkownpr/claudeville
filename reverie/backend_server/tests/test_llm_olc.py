@@ -87,3 +87,54 @@ class ProbeModeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplayTest(unittest.TestCase):
+    """replay: captured step bodies go out unchanged but for the model; medians and fields."""
+
+    PRETTY = '{\n  "continuing": true,\n  "thoughts": [\n    {"content": "Ekmek pişti."}\n  ]\n}'
+    LINE = '{"continuing":true}'
+
+    def run_replay(self, replies):
+        import json
+        import tempfile
+        body = {"model": "old", "messages": [{"role": "user", "content": "x"}],
+                "response_format": {"type": "json_schema",
+                                    "json_schema": {"schema": {"properties": {"continuing": {}}}}}}
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
+            f.write((json.dumps(body) + "\n") * len(replies))
+        self.addCleanup(os.unlink, f.name)
+        sent, it = [], iter(replies)
+
+        def fake(method, url, body, timeout):
+            sent.append(body)
+            return next(it)
+
+        out = io.StringIO()
+        with mock.patch.object(llm_openai, "_http", fake), contextlib.redirect_stdout(out):
+            rc = lo.main(["replay", "--bodies", f.name, "--base-url", "http://fake/v1",
+                          "--model", "new"])
+        return rc, out.getvalue(), sent
+
+    def test_bodies_go_out_with_the_model_swapped(self):
+        rc, text, sent = self.run_replay([ok(self.LINE, 100, 8), ok(self.PRETTY, 120, 30)])
+        self.assertEqual(rc, 0)
+        self.assertEqual([b["model"] for b in sent], ["new", "new"])
+        self.assertEqual(sent[0]["response_format"]["type"], "json_schema")
+        self.assertIn("cevap 19 token", text)
+        self.assertIn("geçersiz JSON: 0/2", text)
+
+    def test_bad_json_over_a_fifth_fails(self):
+        rc, text, _ = self.run_replay([ok("hazırım"), ok(self.LINE)])
+        self.assertEqual(rc, 1)
+        self.assertIn("geçersiz JSON: 1/2", text)
+
+    def test_indentation_is_counted_as_its_own_field(self):
+        shares = lo.field_tokens(self.PRETTY, 30)
+        self.assertGreater(shares["boşluk"], 0)
+        self.assertEqual(lo.field_tokens(self.LINE, 5)["boşluk"], 0)
+        self.assertLess(shares["boşluk"], 30)
+
+    def test_spread_picks_evenly(self):
+        self.assertEqual(lo.spread(list(range(10)), 5), [0, 2, 4, 6, 8])
+        self.assertEqual(lo.spread([1, 2], 5), [1, 2])

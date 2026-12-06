@@ -74,7 +74,7 @@ class CallShapeTest(ProviderBase):
         self.assertEqual(body["max_tokens"], 480)
         self.assertEqual(body["model"], "m")
         schema = body["response_format"]["json_schema"]["schema"]
-        self.assertEqual(schema, lp.step_schema(["Çınar Fırın"], ["Ali Usta"]))
+        self.assertEqual(schema, lp.step_schema(["Çınar Fırın"], ["Ali Usta"], visitor=False))
         self.assertEqual(fake.call_args.args[:2], ("POST", "http://fake/v1/chat/completions"))
         self.assertEqual(result.parse_errors, [])
         self.assertIsNone(self.client.last_error)

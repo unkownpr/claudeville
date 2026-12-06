@@ -31,12 +31,13 @@ _COMMON_RULES = """KURALLAR
 
 _KIND_RULES = {
     "step": """ŞU AN NE YAPACAĞINA KARAR VERİYORSUN
-- Cevabın, istenen alanları taşıyan tek bir JSON nesnesi olur.
-- Yaptığın iş sürüyorsa ve önemli bir şey değişmediyse "continuing": true yaz ve "action" alanını boş bırak.
-- Bir eylem yazıyorsan "description" üçüncü tekil kişiyle, şimdiki zamanda olur ("kahvaltı yapıyor"); asla "ben" deme.
-- Konuşmak istemiyorsan "wants_to_talk": false yaz. Yalnızca yakındaki kişilerle konuşabilirsin.
-- Bir söze nasıl karşılık verdiğini "stance" ile yaz: kabul, ertele, hayır, şaka ya da soğuk; ruh halin ve aranızdaki duruma göre.
-- Karşındaki ziyaretçiye "visitor_reply" alanıyla, en çok iki cümleyle cevap ver; ona "social" ile konuşma.
+- Cevabın tek satırlık, girintisiz tek bir JSON nesnesidir. Yalnızca dolu alanları yaz; boş metin, boş liste ya da null yazma.
+- Yaptığın iş sürüyorsa ve önemli bir şey değişmediyse yalnızca {"continuing":true} yaz; "action" yazma.
+- Yeni bir eylemde "continuing": false ve "action" yaz. "description" üçüncü tekil kişiyle, şimdiki zamanda olur ("kahvaltı yapıyor"); asla "ben" deme.
+- Yalnızca yakındaki biriyle konuşacaksan "social" yaz ("wants_to_talk": true, "target", "conversation_line"); bir söze karşılığını "stance" ile ver: kabul, ertele, hayır, şaka ya da soğuk, ruh haline ve aranızdaki duruma göre.
+- Aklından önemli bir şey geçtiyse "thoughts"a tek kısa cümle yaz.
+- Karşındaki ziyaretçiye "visitor_reply" alanıyla, en çok iki cümleyle cevap ver; ona "social" ile konuşma. Ziyaretçi yoksa bu alanı yazma.
+- Biçim örneği: {"continuing":false,"action":{"description":"tezgâhı siliyor","duration_minutes":10,"location":{"sector":"<listedeki yer>","arena":"<oda>","object":"<eşya>"},"emoji":"🧽"},"thoughts":[{"content":"Bugün işler yavaş."}]}
 
 GERÇEKLİK KISITLARI (her adımda geçerli)
 - Yalnızca şu an bulunduğun yerdeki nesnelerle etkileşebilirsin; başka yerdeki bir şeyi kullanmak için önce oraya git. Eylemin konumu, bulunduğun ya da gittiğin yer olur.
@@ -44,7 +45,7 @@ GERÇEKLİK KISITLARI (her adımda geçerli)
 - Eylemler gerçekçi sürer: selamlaşma 1-2 dk, telefona bakma 2-3 dk, duş ve giyinme 5-10 dk, yemek 15-30 dk, yolculuk mesafeye göre, çalışma 60-180 dk, sosyalleşme 30-60 dk, uyku 360-480 dk.
 - Saate uymayan iş planlama (sabah 7'de öğle yemeği, öğlen uyku). Programın bir rehberdir, senaryo değil; duruma göre uyum sağla.
 - Konuşurken yerinde dur; uzaktaki birine seslenecekse önce yaklaş, konuşmanın ortasında yürüyüp gitme.
-- Bu an sende bir şey kıpırdattıysa (yeni iş, konuşma, sürpriz, aksilik) "feelings"e tek kısa satır yaz, devam ederken de; aynısını iki kez yazma. Beden duygu değildir.""",
+- Bu an sende bir şey kıpırdattıysa (yeni iş, konuşma, sürpriz, aksilik) "feelings"e tek kısa satır yaz ("event", "summary", "valence", "intensity", varsa "target"), devam ederken de; aynısını iki kez yazma. Beden duygu değildir.""",
     "plan": """GÜNÜNÜ PLANLIYORSUN
 - Cevabın tek bir JSON nesnesi olur: uyanma saati, günün hedefleri ve süreleriyle program.
 - Program, kendi yaşamında gerçekten yapacağın somut işlerden oluşur; "çalışmak" gibi genel etiketler yazma.
@@ -311,18 +312,23 @@ def _enum(base: dict, values) -> dict:
 # cuts it at a sentence (character.shorten), a grammar cut would end it mid-word.
 STEP_TEXT_CAPS = {"description": 80, "place": 40, "emoji": 8, "line": 200, "thought": 120,
                   "summary": 100, "name": 40}
-STEP_MAX_THOUGHTS = 2
+# hiz 2: a measured answer was ~300 tokens, about a third of it indentation, two thoughts, empty
+# feelings/visitor_reply and seven fields per feeling. One line, filled fields only, one thought,
+# no relevance/agency (limbic reads valence and intensity; agency comes from EVENT_HINTS). The
+# server's grammar rejects whitespace and gives up on the schema at the first indented token.
+STEP_MAX_THOUGHTS = 1
 STEP_MAX_FEELINGS = 1
 
 
-def step_schema(valid_sectors, nearby_names) -> dict:
-    """JSON schema of a local step answer (field names as parse_step_response reads them)."""
+def step_schema(valid_sectors, nearby_names, visitor: bool = True) -> dict:
+    """JSON schema of a local step answer (field names as parse_step_response reads them).
+    visitor=False leaves visitor_reply out: with no visitor talking it only drew stray lines."""
     caps = STEP_TEXT_CAPS
     names = [n for n in dict.fromkeys(nearby_names or []) if n]
     target: dict = {"type": ["string", "null"], "maxLength": caps["name"]}
     if names:
         target["enum"] = names + [None]
-    return {
+    schema = {
         "type": "object",
         "properties": {
             "continuing": {"type": "boolean"},
@@ -377,8 +383,6 @@ def step_schema(valid_sectors, nearby_names) -> dict:
                         "summary": {"type": "string", "maxLength": caps["summary"]},
                         "valence": {"type": "number", "minimum": -1, "maximum": 1},
                         "intensity": {"type": "number", "minimum": 0, "maximum": 1},
-                        "relevance": {"type": "number", "minimum": 0, "maximum": 1},
-                        "agency": {"type": "string", "enum": ["self", "other", "circumstance"]},
                         "target": {"type": ["string", "null"], "maxLength": caps["name"]},
                     },
                     "required": ["event", "summary"],
@@ -386,8 +390,11 @@ def step_schema(valid_sectors, nearby_names) -> dict:
             },
             "visitor_reply": {"type": "string", "maxLength": 200},
         },
-        "required": ["continuing", "social"],
+        "required": ["continuing"],  # the rest only when filled (hiz 2)
     }
+    if not visitor:
+        del schema["properties"]["visitor_reply"]
+    return schema
 
 
 def plan_schema() -> dict:
