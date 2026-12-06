@@ -11,7 +11,8 @@ import datetime
 import re
 
 from persona import recall
-from persona.turkce import fold, low
+from persona import turkce
+from persona.turkce import fold
 
 VISITOR = "Ziyaretçi"
 RELAY_FACTOR = 0.8
@@ -28,8 +29,6 @@ REPEAT_CAP = 0.9    # ... but never past this on the visitor's word alone
 # What may follow a first name: Turkish case/possessive endings, folded (ı->i, ü->u).
 _SUFFIXES = {"", "in", "un", "nin", "nun", "e", "a", "ye", "ya", "i", "u", "yi", "yu", "de", "da",
              "te", "ta", "den", "dan", "ten", "tan", "le", "la", "yle", "yla", "ler", "lar"}
-# Loanword names whose final "l" is palatal, so they take front-vowel endings (Kemal'den)
-_FRONT_NAMES = {"kemal", "cemal", "nihal", "kamal", "helal"}
 _WORD = re.compile(r"[^\W_]+")
 
 
@@ -58,13 +57,7 @@ def confirm(old, new):
 def _ablative(name):
     """'Kemal' -> "Kemal'den", 'Hasan' -> "Hasan'dan", 'Halit' -> "Halit'ten"."""
     first = (name or "").split()[0] if (name or "").split() else ""
-    if not first:
-        return ""
-    word = low(first)
-    vowel = next((c for c in reversed(word) if c in "aeıioöuü"), "e")
-    hard = word[-1] in "çfhkpsşt"
-    back = vowel in "aıou" and word not in _FRONT_NAMES
-    return f"{first}'{'t' if hard else 'd'}{'a' if back else 'e'}n"
+    return turkce.ablative(first) if first else ""
 
 
 def label(source, certainty):

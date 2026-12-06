@@ -271,11 +271,21 @@ def refresh(reverie):
         traceback.print_exc()
 
 
+def _shut_tail(owner, now):
+    """"; Şen Bakkal şu an kapalı, onun yerine açabilirsin" for the sick owner's places that stand
+    shut (a neighbour may open them: money.stand_in); '' when none or someone minds them."""
+    from persona import money  # money imports health: only here
+    owns = (getattr(owner, "job", None) or {}).get("owns") or []
+    shut = [str(x) for x in owns if stays_home(owner)
+            and money.shop_open(places.active().town, x, now, True) is False]
+    return f"; {', '.join(shut)} şu an kapalı, istersen onun yerine açabilirsin" if shut else ""
+
+
 def _refresh(reverie):
     now = getattr(reverie, "curr_time", None)
     people = getattr(reverie, "personas", None) or {}
-    if not now or not people:
-        return
+    if not now or not people or not places.active().sectors:
+        return  # a cluster without a town file (Smallville) has no illness
     day, town = now.date(), places.active().town
     run = getattr(reverie, "sim_code", "") or ""
     spent = {}
@@ -302,7 +312,9 @@ def _refresh(reverie):
             mark = f"{other}|{oh['since']}"
             if mark not in h["saw"] and not needs.is_asleep(s):
                 h["saw"].append(mark)
-                item = {"text": f"{other} {kind['seen']}", "time": now}
+                # quiet: becomes a first-hand memory with the next step but is not shown, and
+                # does not make the resident ask the model alone (health_news says it once)
+                item = {"text": f"{other} {kind['seen']}", "time": now, "quiet": True}
                 s.sightings = (list(getattr(s, "sightings", None) or []) + [item])[-SIGHTS_MAX:]
         h["saw"] = h["saw"][-20:]
         seen_sick = []
@@ -313,11 +325,8 @@ def _refresh(reverie):
                 continue  # recovered (or on the mend): the line goes with the illness
             seen_sick.append([other, _household(s) == _household(people[other].scratch) != ""])
             o = people[other].scratch
-            owns = (getattr(o, "job", None) or {}).get("owns") or []
-            tail = f"; {', '.join(str(x) for x in owns)} sahipsiz kaldı" if owns \
-                and stays_home(o) else ""
             news.append(f"{_first(other)} hasta; ona uğrayabilir, yemek götürebilir ya da "
-                        f"işini üstlenebilirsin{tail}")
+                        f"işini üstlenebilirsin{_shut_tail(o, now)}")
         s.health_news = news[:2]
         s.health_sick_seen = seen_sick  # [name, same household]: heart seeds the worry from it
 

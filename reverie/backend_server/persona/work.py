@@ -52,7 +52,7 @@ def closed_shops(town, now, skip=()) -> list[tuple[str, str]]:
     words it: only those that open soon, or whose owner is late."""
     out = []
     for name in places.active().sectors:
-        if not places.active().is_shop(name) or name in skip:
+        if not _sells(name) or name in skip:
             continue
         note = money.shop_closed_note(name, now) if money.shop_open(town, name, now) is False else ""
         if not note:
@@ -80,18 +80,32 @@ def closed_shop_lines(scratch) -> list[str]:
     return ["Şu an kapalı: " + "; ".join(f"{name} ({note})" for name, note in shut) + "."]
 
 
+def _sells(sector):
+    """A place that sells over a counter or a table: a shop, an eatery, the coffee house."""
+    reg = places.active()
+    return bool(reg.is_shop(sector) or reg.is_food(sector))
+
+
+def _sick_owner(sector):
+    seen = money._people.get(money._owner_of(sector))
+    return bool(seen is not None and health.stays_home(seen))
+
+
 def closed_door(scratch, address, description):
     """(address, description) of a step that heads for a shut shop: the resident stays where
     they are and the caption says why. The owner and a shift's staff are let in; so is
-    anyone already inside. Shops with no owner or no hours are open (money.shop_open)."""
+    anyone already inside; so is whoever goes to open a sick owner's shop for them. A place that
+    sells is a shop, an eatery or the coffee house (a shut one sells nothing: money.may_eat).
+    Shops with no owner or no hours are open (money.shop_open)."""
     reg = places.active()
     now = getattr(scratch, "curr_time", None)
     sector = _sector(address)
     here = getattr(scratch, "act_address", None) or ""
-    if not (reg.town and now and here and sector and reg.is_shop(sector)
+    if not (reg.town and now and here and sector and _sells(sector)
             and fold(sector) != fold(_sector(here))
             and money._owner_of(sector) not in (None, scratch.name)
             and not money._on_shift(scratch, sector)
+            and not (money.stand_in_text(description) and _sick_owner(sector))
             and not money.shop_open(reg.town, sector, now)):
         return address, description
     return here, f"{sector} şu an kapalı ({money.shop_closed_note(sector, now)}); gitmekten vazgeçiyor."

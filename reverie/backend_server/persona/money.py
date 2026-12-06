@@ -10,6 +10,7 @@ import random
 import re
 
 from persona import almanac, health, places
+from persona.turkce import at_clock
 from persona.turkce import fold as _fold
 from persona.turkce import low as _low
 from persona.needs import (
@@ -386,14 +387,35 @@ def _owner_of(shop):
     return next((o for place, o in OWNERS.items() if _fold(place) == _fold(shop or "")), None)
 
 
+# What a neighbour's action says when they mind a sick owner's shop ("Recep'in yerine
+# dükkânı açıyor"); they must also be standing in it (stand_in).
+STAND_IN_RE = re.compile(r"yerine|vekil|nöbet|\baç(ıyor|ıp|ar|tı|mış|maya)\b|kasada|işletiyor",
+                         re.I)
+
+
+def stand_in_text(description):
+    """The action says it minds someone else's shop ("Recep'in yerine dükkânı açmaya gidiyor")."""
+    return bool(STAND_IN_RE.search(_low(description)))
+
+
+def stand_in(shop):
+    """The resident (not the owner) who stands in `shop` and minds it, else None. The one way a
+    shop whose owner is too ill to come is open: a relative or a neighbour opens it for them."""
+    owner = _owner_of(shop)
+    return next((p for name, p in _people.items()
+                 if name != owner and _at_post(p, shop) and stand_in_text(p.act_description)
+                 and not is_travel(_low(p.act_description))), None)
+
+
 def shop_open(town, shop, now, present=None):
     """Is the shop (a sector) open at `now`? The one place that says it.
 
     Open when its owner is within a shift of theirs at that sector and actually there:
     `present` None looks where the owner was last seen, True/False is the caller's word
     (the illness branch passes False for a sick owner). A holiday has no shift, so no
-    shop. Open without a question where nothing says otherwise: no town (old maps), no
-    owner, an owner never seen, or an owner with no shift at that sector.
+    shop. A sick owner's shop is shut unless someone stands in for them (stand_in), and then
+    its takings are the owner's. Open without a question where nothing says otherwise: no
+    town (old maps), no owner, an owner never seen, or an owner with no shift at that sector.
     """
     owner = _owner_of(shop)
     seen = _people.get(owner) if owner else None
@@ -401,9 +423,10 @@ def shop_open(town, shop, now, present=None):
     if not town or not now or seen is None \
             or not any(_fold(x.get("at") or "") == _fold(shop) for x in job.get("shifts") or []):
         return True
-    if not _shift_windows(job, shop, now, now + datetime.timedelta(microseconds=1)) \
-            or health.stays_home(seen):  # an owner too ill to leave the house keeps it shut
+    if not _shift_windows(job, shop, now, now + datetime.timedelta(microseconds=1)):
         return False
+    if health.stays_home(seen):  # an owner too ill to leave the house keeps it shut ...
+        return stand_in(shop) is not None  # ... unless someone minds it for them
     return _at_post(seen, shop) if present is None else bool(present)
 
 
@@ -432,7 +455,8 @@ def shop_closed_note(shop, now):
     if not ahead:
         return "bugün açılmaz"
     when = ahead[0]
-    return f"{when:%H:%M}'de açılır" if when.date() == now.date() else f"yarın {when:%H:%M}'de açılır"
+    opens = f"{at_clock(when)} açılır"
+    return opens if when.date() == now.date() else f"yarın {opens}"
 
 
 def _note_attend(scratch, job, start, end, action):
@@ -1472,6 +1496,11 @@ def may_eat(scratch, kind, action=None, owners=None):
     if not place or not kind:
         return True
     action = getattr(scratch, "act_description", None) if action is None else action
+    # A shut place sells nothing (the door is shut to those outside, closed_door); one who is
+    # still inside after closing eats only what they brought
+    if shop_open(places.active().town, place, getattr(scratch, "curr_time", None), True) is False \
+            and not BROUGHT_RE.search(action or "") and stand_in(place) is not scratch:
+        return False
     entry = (_guests.get(place) or {}).get(scratch.name)
     taken = _counter_take(_low(action), kind, entry) \
         and not _not_ready(entry, kind, getattr(scratch, "curr_time", None))
@@ -1769,7 +1798,8 @@ def _pay(scratch, action, owners):
 def _pay_at_till(scratch, action, sector, owner, place):
     """A guest's own eating or buying at a till is billed at the venue's price, once per
     kind per visit, and credited to the owner. The owner and the shift staff eat free."""
-    if owner == scratch.name or _on_shift(scratch, sector):
+    if owner == scratch.name or _on_shift(scratch, sector) \
+            or (stand_in(sector) is scratch):
         return
     if not shop_open(places.active().town, sector, getattr(scratch, "curr_time", None), True):
         return  # outside its hours or a holiday: nothing is sold (no flapping on the owner's walks)

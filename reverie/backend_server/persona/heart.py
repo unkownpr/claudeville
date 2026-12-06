@@ -22,7 +22,8 @@ goals (reached, given up).
 
 import datetime
 
-from persona import almanac, emotions, health, needs, places
+from persona import almanac, emotions, health, money, needs, places
+from persona import turkce, visitor
 from persona.turkce import fold
 
 NEG_PER_DAY = 2
@@ -39,6 +40,7 @@ WARM_AFFECTION = 0.2
 RESENT_AT = 0.2          # the same line belief.relation_phrase draws for "ona kırgınsın"
 AWAY_BLOCK_H = 3         # the keep-away draw is made again every few hours
 CARRY_SHOWN = datetime.timedelta(hours=3)
+AMENDS_KEPT = datetime.timedelta(hours=3)  # after an amends line the grudge rules leave the pair be
 
 BAD_WEATHER = {"yağmurlu": "Yağmurda dışarıdasın, ıslandın.",
                "karlı": "Karda dışarıdasın, donuyorsun.",
@@ -104,33 +106,21 @@ def seed_gift(persona, amount):
                       agency="other"))
 
 
-def _clock(day, text):
-    try:
-        h, m = str(text).split(":")
-        return datetime.datetime.combine(day, datetime.time(int(h), int(m)))
-    except (ValueError, TypeError):
-        return None
-
-
 def _sector(scratch):
     parts = (getattr(scratch, "act_address", None) or "").split(":")
     return parts[1] if len(parts) > 1 else ""
 
 
 def shifts_today(scratch):
-    """[(start, end, place)] of the resident's shifts today (days empty = every day)."""
+    """[(start, end, place)] of the resident's shifts touching today: the one shift logic of the
+    town (money._shift_windows: days, holidays, a shift past midnight)."""
     now = scratch.curr_time
-    out = []
-    holiday = (now.month, now.day) in almanac.HOLIDAYS
-    for sh in (getattr(scratch, "job", None) or {}).get("shifts") or []:
-        if not isinstance(sh, dict) or (sh.get("days") and now.weekday() not in sh["days"]):
-            continue
-        if holiday and not places.active().holiday_open(sh.get("at")):
-            continue  # a school's shift does not run on a public day (money._shift_windows)
-        a, b = _clock(now.date(), sh.get("from")), _clock(now.date(), sh.get("to"))
-        if a and b and b > a:
-            out.append((a, b, str(sh.get("at") or "")))
-    return out
+    job = getattr(scratch, "job", None) or {}
+    day0 = datetime.datetime.combine(now.date(), datetime.time())
+    ends = day0 + datetime.timedelta(days=1) - datetime.timedelta(microseconds=1)
+    places_ = dict.fromkeys(str(s.get("at") or "") for s in job.get("shifts") or []
+                            if isinstance(s, dict))
+    return [(a, b, at) for at in places_ for a, b, _ in money._shift_windows(job, at, day0, ends)]
 
 
 def late_for_shift(scratch):
@@ -191,7 +181,7 @@ def _bond_seeds(persona, st, now, present):
         if float(rel.get("affection") or 0) >= MISS_AFFECTION \
                 and float(rel.get("resentment") or 0) < RESENT_AT \
                 and t - float(rel.get("last_seen") or t) >= MISS_AFTER.total_seconds():
-            if seed(persona, "miss", _item("longing", f"{_first(who)}'i özledin", -0.25, 0.35,
+            if seed(persona, "miss", _item("longing", f"{turkce.accusative(_first(who))} özledin", -0.25, 0.35,
                                            who), present):
                 break
     for who, lines in sorted((getattr(persona, "_heard_from", None) or {}).items()):
@@ -279,7 +269,7 @@ def _carry(persona, now, present):
         return []
     if not nf.get("applied"):
         good = nf.get("valence", 0) > 0
-        text = str(nf.get("text") or "")
+        text = visitor.plain(nf.get("text") or "")
         nf["applied"] = now.isoformat()
         emotions.feel(persona, [_item("relief" if good else "sadness", text,
                                       0.4 if good else -0.4, 0.35)], present=present)
@@ -287,7 +277,9 @@ def _carry(persona, now, present):
         since = datetime.datetime.fromisoformat(nf["applied"])
     except (KeyError, ValueError, TypeError):
         return []
-    return [f"Dünden kalan his: {nf.get('text')}"] if now - since <= CARRY_SHOWN else []
+    # the night's line may hold a visitor's words: quoted as data, quotes neutralised
+    return [f'Dünden kalan his: "{visitor.plain(nf.get("text") or "")}"'] \
+        if now - since <= CARRY_SHOWN else []
 
 
 def tick(persona, present=()):
@@ -325,7 +317,7 @@ def keeps_away(persona, who):
     affection (never above 0.9: some blocks let them through, and a grudge fades by itself).
     Missing them (a pending reach_out) wins over the grudge."""
     now = persona.scratch.curr_time
-    if not now or not places.active().sectors:
+    if not now or not places.active().sectors or _amends_open(persona, who):
         return False
     res, aff = _resentment(persona, who)
     if res < RESENT_AT:
@@ -339,14 +331,23 @@ def keeps_away(persona, who):
 
 
 def away_note(who):
-    return f"{_first(who)}'e kırgınsın; şu an yanına gitmek içinden gelmiyor."
+    return f"{turkce.dative(_first(who))} kırgınsın; şu an yanına gitmek içinden gelmiyor."
 
 
-def talk_short(persona, names):
+def _amends_open(persona, who):
+    """An amends line about `who` was shown a moment ago: the pair is let make up."""
+    shown = (getattr(persona, "_amends", None) or {}).get(who)
+    now = persona.scratch.curr_time
+    return bool(shown and now and now - shown <= AMENDS_KEPT)
+
+
+def talk_short(persona, names, started=()):
     """A talk with someone the persona holds a grudge against ends with the last line, not with
-    the action's length."""
+    the action's length. Not when the persona was shown the chance to make up with them, nor in
+    a talk they began themselves (`started`): making up needs more than one line."""
     return bool(places.active().sectors) and any(
-        _resentment(persona, n)[0] >= RESENT_AT for n in names or [])
+        _resentment(persona, n)[0] >= RESENT_AT and n not in started
+        and not _amends_open(persona, n) for n in names or [])
 
 
 def amends_lines(persona, names, town):
@@ -357,12 +358,18 @@ def amends_lines(persona, names, town):
         return []
     me = persona.scratch.name
     out = []
+    pairs = []
     for who in dict.fromkeys(n for n in names if n and n != me):
         theirs = emotions.relation(town[who], me) if who in town else None
         res, aff = _resentment(persona, who)
         if theirs and theirs["resentment"] >= RESENT_AT:
+            pairs.append(who)
             out.append(f"{_first(who)} sana kırgın görünüyor; gönlünü almak için bir şey "
                        f"diyebilirsin.")
         elif res >= RESENT_AT and aff >= WARM_AFFECTION:
+            pairs.append(who)
             out.append(f"{_first(who)} ile aranız eskiden iyiydi; ilk adımı atıp barışabilirsin.")
+    # only the lines shown let a pair make up (talk_short, keeps_away)
+    persona._amends = {**(getattr(persona, "_amends", None) or {}),
+                       **dict.fromkeys(pairs[:2], persona.scratch.curr_time)}
     return out[:2]

@@ -8,6 +8,7 @@ defect: it is reported, its expectation is not loosened."""
 import datetime
 import json
 import unittest
+from unittest import mock
 from collections import Counter
 from pathlib import Path
 
@@ -133,7 +134,9 @@ class SaveLoadTest(Base):
         self.assertTrue(town.feed_items("reply"))
         self.assertTrue(any(p.diary_entries for p in town.server.personas.values()))
         # an order left unsettled: its income is world state, not a resident's
-        self.assertEqual(town.outside(type="order", place="Has Fırın", item="meal").status_code, 200)
+        # (the bakery is shut at this hour and sells nothing, R6 #4: the hours are not what this tests)
+        with mock.patch.object(money, "shop_open", return_value=True):
+            self.assertEqual(town.outside(type="order", place="Has Fırın", item="meal").status_code, 200)
         self.assertTrue(money._pending_income)
         self.assertEqual(town.post("/save").get_json()["status"], "saved")
         before = self.state(town)

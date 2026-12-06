@@ -6,7 +6,8 @@ first is active, the next takes over when it is reached or given up). Each goal 
 or "place" (stay)}. CODE measures the progress from state, never from words:
   money: the money in the purse against the target in TL
   talk:  conversations begun with `who` against the target count
-  stay:  hours spent on site at the sector `place` against the target hours
+  stay:  hours spent on site at the sector `place` against the target hours, outside the
+         resident's own shifts there (the workday is no progress of its own)
 The state (scratch.goals_state, saved with the other dynamic fields by persist.STATE_KEYS)
 holds the counters, the days without gain and the cooldowns. Leaf module: no model call, no
 file I/O (reaching or dropping a goal is filed as a feeling by heart.seed_goal, and a day the
@@ -31,6 +32,8 @@ MONEY_EVENT = 50                              # TL of change that is a money eve
 MONEY_WINDOW = datetime.timedelta(hours=2)    # a money event stays relevant this long
 MAX_ELAPSED = 60         # minutes one observation may add to a stay goal
 EVENT_KEEP = datetime.timedelta(hours=24)     # the night hears of a finished or dropped goal
+FAR_AFTER_DAYS = 14      # days a goal must have run before its pace says anything
+FAR_DAYS = 365           # a goal further than this at its own pace is no gain, whatever the day brings
 THOUGHT_POIGNANCY = 7
 THOUGHT_DAYS = 30
 
@@ -59,7 +62,7 @@ def valid(goals):
 def _fresh():
     return {"cur": 0, "n": 0, "best": 0.0, "day": None, "day_v": 0.0, "stalled": 0,
             "chat": None, "seen": None, "money": None, "flag": None, "shown": {}, "events": [],
-            "sick_day": None}
+            "sick_day": None, "began": None}
 
 
 def _state(scratch):
@@ -125,17 +128,35 @@ def _record(persona, st, now, kind, goal):
         heart.seed_goal(persona, kind == "done")
     except Exception:  # a feeling that cannot be filed must not stop the step
         pass
-    st.update(cur=st["cur"] + 1, n=0, best=0.0, stalled=0, flag=None, shown={})
+    st.update(cur=st["cur"] + 1, n=0, best=0.0, stalled=0, flag=None, shown={}, began=None)
     nxt = _active(persona.scratch, st)
     st["best"] = value(persona.scratch, nxt, st) if nxt else 0.0
     st["day_v"] = st["best"]
 
 
+def _far(st, goal, v):
+    """The goal is beyond FAR_DAYS at the pace it has kept since it began (and has run for
+    FAR_AFTER_DAYS): a small gain now and then must not keep it "moving" for ever, the night
+    asks whether the resident still wants it and, unanswered by progress, it is given up."""
+    began = st.get("began")
+    try:
+        days = (datetime.date.fromisoformat(st["day"]) - datetime.date.fromisoformat(began[0])).days + 1
+    except (TypeError, ValueError, IndexError, KeyError):
+        return False
+    if days < FAR_AFTER_DAYS:
+        return False
+    pace = (v - began[1]) / days
+    return pace <= 0 or (_goal_target(goal) - v) / pace > FAR_DAYS
+
+
 def _close_day(persona, st, goal, now):
     s = persona.scratch
     v = value(s, goal, st)
-    if v >= st["best"] + MIN_GAIN * _goal_target(goal):
-        st["best"], st["stalled"] = v, 0
+    gain = v >= st["best"] + MIN_GAIN * _goal_target(goal)
+    if gain:
+        st["best"] = v
+    if gain and not _far(st, goal, v):
+        st["stalled"] = 0
     elif st.get("sick_day") != st["day"]:  # a sick day at home is no day without trying
         st["stalled"] += 1
     st["day_v"] = v
@@ -156,9 +177,11 @@ def observe(persona):
         return
     if st["seen"] is None:
         st["best"] = st["day_v"] = value(s, goal, st)
-    minutes = 0.0
-    if st["seen"] is not None:
-        minutes = min(max((now - st["seen"]).total_seconds() / 60, 0.0), MAX_ELAPSED)
+    if st.get("began") is None:
+        st["began"] = [now.date().isoformat(), value(s, goal, st)]
+    minutes, since = 0.0, st["seen"]
+    if since is not None:
+        minutes = min(max((now - since).total_seconds() / 60, 0.0), MAX_ELAPSED)
     st["seen"] = now
     today = now.date().isoformat()
     if st["day"] != today:
@@ -178,7 +201,7 @@ def observe(persona):
     st["chat"] = partner
     if goal["kind"] == "stay" and getattr(s, "on_site", False) \
             and _sector(getattr(s, "act_address", "")) == goal["place"]:
-        st["n"] += minutes
+        st["n"] += _off_shift(s, goal["place"], now - datetime.timedelta(minutes=minutes), now)
     if goal["kind"] == "money":
         now_money = float(getattr(s, "money", 0) or 0)
         if st["money"] is not None and abs(now_money - st["money"]) >= MONEY_EVENT:
@@ -186,6 +209,20 @@ def observe(persona):
         st["money"] = now_money
     if value(s, goal, st) >= _goal_target(goal):
         _record(persona, st, now, "done", goal)
+
+
+def _off_shift(scratch, place, start, end):
+    """Minutes of [start, end] outside the resident's own shifts at `place`: being at work is not
+    a goal of its own (a teacher at school all day filled a 60-hour goal in nine working days)."""
+    from persona import money  # money is not a leaf: only when a stay goal counts
+    total = (end - start).total_seconds() / 60
+    if total <= 0:
+        return 0.0
+    job = getattr(scratch, "job", None) or {}
+    worked = sum((min(end, w_to) - max(start, w_from)).total_seconds() / 60
+                 for w_from, w_to, _ in money._shift_windows(job, place, start, end)
+                 if min(end, w_to) > max(start, w_from))
+    return max(total - worked, 0.0)
 
 
 def _line(scratch, goal, st):
@@ -270,10 +307,13 @@ def night_line(persona):
     goal = _active(s, st)
     if goal is not None:
         parts.append(_line(s, goal, st))
-        if value(s, goal, st) > st["day_v"]:
+        gained = value(s, goal, st) > st["day_v"]
+        if gained:
             parts.append("Bugün ona biraz yaklaştın.")
-        elif st["stalled"] >= QUESTION_DAYS:
-            parts.append(f"{st['stalled']} gündür hiç ilerlemedi; hâlâ istiyor musun?")
+        if st["stalled"] >= QUESTION_DAYS and (
+                not gained or _far(st, goal, value(s, goal, st))):  # a gain this far off is none
+            parts.append(f"{st['stalled']} gündür " + ("çok yavaş ilerliyor" if gained
+                                                    else "hiç ilerlemedi") + "; hâlâ istiyor musun?")
     if not parts:
         return ""
     return " ".join(parts) + " Gününle ilgisi varsa günlüğüne yansıt."
