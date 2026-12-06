@@ -3,6 +3,7 @@ lands in the first step after it came; the owner's commands still land in the ne
 step and the calls write from one thread. Steps are counted, not seconds."""
 
 import asyncio
+import datetime
 import tempfile
 import threading
 import time
@@ -54,12 +55,12 @@ def until_parked(server, seen=None):
     seen: the timeouts the step asked for are appended to it."""
     real_wait = asyncio.wait
 
-    async def wait(tasks, timeout=None):
+    async def wait(tasks, timeout=None, return_when=asyncio.ALL_COMPLETED):
         if seen is not None:
             seen.append(timeout)
         tasks = set(tasks)
-        if timeout is None:
-            return await real_wait(tasks)
+        if timeout is None or return_when == asyncio.FIRST_COMPLETED:  # the lag hold: real
+            return await real_wait(tasks, timeout=timeout, return_when=return_when)
 
         def parked(task):
             return any(t is task and getattr(server.personas[n], "parked", False)
@@ -148,6 +149,26 @@ class ThinkingAcrossStepsTest(unittest.TestCase):
         self.assertEqual(tuple(moved["persona"]["A"]["movement"]), (30, 30))
         self.assertEqual(self.slow.scratch.planned_path, [])
 
+    def test_carried_while_thinking_drops_the_old_call_and_asks_from_the_new_tile(self):
+        run_step(self, self.server)  # A thinks on (10, 10)
+        task = self.server._thinking["A"][0]
+        self.server.personas_tile["A"] = (30, 30)  # the owner moved them (outside._move_apply)
+        with mock.patch.object(claude_structure, "forget_sessions") as forget:
+            reverie._on_loop(lambda: self.server._drop_call_of("A"))
+        forget.assert_called_once_with(["A"])
+        self.assertNotIn("A", self.server._thinking)
+        self.slow.release()
+        moved = run_step(self, self.server)
+        self.assertTrue(task.cancelled())
+        self.assertEqual(self.slow.moves, 2)  # asked again, from where they were put
+        self.assertEqual(tuple(moved["persona"]["A"]["movement"]), (30, 31))
+
+    def test_a_talk_call_of_two_is_kept_when_one_is_carried(self):
+        self.server._thinking = {"A": ("t", (10, 10), 3), "B": ("t", (11, 11), 3)}
+        self.server._drop_call_of("A")
+        self.assertEqual(set(self.server._thinking), {"A", "B"})
+        self.server._thinking = {}
+
     def test_failed_call_after_thinking_keeps_the_place(self):
         async def broken(*a, **k):
             self.slow.parked = True
@@ -163,16 +184,34 @@ class ThinkingAcrossStepsTest(unittest.TestCase):
         self.assertFalse(after["persona"]["A"]["had_action"])
         self.assertEqual(self.server._thinking, {})
 
-    def test_a_long_thinker_slows_the_clock_only_while_the_page_has_steps(self):
+    def test_a_thinker_at_the_lag_bound_holds_the_clock_until_the_answer(self):
         run_step(self, self.server)  # A thinks from step 3
+        self.server.step += reverie.THINK_LAG_STEPS - 2
+        below = run_step(self, self.server)  # one step under the bound: no hold
+        self.assertTrue(below["persona"]["A"]["thinking"])
+        wait = below["meta"]["model_wait"]
+        self.assertEqual((wait["lag"], wait["limit"]), (reverie.THINK_LAG_STEPS - 1, reverie.THINK_LAG_STEPS))
+        self.server._pending_movements = []  # held even with nothing queued: the bound is the bound
+        timer = threading.Timer(0.2, self.slow.release)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        held = run_step(self, self.server)
+        self.assertNotIn("thinking", held["persona"]["A"])  # the answer landed in the held step
+        self.assertTrue(held["persona"]["A"]["had_action"])
+        self.assertEqual(held["meta"]["model_wait"]["lag"], 0)
+
+    def test_a_hung_call_holds_one_step_at_most_lag_hold_max(self):
+        run_step(self, self.server)
         self.server.step += reverie.THINK_LAG_STEPS
-        timeouts = []
-        self.server._pending_movements = []  # the page is out of steps: no waiting
-        run_step(self, self.server, seen=timeouts)
-        self.assertNotIn(reverie.THINK_LAG_WAIT_S, timeouts)
-        self.server._pending_movements = [{"meta": {}}] * reverie.LAG_WAIT_BUFFER
-        run_step(self, self.server, seen=timeouts)
-        self.assertIn(reverie.THINK_LAG_WAIT_S, timeouts)
+        with mock.patch.object(reverie, "LAG_HOLD_MAX_S", 0.05):
+            held = run_step(self, self.server)
+        self.assertTrue(held["persona"]["A"]["thinking"])
+        self.assertGreater(held["meta"]["model_wait"]["lag"], reverie.THINK_LAG_STEPS)
+
+    def test_the_lag_bound_is_set_by_env(self):
+        self.assertEqual(reverie._lag_steps_env("30"), 30)
+        for bad in (None, "", "0", "-3", "x"):
+            self.assertEqual(reverie._lag_steps_env(bad), 12)
 
     def test_no_night_skip_while_someone_thinks(self):
         self.server._thinking = {"A": (None, (10, 10), 3)}
@@ -403,3 +442,42 @@ class LoopStartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SlotPriorityTest(unittest.TestCase):
+    """At concurrency 1 a freed slot goes to the most urgent call, not the first asked."""
+
+    def test_a_freed_slot_goes_to_the_most_urgent_waiter_then_the_earliest(self):
+        async def main():
+            slots = claude_structure._Slots(1)
+            await slots.acquire()  # a call is out
+            order = []
+
+            async def want(tag, priority):
+                await slots.acquire(priority)
+                order.append(tag)
+                slots.release()
+            tasks = [asyncio.ensure_future(want(tag, p)) for tag, p in
+                     (("rutin-1", 2), ("rutin-2", 2), ("uyanan", 1), ("ziyaretçi", 0), ("rutin-3", 2))]
+            await asyncio.sleep(0)
+            tasks[1].cancel()  # a dropped waiter (another town loaded) is skipped
+            await asyncio.sleep(0)
+            slots.release()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            return order
+        self.assertEqual(asyncio.run(main()), ["ziyaretçi", "uyanan", "rutin-1", "rutin-3"])
+
+    def test_who_goes_first(self):
+        def scratch(**kw):
+            base = dict(chatting_with=None, player_inbox=[], player_heard=[], sightings=[],
+                        act_description="kahve içiyor", curr_time=datetime.datetime(2026, 12, 7, 10),
+                        temperament={}, needs={})
+            return SimpleNamespace(**{**base, **kw})
+        priority = claude_structure.call_priority
+        self.assertEqual(priority(scratch()), 2)
+        self.assertEqual(priority(None), 2)
+        self.assertEqual(priority(scratch(player_inbox=[("Ziyaretçi", "Merhaba")])), 0)
+        self.assertEqual(priority(scratch(chatting_with="Hasan Yılmaz")), 0)
+        self.assertEqual(priority(scratch(sightings=[{"text": "Buse birden burada belirdi"}])), 0)
+        self.assertEqual(priority(scratch(act_description="yatakta uyuyor",
+                                          curr_time=datetime.datetime(2026, 12, 7, 6))), 1)

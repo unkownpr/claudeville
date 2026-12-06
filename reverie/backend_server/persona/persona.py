@@ -1065,6 +1065,11 @@ class Persona:
         ) = self._build_accessible_locations(maze)
 
         plan_failed = False
+        if new_day and not self.scratch.act_description:
+            # A run's first step in the night: asleep in bed while the plan call is out (live
+            # 2026-12-06: Cemal "düşünceli duruyor" at 05:01 read awake to the phone, the lights
+            # and the voice). After the plan the night is set again with the plan's wake hour.
+            self._sleep_till_wake_up(maze, personas)
         if pending and not cooling:
             plan_failed = await self._plan_the_day()
         if new_day:

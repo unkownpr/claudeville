@@ -482,6 +482,8 @@ def home(request):
         # A reload resumes only if this visitor started it and the backend
         # (which locks again on restart) is still running.
         "started": bool(request.session.get("started") and status.get("started")),
+        # Started by someone else: the page joins it and shows no Başlat meanwhile
+        "running": bool(status.get("started")),
         # Start panel: the running resident set (None for a run outside the
         # list) and the backend's ceiling for the spend limit
         "base": status.get("base"),

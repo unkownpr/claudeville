@@ -162,7 +162,7 @@ class VoiceTest(StrangerCase):
         self.do(type="say", name="A", text="Yine ben")
         s.player_heard, s.player_inbox = s.player_inbox, []
         self.assertEqual(s.voice_count, 2)
-        self.assertIn("Bu, duyduğun 2. ses.", visitor.block(s))
+        self.assertIn("Bu sesi daha önce de duydun; bu 2. kez.", visitor.block(s))
 
     def test_the_whole_step_prompt_names_no_visitor(self):
         p = make_persona(NAME)

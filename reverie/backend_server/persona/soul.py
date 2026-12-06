@@ -51,10 +51,23 @@ def temper_text(scratch) -> str:
     return _TEMPER_TEXT.get(temper(scratch), "")
 
 
+def stranger_form(scratch) -> str:
+    """How this resident addresses a stranger, "sen" or "siz": one choice, by age and temper
+    (live 2026-12-06: Halime said "sen" and "siz" to the same stranger in one reply). Young
+    and curious: "sen"; everyone else: "siz". visitor.address_form may warm it up later."""
+    age = getattr(scratch, "age", None)
+    young = isinstance(age, int) and not isinstance(age, bool) and age < 30
+    return "sen" if young and temper(scratch) == "meraklı" else "siz"
+
+
 def core_line(scratch) -> str:
-    """The identity block's line on the temper (fixed per resident: prefix-cache safe)."""
+    """The identity block's line on the temper and the address to a stranger (fixed per
+    resident: prefix-cache safe)."""
     t = temper(scratch)
-    return f"Bilinmeyene karşı mizacın: {t}. {_TEMPER_TEXT[t]}" if t else ""
+    if not t:
+        return ""
+    return (f"Bilinmeyene karşı mizacın: {t}. {_TEMPER_TEXT[t]} "
+            f"Tanımadığın birine \"{stranger_form(scratch)}\" diye hitap edersin.")
 
 
 def pick(scratch, names=(), unknown=False, now=None) -> list[str]:

@@ -187,6 +187,17 @@ class HomePositionsTest(InRunDir):
             resp = Client().get("/simulator_home")
         self.assertEqual(resp.context["persona_init_pos"], [[PERSONA, 51, 60]])
 
+    def test_a_running_town_renders_connecting_not_basla(self):
+        # someone else's run is going: no Başlat while the page joins it (main_script joinAtLoad)
+        self.make_run("sim", tiles={PERSONA: [50, 60]})
+        for started, hidden in ((True, True), (False, False)):
+            status = backend_reply({"sim_code": "sim", "step": 7, "started": started})
+            with self.subTest(started=started), mock.patch.object(views.requests, "get", return_value=status):
+                page = Client().get("/simulator_home").content.decode()
+                self.assertIn(f"const RUNNING_AT_LOAD = {str(started).lower()};", page)
+                self.assertEqual(bool(re.search(r'id="hero-start"[^>]*\bhidden\b', page)), hidden)
+                self.assertEqual(bool(re.search(r'id="hero-message"[^>]*>Kasabaya bağlanılıyor…', page)), hidden)
+
     def test_legacy_run_falls_back_to_newest_environment_file(self):
         env = {"0": {PERSONA: {"x": 1, "y": 1}}, "12": {PERSONA: {"x": 9, "y": 8}}}
         self.make_run("sim", env=env)

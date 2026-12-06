@@ -247,6 +247,20 @@ class StartProbeTest(ServerCase):
             self.assertEqual(self.client.post("/start", json={}).status_code, 503)
             self.assertTrue(claude_structure.llm_down())
 
+    def test_joining_a_running_town_waits_on_no_probe(self):
+        self.start()
+        sid = self.server.start_id
+        with (
+            mock.patch.object(claude_structure, "PROVIDER", "openai"),
+            mock.patch.object(claude_structure, "llm_probe", return_value=(True, "")) as probe,
+            mock.patch.dict(claude_structure._stats, {"streak": claude_structure.DOWN_AFTER}),
+        ):
+            resp = self.client.post("/start", json={})  # a second page (main_script joinRunning)
+            self.assertTrue(claude_structure.llm_down())  # joining lifts no outage
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()["start_id"], sid)
+        probe.assert_not_called()
+
     def test_claude_never_probes(self):
         with (
             mock.patch.object(claude_structure, "PROVIDER", "claude"),

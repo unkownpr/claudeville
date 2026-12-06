@@ -301,14 +301,25 @@ def _step_wait_env(raw):
 # A call that takes longer than STEP_WAIT_S does not hold the step: the resident goes on with
 # what they were doing ("thinking") and the answer lands in the first step after it came.
 STEP_WAIT_S = _step_wait_env(os.environ.get("CLAUDEVILLE_STEP_WAIT"))
-# Once a resident has been thinking this many steps, each step waits up to THINK_LAG_WAIT_S
-# for them: the clock slows to the model instead of running far ahead of a waiting resident.
-# ponytail: one global lag bound, per-resident priority if a slow model starves one of them
-# ... but only while the page has steps in hand (LAG_WAIT_BUFFER queued): an empty buffer is a
-# frozen screen, a resident thinking a little longer is not.
-THINK_LAG_STEPS = 12
-THINK_LAG_WAIT_S = 0.5
-LAG_WAIT_BUFFER = 2
+
+
+def _lag_steps_env(raw):
+    """CLAUDEVILLE_THINK_LAG_STEPS: a positive integer, else 12 (2 sim minutes of 10 s)."""
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 12
+    return value if value > 0 else 12
+
+
+# Once a resident has been thinking this many steps, the step waits until one of the late calls
+# answers (at most LAG_HOLD_MAX_S): the clock goes no further ahead of a waiting resident than
+# this, it follows the model. The page reads the lag (meta.model_wait) and slows its walk
+# before the hold, so the steps it holds cover the wait (main_script tempoTarget).
+# Seen live (x5, one local call at a time): the steps ran 18x real time, residents waited
+# 65 steps (median) and up to 264 (44 sim minutes) for an answer.
+THINK_LAG_STEPS = _lag_steps_env(os.environ.get("CLAUDEVILLE_THINK_LAG_STEPS"))
+LAG_HOLD_MAX_S = 20.0  # a call hung past this does not stop the town for good
 
 
 def _on_loop(fn):
@@ -988,6 +999,11 @@ class ReverieServer:
             if need_lock and not self._step_lock.acquire(blocking=False):
                 return _conflict("Bir adım sürüyor; biraz sonra tekrar dene.")
 
+            # A page loaded while the town runs joins it (main_script joinRunning, body {}): it
+            # changes nothing, so it waits on nothing (the local probe queued behind the residents'
+            # calls kept the page on Başlat ~10 s) and lifts no outage
+            joining = self.started and not data
+
             def _apply():
                 before = claude_structure.llm_saved()
                 if llm:
@@ -999,7 +1015,7 @@ class ReverieServer:
 
                 # A local model must answer before a run starts (a blocking HTTP call: no
                 # step lock is held, the event loop is not involved)
-                if claude_structure.PROVIDER == "openai":
+                if claude_structure.PROVIDER == "openai" and not joining:
                     ok, message = claude_structure.llm_probe()
                     if not ok:
                         return jsonify(
@@ -1010,7 +1026,8 @@ class ReverieServer:
                         ), 503
 
                 # Başlat lifts an outage pause: Claude's (no probe) or a local one whose probe just passed
-                claude_structure.llm_clear_outage()
+                if not joining:
+                    claude_structure.llm_clear_outage()
 
                 reload = False
                 if fresh or (base is not None and base != self._base_key()):
@@ -1310,6 +1327,8 @@ class ReverieServer:
                     "steps_run": steps_run,
                     "current_step": self.step,
                     "queued_movements": len(self._pending_movements),
+                    # the newest wait: the steps the page holds are older than this batch
+                    "model_wait": self._model_wait(),
                 }
                 if skipped:
                     reply["skipped_night"] = skipped
@@ -1534,8 +1553,8 @@ class ReverieServer:
         if new_tasks:
             await asyncio.wait(new_tasks, timeout=wait)
         late = {task for task, _, at in thinking.values() if self.step - at >= THINK_LAG_STEPS}
-        if late and wait is not None and len(self._pending_movements) >= LAG_WAIT_BUFFER:
-            await asyncio.wait(late, timeout=THINK_LAG_WAIT_S)
+        if late and wait is not None:
+            await asyncio.wait(late, timeout=LAG_HOLD_MAX_S, return_when=asyncio.FIRST_COMPLETED)
         elif thinking and wait is not None:
             await asyncio.sleep(0.005)  # answers that came between steps settle now
 
@@ -1619,6 +1638,9 @@ class ReverieServer:
         movements["meta"]["step"] = self.step  # Current step being processed
         if getattr(self, "sim_code", None):  # the owner's weather, walls and things (outside.py)
             movements["meta"]["world"] = self._get_desk().public_world()
+        # The oldest wait for the model, in steps, and the bound the clock holds it to: the page
+        # slows its walk as it nears the bound (main_script lagPressure)
+        movements["meta"]["model_wait"] = self._model_wait()
         movements["meta"][
             "had_new_action"
         ] = any_llm_call  # True if any persona made new decision
@@ -1636,6 +1658,13 @@ class ReverieServer:
         }
 
         return self._end_step(movements)
+
+    def _model_wait(self):
+        """The oldest wait for the model in steps (lag), the bound the clock holds it to and
+        the step it was read at: the page slows its walk as lag nears limit."""
+        thinking = getattr(self, "_thinking", None) or {}
+        return {"lag": max((self.step - at for _, _, at in thinking.values()), default=0),
+                "limit": THINK_LAG_STEPS, "step": self.step}
 
     def _apply_owner(self, desk):
         """The owner's queued commands, now. A changed world (weather, walls, things, lights) also
@@ -1677,6 +1706,24 @@ class ReverieServer:
             f"{description} @ {s.act_address}" if s.act_address else description, s.chat, False)
         entry["thinking"] = True
         return entry
+
+    def _drop_call_of(self, name):
+        """The owner carried a resident whose call is out (outside._move_apply): the call was
+        about where they were, so it is cancelled and the next step asks from the new tile.
+        Live 2026-12-06: Buse, carried from her bed to the kitchen, got the answer asked in bed
+        ("uyuyor @ ...yatak") 27 sim minutes later and stood in the kitchen "asleep in bed".
+        A talk's call (two residents on one task) is kept: the other one is not carried.
+        On the loop's thread (the owner's commands are applied there)."""
+        thinking = getattr(self, "_thinking", None) or {}
+        if name not in thinking:
+            return
+        task = thinking[name][0]
+        if task is not None and sum(t is task for t, _, _ in thinking.values()) > 1:
+            return
+        del thinking[name]
+        if task is not None and not task.done():
+            task.cancel()
+            claude_structure.forget_sessions([name])
 
     def _drop_thinking(self):
         """Forget the calls still out (another run is loaded): they are cancelled and the

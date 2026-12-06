@@ -82,7 +82,9 @@
 			: (it.place_in ? it.place_in + " duvar yıktı" : "duvar yıktı" + tileText(it))],
 		shift: it => ["Ziyaretçi", (it.name || "engel") + " başka kareye taşındı" +
 			(it.place_in ? " (" + it.place_in + ")" : tileText({ x: it.to[0], y: it.to[1] }))],
-		power: it => ["Elektrik", it.on === false ? "kesildi" : "geldi"]
+		power: it => ["Elektrik", it.on === false ? "kesildi" : "geldi"],
+		// the owner carried a resident (outside._move_apply): "Buse Yıldırım, Kıraathane'ye taşındı"
+		move: it => ["Ziyaretçi", it.name + (it.place_to ? ", " + it.place_to + " taşındı" : " taşındı" + tileText(it))]
 	};
 
 	function tileText(it) {
@@ -129,7 +131,7 @@
 	const FEED_TOAST_MS = 5000;
 	const FEED_SHOWN = 30;   // the newest rows; "Daha eski" opens the rest
 	const FEED_KEEP = 200;   // older rows leave the page
-	const PERSON_LINES = ["say", "reply", "phone", "phone_seen", "give"];  // item.name is a resident
+	const PERSON_LINES = ["say", "reply", "phone", "phone_seen", "give", "move"];  // item.name is a resident
 	let feedOpen = false;
 	let feedPrimed = false;  // the first /feed answer is history: no toast for it
 	let feedUnread = 0;

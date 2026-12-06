@@ -21,6 +21,8 @@ import asyncio
 import atexit
 import collections
 import datetime
+import heapq
+import itertools
 import json
 import os
 import re
@@ -349,8 +351,54 @@ def _concurrency(persona_name: str | None = None) -> int:
         return default
 
 
-def _slot_semaphore(persona_name: str | None = None) -> asyncio.Semaphore | None:
-    """The slot semaphore of the running loop for the resident's profile and its current
+class _Slots:
+    """The model's call slots: a semaphore whose waiters get a freed slot by priority (lower
+    first: call_priority), then by arrival. At concurrency 1 the sixth of six calls asked in
+    one step waited ~40 s whoever it was; a resident a visitor is talking to goes first now."""
+
+    def __init__(self, limit: int):
+        self._free = limit
+        self._waiters: list = []  # heap of (priority, arrival, future)
+        self._arrival = itertools.count()
+
+    async def acquire(self, priority: int = 2) -> None:
+        if self._free > 0 and not self._waiters:
+            self._free -= 1
+            return
+        fut = asyncio.get_running_loop().create_future()
+        heapq.heappush(self._waiters, (priority, next(self._arrival), fut))
+        try:
+            await fut
+        except asyncio.CancelledError:
+            if fut.done() and not fut.cancelled():
+                self.release()  # granted, then cancelled before use: the slot goes on
+            raise
+
+    def release(self) -> None:
+        while self._waiters:
+            fut = heapq.heappop(self._waiters)[2]
+            if not fut.done():  # a cancelled waiter is skipped
+                fut.set_result(None)
+                return
+        self._free += 1
+
+
+def call_priority(scratch) -> int:
+    """0: someone is waiting on them (a talk, a visitor's line, the owner's doing they saw:
+    outside._sight), 1: just waking (the call decides what follows the sleep), 2: routine."""
+    if scratch is None:
+        return 2
+    if (getattr(scratch, "chatting_with", None) or getattr(scratch, "player_inbox", None)
+            or getattr(scratch, "player_heard", None) or getattr(scratch, "sightings", None)):
+        return 0
+    try:
+        return 1 if needs.is_asleep(scratch) else 2
+    except (AttributeError, TypeError):
+        return 2
+
+
+def _slot_semaphore(persona_name: str | None = None) -> _Slots | None:
+    """The call slots of the running loop for the resident's profile and its current
     limit (None: unlimited). Each profile has its own slots."""
     limit = _concurrency(persona_name)
     if limit <= 0:
@@ -358,7 +406,7 @@ def _slot_semaphore(persona_name: str | None = None) -> asyncio.Semaphore | None
     per_loop = _semaphores.setdefault(asyncio.get_running_loop(), {})
     key = (profile_of(persona_name)["name"], limit)
     if key not in per_loop:
-        per_loop[key] = asyncio.Semaphore(limit)
+        per_loop[key] = _Slots(limit)
     return per_loop[key]
 
 
@@ -1568,7 +1616,7 @@ def build_step_prompt(
     if scratch.player_inbox:
         scratch.player_heard = scratch.player_inbox
         scratch.player_inbox = []
-    visitor_section = _sight_block(persona) + visitor.block(scratch)
+    visitor_section = _sight_block(persona) + visitor.block(scratch, _visitor_repeat_note(scratch))
 
     # Format perceptions
     if perceptions:
@@ -2849,7 +2897,7 @@ class UnifiedPersonaClient:
         if sem is not None:
             _stats["waiting"] += 1
             try:
-                await sem.acquire()
+                await sem.acquire(call_priority(getattr(self.persona, "scratch", None)))
             finally:
                 _stats["waiting"] -= 1
         try:
@@ -5723,8 +5771,9 @@ _REPEAT_STOP = {w[:5] for w in (
     "sefer").split()}
 
 
-def _repeated_words(lines, name) -> list[tuple[str, int]]:
-    """[(word, lines)] for words `name` keeps using in these talk lines, most first."""
+def _repeated_words(lines, name, at_least=REPEAT_LINES) -> list[tuple[str, int]]:
+    """[(word, lines)] for words `name` keeps using (in at_least of these talk lines), most
+    first."""
     from persona.persona import _low  # persona.persona imports this module
 
     names = {_low(part)[:5] for entry in lines or [] if entry for part in
@@ -5741,8 +5790,25 @@ def _repeated_words(lines, name) -> list[tuple[str, int]]:
         for stem in stems:
             counts[stem] = counts.get(stem, 0) + 1
     out = [(min(forms[s], key=lambda w: (-forms[s][w], len(w))), n)
-           for s, n in counts.items() if n >= REPEAT_LINES]
+           for s, n in counts.items() if n >= at_least]
     return sorted(out, key=lambda x: (-x[1], x[0]))[:2]
+
+
+# The resident's own last replies to the owner: a word in two of the last three is named
+# (live 2026-12-06: Halime's every reply to the stranger turned on "kader"). Named, not
+# forbidden; the lines are already in scratch.player_talk (no model call).
+VISITOR_REPEAT_LAST, VISITOR_REPEAT_AT = 3, 2
+
+
+def _visitor_repeat_note(scratch) -> str:
+    said = [line for line in visitor._talk(scratch) if line[0] == scratch.name][-VISITOR_REPEAT_LAST:]
+    them = fold(visitor.known_name(scratch) or "")[:5]  # their name said back is no habit
+    repeats = [(w, n) for w, n in _repeated_words(said, scratch.name, at_least=VISITOR_REPEAT_AT)
+               if not them or fold(w)[:5] != them]
+    if not repeats:
+        return ""
+    words = ", ".join(f'"{w}" sözünü {n} kez' for w, n in repeats)
+    return f"(Ona son {len(said)} sözünde {words} kullandın.)"
 
 
 def _topic_words(text, names) -> list[tuple[str, str]]:

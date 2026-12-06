@@ -99,7 +99,9 @@ const sandbox = {
   },
 };
 vm.createContext(sandbox);
-vm.runInContext("var TARGET_BUFFER = 3, BATCH_SIZE = 2;\n" + gate + "\n" + maybe + "\nsetStarted(true);", sandbox);  // the page's own constant, outside the slices
+// the page's own constants (outside the slices), read from the page, not copied here
+const consts = ["TARGET_BUFFER", "BATCH_SIZE"].map(n => html.match(new RegExp("^\\tconst " + n + "\\b.*$", "m"))[0]);
+vm.runInContext(consts.join("\n") + "\n" + gate + "\n" + maybe + "\nsetStarted(true);", sandbox);
 const tick = () => new Promise(r => setImmediate(r));
 const state = () => ({ webStarted: vm.runInContext("webStarted", sandbox), simulationActive: vm.runInContext("simulationActive", sandbox),
   button: byId("start-button")._text, message: byId("start-message")._text, hero: byId("hero-message")._text, heroHidden: byId("start-hero").hidden });

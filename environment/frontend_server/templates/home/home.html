@@ -32,6 +32,8 @@
         <span id="sim-status-text" class="sr-only">Hazır</span>
         <!-- The player has nothing to play: the residents are waiting for the model (main_script setThinking) -->
         <span id="thinking-note" class="thinking-note" hidden>düşünüyor…</span>
+        <!-- Slower than the chosen speed while the model catches up (main_script showSpeed) -->
+        <span id="tempo-note" class="thinking-note" hidden></span>
       </div>
     </div>
     <div class="cb-row">
@@ -285,11 +287,12 @@
 </div>
 
 <!-- Before the start: one big button in the middle (same form as the popover) -->
+<!-- A run already going (running): "bağlanıyor…" until the page has joined it (main_script joinAtLoad) -->
 <div id="start-hero" class="ui-overlay start-hero">
-  <label class="sp-label" for="hero-base">Sakinler</label>
-  <select id="hero-base"></select>
-  <button id="hero-start" type="button" class="hero-btn">Başlat</button>
-  <div id="hero-message" class="pp-msg-line" role="alert"></div>
+  <label id="hero-label" class="sp-label" for="hero-base"{% if running and not started %} hidden{% endif %}>Sakinler</label>
+  <select id="hero-base"{% if running and not started %} hidden{% endif %}></select>
+  <button id="hero-start" type="button" class="hero-btn"{% if running and not started %} hidden{% endif %}>Başlat</button>
+  <div id="hero-message" class="pp-msg-line" role="alert">{% if running and not started %}Kasabaya bağlanılıyor…{% endif %}</div>
 </div>
 
 <!-- Video mode: title + clock (top left) and the last line as a caption (bottom) -->
