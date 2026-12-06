@@ -1378,6 +1378,7 @@ class Persona:
                 s.act_description, s.act_start_time) and s.curr_time and s.act_start_time:
             cli.print_info(f"  {self.name} stops '{company[1]}': {company[0]} has left")
             s.act_duration = int((s.curr_time - s.act_start_time).total_seconds() // 60)
+            self._ended = s.act_start_time  # over on purpose: no "continuing" brings it back
             self._company = None
         for name in sorted(here):
             first = _first_name(name)
@@ -2014,9 +2015,11 @@ class Persona:
         return bedroom and needs.in_sleep_hours(scratch)
 
     def _keep_going(self, action):
-        """A "continuing" answer when the action's time is up: CONTINUE_MIN..CONTINUE_MAX more."""
+        """A "continuing" answer when the action's time is up: CONTINUE_MIN..CONTINUE_MAX more.
+        Not an action ended on purpose (the company left, the talk that was the action ended)."""
         s = self.scratch
-        if not s.act_start_time or not s.curr_time or self._action_still_in_progress():
+        if not s.act_start_time or not s.curr_time or self._action_still_in_progress() \
+                or getattr(self, "_ended", None) == s.act_start_time:
             return
         asked = getattr(action, "duration_minutes", 0) or 0
         elapsed = int((s.curr_time - s.act_start_time).total_seconds() // 60)
@@ -2733,6 +2736,7 @@ class Persona:
         s = self.scratch
         if getattr(self, "_chat_action", None) == s.act_start_time and s.act_start_time:
             s.act_duration = int((s.curr_time - s.act_start_time).total_seconds() // 60)
+            self._ended = s.act_start_time  # (_keep_going)
 
     def _hear_new_lines(self):
         """Each line someone else said in our conversation reaches limbic once.
