@@ -239,6 +239,7 @@
 	// Open a tab of the current mode: form tabs set the action, Günlük and Akış are panes
 	function setTab(t, focus) {
 		tab = t;
+		$("outside-error").textContent = "";  // an error belongs to the tab it was made on
 		for (const b of document.querySelectorAll("#card-tabs .sc-tab")) {
 			const on = b.dataset.tab === t;
 			b.setAttribute("aria-selected", String(on));
@@ -425,7 +426,9 @@
 		}
 		if (who !== name) return;  // another resident was picked meanwhile
 		box.textContent = "";
-		if (!entries.length && !note) note = "Henüz günlük yazılmadı.";
+		const empty = !entries.length && !note;
+		if (empty) note = "Henüz günlük yazılmadı.";
+		msg.classList.toggle("pp-empty", empty);  // an empty diary is not an error
 		msg.textContent = note;
 		for (const e of entries) {
 			const d = document.createElement("div");
@@ -553,19 +556,20 @@
 	$("outside-form").addEventListener("submit", async function (e) {
 		e.preventDefault();
 		if (sending || typeof webStarted === "undefined" || !webStarted) return;
+		$("outside-error").textContent = "";
 		const type = $("outside-action").value;
 		if (type === "event" && showMode === "some") { showSend(); return; }
 		const text = $("outside-text").value.trim();
 		const cmd = { type };
 		if (type === "say") {
-			if (!text) return;
+			if (!text) { $("outside-error").textContent = "Ne söyleyeceğini yaz"; return; }
 			Object.assign(cmd, { name: $("outside-name").value, text });
 		} else if (type === "give") {
 			Object.assign(cmd, { name: $("outside-name").value, amount: parseInt($("outside-amount").value, 10) });
 		} else if (type === "order") {
 			Object.assign(cmd, { place: $("outside-place").value, item: $("outside-item").value });
 		} else if (type === "event") {
-			if (!text) return;
+			if (!text) { $("outside-error").textContent = "Ne olduğunu yaz"; return; }
 			Object.assign(cmd, { text });
 			if ($("outside-place").value) cmd.place = $("outside-place").value;
 			if ($("outside-at").value) cmd.at = $("outside-at").value;

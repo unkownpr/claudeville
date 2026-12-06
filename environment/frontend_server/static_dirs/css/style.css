@@ -94,6 +94,7 @@ html, body {
 }
 
 .time-display {
+  flex: none;
   font-size: 1em;
   font-weight: 600;
   min-width: 96px;
@@ -111,6 +112,7 @@ html, body {
 }
 
 .control-btn {
+  flex: none;
   width: 32px;
   height: 32px;
   border: none;
@@ -353,8 +355,17 @@ html, body {
 /* Model profiles (start panel) */
 .pf-list {
   list-style: none;
-  margin: 0;
+  margin: 0 0 8px;
   padding: 0;
+}
+
+.pf-list li + li {
+  margin-top: 6px;
+}
+
+.pf-list .pf-del {
+  flex: none;
+  width: auto;
 }
 
 .pf-list li {
@@ -370,13 +381,29 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  margin-bottom: 12px;
 }
 
 .pf-assign-row {
   display: flex;
-  justify-content: space-between;
   align-items: center;
   gap: 8px;
+}
+
+.pf-assign-row + .pf-assign-row {
+  margin-top: 4px;
+}
+
+/* one column of names, so the selects line up */
+.pf-assign-row > span {
+  flex: 0 0 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pf-assign-row select {
+  flex: 1;
+  min-width: 0;
 }
 
 /* The small model label on the resident card */
@@ -596,7 +623,8 @@ kbd {
   bottom: calc(var(--ui-gap) + var(--strip-h) + 8px);
   width: 320px;
   max-width: calc(100vw - 2 * var(--ui-gap));
-  max-height: 280px;
+  /* the Dünya pane's map buttons must not hide under a scroll on a 720 px screen */
+  max-height: min(460px, calc(100vh - 190px));
   box-sizing: border-box;
   border-radius: 14px;
   display: flex;
@@ -1150,6 +1178,20 @@ kbd {
   display: none;
 }
 
+/* An empty list (diary, relations, feed) is not a warning: same voice as the empty talk log */
+.pp-note.pp-empty,
+#player-log:empty::before {
+  color: rgba(255, 255, 255, 0.6);
+  font-style: italic;
+  text-align: center;
+  padding: 10px 0;
+}
+
+#player-log:empty::before {
+  content: "Henüz bir şey olmadı.";
+  display: block;
+}
+
 /* ===== VIDEO MODE (V / 🎬 in ⚙): bar, strip, card and popover go; the map is all there is ===== */
 .video-badge {
   top: var(--ui-gap);
@@ -1373,12 +1415,6 @@ body.video-mode .start-hero {
 }
 
 /* ===== RESPONSIVE ADJUSTMENTS ===== */
-@media (min-height: 860px) {
-  .side-card {
-    max-height: 380px;
-  }
-}
-
 @media (max-width: 900px) {
   .top-bar {
     gap: 8px;
@@ -1403,6 +1439,44 @@ body.video-mode .start-hero {
   .tb-title,
   .tb-sep {
     display: none;
+  }
+
+  /* touch targets: 40 px on a phone */
+  .control-btn,
+  .sc-close {
+    width: 40px;
+    height: 40px;
+  }
+
+  .sc-tab,
+  .pp-btn,
+  .side-card select,
+  .side-card input:not([type=checkbox]),
+  .settings-pop select,
+  .settings-pop input:not([type=checkbox]) {
+    min-height: 40px;
+  }
+
+  .sp-check {
+    min-height: 40px;
+  }
+}
+
+/* A phone: the bar's controls do not fit one row (⚙ ran off the screen); two rows, and
+   everything placed under the bar (--bar-h) moves down with it */
+@media (max-width: 480px) {
+  :root {
+    --bar-h: 96px;
+  }
+
+  .top-bar {
+    width: calc(100vw - 2 * var(--ui-gap));
+    flex-wrap: wrap;
+    justify-content: center;
+    align-content: center;
+    row-gap: 8px;
+    column-gap: 8px;
+    padding: 0 10px;
   }
 }
 
@@ -1430,9 +1504,9 @@ body.video-mode .start-hero {
 }
 
 /* ===== SIMSUI: needs, goal, now / next, relations, mood colours ===== */
-/* A resident's card is taller than a visitor's: the bars and lines need room, the pane scrolls */
-.side-card[data-mode="person"] {
-  max-height: min(460px, calc(100vh - 190px));
+/* The tabs stay where they were when a short pane opens (the card grows from the bottom) */
+.side-card[data-mode="person"] .sc-body {
+  min-height: 96px;
 }
 
 .sc-vitals {
