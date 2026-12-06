@@ -1,8 +1,9 @@
-<!-- The one card (bottom right, above the strip). Two modes, never both:
-     person  = the selected resident: Konuş / Mesaj / Ver / Günlük / İlişkiler
-     visitor = the owner's own actions: Kasaba / Sipariş / Olay / Dünya / Akış
-     The tabs Konuş, Ver, Sipariş, Olay drive the hidden #outside-action select (it keeps the
-     values the page posts). Styles: style.css (.side-card). Script: outside_script.html. -->
+<!-- The one panel (above the command bar, left). Two modes, never both:
+     person  = the selected resident: Durum / Konuş (Sesle · Telefon · Para ver) / İlişkiler / Günlük
+     visitor = the owner's order and event forms (opened from the Ziyaretçi tray)
+     Konuş, Para ver, Sipariş, Olay drive the hidden #outside-action select (it keeps the
+     values the page posts). Styles: style.css (.side-card). Script: outside_script.html.
+     The town feed (Akış) sits top right (#feed-box). -->
 <div id="side-card" class="ui-overlay side-card" data-mode="" role="region" aria-label="Kart">
   <div class="sc-head">
     <div class="sc-title">
@@ -13,7 +14,23 @@
     <button id="sel-carry" type="button" class="sc-carry" data-for="person" title="Bu sakini taşı: haritada bir kareye tıkla">Taşı</button>
     <button id="card-close" type="button" class="sc-close" aria-label="Kartı kapat" title="Kapat (Esc)">×</button>
   </div>
-  <div class="sc-meta" data-for="person">
+  <div id="card-tabs" class="sc-tabs" role="tablist" aria-label="Eylem">
+    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="state" aria-selected="false" tabindex="-1"><span class="sc-tab-icon" aria-hidden="true">📋</span>Durum</button>
+    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="say" aria-selected="false" tabindex="-1"><span class="sc-tab-icon" aria-hidden="true">💬</span>Konuş</button>
+    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="rel" aria-selected="false" tabindex="-1"><span class="sc-tab-icon" aria-hidden="true">🤝</span>İlişkiler</button>
+    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="diary" aria-selected="false" tabindex="-1"><span class="sc-tab-icon" aria-hidden="true">📔</span>Günlük</button>
+    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="order" aria-selected="false" tabindex="-1"><span class="sc-tab-icon" aria-hidden="true">🛒</span>Sipariş</button>
+    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="event" aria-selected="false" tabindex="-1"><span class="sc-tab-icon" aria-hidden="true">📣</span>Olay</button>
+  </div>
+  <!-- Konuş: how the owner reaches the resident, in one place. Sesle = face to face when the
+       owner's body stands beside them, else a voice with no visible source; Telefon = a message
+       from an unknown number; Para ver = money in hand -->
+  <div id="talk-channel" class="pp-seg sc-channel" data-for="person" role="group" aria-label="Nasıl ulaşırsın" hidden>
+    <button type="button" class="pp-btn small" data-talk="say" aria-pressed="true"><span aria-hidden="true">🗣</span> Sesle</button>
+    <button type="button" class="pp-btn small" data-talk="phone" aria-pressed="false"><span aria-hidden="true">📱</span> Telefon</button>
+    <button type="button" class="pp-btn small" data-talk="give" aria-pressed="false"><span aria-hidden="true">💸</span> Para ver</button>
+  </div>
+  <div id="sel-meta" class="sc-meta" data-for="person">
     <span id="sel-mood"></span><span class="sep" aria-hidden="true">·</span><span id="sel-money"></span><span id="sel-place" class="sc-place"></span><span id="sel-goal" class="sc-place"></span>
   </div>
   <div id="sel-vitals" class="sc-vitals" data-for="person">
@@ -27,18 +44,6 @@
     <div id="need-hunger" class="sc-need"><span class="sc-need-label">Tokluk</span><span class="sc-bar"><i id="need-hunger-fill" class="sc-fill"></i></span></div>
     <div id="need-fatigue" class="sc-need"><span class="sc-need-label">Dinçlik</span><span class="sc-bar"><i id="need-fatigue-fill" class="sc-fill"></i></span></div>
     <div id="need-bladder" class="sc-need"><span class="sc-need-label">Rahatlık</span><span class="sc-bar"><i id="need-bladder-fill" class="sc-fill"></i></span></div>
-  </div>
-  <div id="card-tabs" class="sc-tabs" role="tablist" aria-label="Eylem">
-    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="say" aria-selected="false" tabindex="-1">Konuş</button>
-    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="phone" aria-selected="false" tabindex="-1">Mesaj</button>
-    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="give" aria-selected="false" tabindex="-1">Ver</button>
-    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="diary" aria-selected="false" tabindex="-1">Günlük</button>
-    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="rel" aria-selected="false" tabindex="-1">İlişkiler</button>
-    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="body" aria-selected="false" tabindex="-1">Kasaba</button>
-    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="order" aria-selected="false" tabindex="-1">Sipariş</button>
-    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="event" aria-selected="false" tabindex="-1">Olay</button>
-    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="world" aria-selected="false" tabindex="-1">Dünya</button>
-    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="feed" aria-selected="false" tabindex="-1">Akış</button>
   </div>
   <div class="sc-body">
     <form id="outside-form" class="sc-pane" data-action="say">
@@ -129,13 +134,6 @@
       <button id="phone-send" type="button" class="pp-btn primary">Mesaj at</button>
       <div id="phone-msg" class="pp-note" role="status"></div>
     </div>
-    <!-- Kasaba: the owner's own body on the map; residents see a stranger -->
-    <div id="pane-body" class="sc-pane" hidden>
-      <button id="body-toggle" type="button" class="pp-btn primary">Kasabaya gir</button>
-      <div id="body-state" class="pp-note" role="status"></div>
-      <div class="pp-hint">Kasabadayken haritaya tıkla: oraya yürürsün. Ok tuşları bir kare yürütür; duvardan geçilmez.</div>
-      <div id="body-msg" class="pp-note" role="status"></div>
-    </div>
     <div id="pane-rel" class="sc-pane" hidden>
       <div id="rel-list" class="sc-rels"></div>
       <div id="rel-empty" class="pp-note pp-empty">Henüz kimseyle arası belli değil</div>
@@ -144,55 +142,17 @@
       <div id="diary-msg" class="pp-note"></div>
       <div id="diary-log" class="pp-scroll" aria-live="polite"></div>
     </div>
-    <!-- Dünya: the owner's weather, walls and things on the map (outside_script: world) -->
-    <div id="pane-world" class="sc-pane" hidden>
-      <div class="pp-weather">
-      <div class="pp-field">
-        <label class="pp-label" for="world-weather">Hava</label>
-        <select id="world-weather">
-          <option value="">Takvime bırak</option>
-          <option value="açık">Açık</option>
-          <option value="bulutlu">Bulutlu</option>
-          <option value="yağmurlu">Yağmurlu</option>
-          <option value="karlı">Karlı</option>
-          <option value="sisli">Sisli</option>
-          <option value="rüzgârlı">Rüzgârlı</option>
-          <option value="fırtınalı">Fırtınalı</option>
-        </select>
-      </div>
-      <div class="pp-field">
-        <label class="pp-label" for="world-feel">Sıcaklık</label>
-        <select id="world-feel">
-          <option value="">(mevsimine göre)</option>
-          <option value="ayaz">Ayaz</option>
-          <option value="serin">Serin</option>
-          <option value="ılık">Ilık</option>
-          <option value="sıcak">Sıcak</option>
-        </select>
-      </div>
-      <button id="world-weather-send" type="button" class="pp-btn primary">Havayı uygula</button>
-      </div>
-      <div id="world-mode" class="pp-seg pp-modes" role="group" aria-label="Haritaya tıklayınca">
-        <button type="button" class="pp-btn small" data-world-mode="block" aria-pressed="false">Engel koy</button>
-        <button type="button" class="pp-btn small" data-world-mode="prop" aria-pressed="false">Eşya koy</button>
-        <button type="button" class="pp-btn small" data-world-mode="remove" aria-pressed="false" title="Senin koyduğunu kaldırır, haritanın duvarını yıkar; yıkık duvara tıklamak onu geri koyar">Kaldır / Duvar yık</button>
-        <button type="button" class="pp-btn small" data-world-mode="carry" aria-pressed="false">Sakini taşı</button>
-      </div>
-      <div id="world-hint" class="pp-note">Bir sakini tutup sürükle; eşyanı ya da engelini de tutup başka kareye çekebilirsin.</div>
-      <div id="world-catalog" class="pp-cat" role="group" aria-label="Eşya kataloğu" hidden></div>
-      <div id="world-own" class="pp-field" hidden>
-        <label class="pp-label" for="world-prop">Kendi eşyan</label>
-        <input id="world-prop" maxlength="60" placeholder="ör. eski bir bisiklet" autocomplete="off">
-      </div>
-      <div class="pp-seg pp-modes pp-acts">
-        <button id="world-power" type="button" class="pp-btn small" aria-pressed="false">Elektrik kesintisi</button>
-        <button id="world-undo" type="button" class="pp-btn small" title="Son değişikliği geri al">Geri al</button>
-        <button id="world-clear" type="button" class="pp-btn small">Hepsini temizle</button>
-      </div>
-      <div id="world-msg" class="pp-note" role="status"></div>
-    </div>
-    <div id="pane-feed" class="sc-pane" hidden>
-      <div id="player-log" class="pp-scroll" aria-live="polite"></div>
-    </div>
+  </div>
+</div>
+
+<!-- Akış (top right): every feed line (news, conversations, the owner's actions). Folded, the
+     newest line shows for a moment; a line with a resident's name selects them on a click -->
+<div id="feed-box" class="ui-overlay feed-box" role="region" aria-label="Akış">
+  <button id="feed-toggle" type="button" class="feed-head" aria-expanded="false" aria-controls="pane-feed">
+    <span aria-hidden="true">📰</span> Akış <span id="feed-new" class="feed-new" hidden></span>
+  </button>
+  <div id="feed-toast" class="feed-toast" role="status" aria-live="polite" hidden></div>
+  <div id="pane-feed" class="feed-body" hidden>
+    <div id="player-log" class="pp-scroll" aria-live="polite"></div>
   </div>
 </div>

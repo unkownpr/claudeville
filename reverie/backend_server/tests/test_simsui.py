@@ -358,7 +358,7 @@ const sb = { document: Object.assign(document, { createTextNode: () => new El("t
   setInterval() {}, setTimeout() {}, clearTimeout() {}, console, renderRelations: () => {} };
 vm.runInNewContext(code2, sb);
 const out = {};
-win.syncCard("person", "Ayşe Demir");
+win.syncCard("person", "Ayşe Demir", "say");   // Konuş (the card opens on Durum otherwise)
 byId("outside-form").hidden = false;
 const shown = () => byId("talk-log").children.map(r => r.children[1].textContent);
 win.addTalkLine("Ayşe Demir", "Ayşe Demir", "Merhaba", "theirs");

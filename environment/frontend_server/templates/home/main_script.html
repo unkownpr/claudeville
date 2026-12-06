@@ -1036,7 +1036,7 @@
 	// red, a hint only, the server decides. A refused drop leaves the resident where they were and
 	// shows the server's message. The pointer hooks (dragPress/dragMove/dragRelease) sit in create().
 	// The owner's own walls and things drag the same way (thing: [x, y]); the server's shift moves
-	// them, or they stay. In the Dünya tab's Sakini taşı mode the cursor grabs over residents.
+	// them, or they stay. Only in the İnşa mode; with Sakini taşı on the cursor grabs over residents.
 	const DRAG_PX = 4;
 	let dragCand = null;  // { name | thing, x, y }: pressed on a resident or a thing, not moved far enough yet
 	let dragNow = null;   // { name | thing, ghost, mark, tile, ok }
@@ -1069,7 +1069,7 @@
 			el = document.createElement("div");
 			el.id = "drag-msg";
 			el.setAttribute("role", "status");
-			Object.assign(el.style, { position: "fixed", left: "50%", bottom: "72px", transform: "translateX(-50%)",
+			Object.assign(el.style, { position: "fixed", left: "50%", bottom: "calc(var(--cmd-h) + 28px)", transform: "translateX(-50%)",
 				background: "rgba(30,30,30,0.92)", color: "#fff", padding: "6px 12px", borderRadius: "8px",
 				font: "13px sans-serif", zIndex: "50", pointerEvents: "none" });
 			document.body.appendChild(el);
@@ -1084,6 +1084,7 @@
 		dragCand = null;
 		pressedName = personaAtPoint(pointer.worldX, pointer.worldY);
 		if (pointer.button !== 0 || !webStarted) return;  // before the run starts nobody can be moved
+		if (window.uiMode !== "build") return;  // dragging is an İnşa tool (outside_script's modes)
 		const name = pressedName;
 		if (name) { dragCand = { name, x: pointer.x, y: pointer.y }; return; }
 		const thing = thingAt(Math.floor(pointer.worldX / tile_width), Math.floor(pointer.worldY / tile_width));
@@ -2535,7 +2536,7 @@
 	    isDragging = false;
 	    if (dragRelease(pointer)) return;
 	    if (!wasDown || pointer.button !== 0 || pointer.getDistance() >= 5) return;
-	    // Dünya tab with a mode on: the click picks the tile (outside_script's worldClick)
+	    // The bar's mode decides what the click means (outside_script's worldClick: İnşa tools, Ziyaretçi walk)
 	    if (typeof worldClick === "function" &&
 	        worldClick(Math.floor(pointer.worldX / tile_width), Math.floor(pointer.worldY / tile_width))) return;
 	    const hit = personaAtPoint(pointer.worldX, pointer.worldY);
@@ -2678,8 +2679,9 @@
 
 	let lastFrameTime = null;
 
-	// A followed persona sits in the free area: between the bar (and its status line) and
-	// the strip, and left of the card when one is open. A bit low so its bubble fits above.
+	// A followed persona sits in the free area: under the status line, above the command bar,
+	// right of the panel when one is open (on a narrow screen: above it). A bit low so its
+	// bubble fits above.
 	function updateFollowOffset() {
 		if (!mainCamera || !mainCamera._follow) return;
 		const W = mainCamera.width, H = mainCamera.height;
@@ -2687,14 +2689,16 @@
 			const el = document.getElementById(id);
 			return el && !el.hidden && el.getBoundingClientRect().height > 0 ? el.getBoundingClientRect() : null;
 		};
-		const bar = rect("control-bar"), note = rect("status-strip"), strip = rect("bottom-strip");
-		const top = Math.max(bar ? bar.bottom : 0, note ? note.bottom : 0);
-		const bottom = strip ? strip.top : H;
+		const bar = rect("control-bar"), note = rect("status-strip");
+		const top = note ? note.bottom : 0;
+		let bottom = bar ? bar.top : H;
 		const cardEl = document.getElementById("side-card");
 		const card = cardEl && cardEl.classList.contains("open") ? cardEl.getBoundingClientRect() : null;
-		const right = card ? card.left - 8 : W;
+		let left = 0;
+		if (card && W - card.right >= 240) left = card.right + 8;
+		else if (card) bottom = Math.min(bottom, card.top);
 		const wantY = bottom - top >= 120 ? top + 0.6 * (bottom - top) : H / 2;
-		const wantX = right >= 160 ? right / 2 : W / 2;
+		const wantX = W - left >= 160 ? (left + W) / 2 : W / 2;
 		mainCamera.followOffset.set(
 			(wantX - W / 2) / mainCamera.zoom,
 			tile_width / 2 + (wantY - H / 2) / mainCamera.zoom);
@@ -2819,8 +2823,8 @@
 		if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
 		// Ignore if menu is open
 		if (isMenuOpen()) return;
-		// Strip chips, the card and the popover use Space themselves (select / press)
-		if (e.target.closest && e.target.closest('#bottom-strip, #side-card, #settings-pop, #start-hero')) return;
+		// The bar, the card, the feed and the popover use Space themselves (select / press)
+		if (e.target.closest && e.target.closest('#control-bar, #side-card, #settings-pop, #start-hero, #feed-box')) return;
 
 		if (e.code === "Space") {
 			e.preventDefault();  // Prevent page scroll and slider interaction
@@ -2903,9 +2907,6 @@
 			c.classList.toggle('selected', on);
 			c.setAttribute('aria-pressed', String(on));
 		});
-		const v = document.getElementById('visitor-chip');
-		v.classList.toggle('selected', cardMode === 'visitor');
-		v.setAttribute('aria-pressed', String(cardMode === 'visitor'));
 		for (const n in nameLabels) paintNameLabel(nameLabels[n], n === selectedPersona);
 	}
 
@@ -2924,12 +2925,12 @@
 		if (chip && chip.scrollIntoView) chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 	}
 
-	function selectVisitor() {
-		if (cardMode === 'visitor') { closeCard(); return; }
+	// The Ziyaretçi tray's Sipariş / Olay: the panel opens on that form (tab)
+	function selectVisitor(tab) {
 		selectedPersona = null;
 		stopFollowing();
 		openCard('visitor');
-		syncCard('visitor');
+		syncCard('visitor', null, tab);
 		paintChips();
 	}
 
@@ -2956,11 +2957,6 @@
 		chip.addEventListener('click', act);
 		chip.addEventListener('keydown', function(e) { onChipKey(e, act); });
 	});
-	(function() {
-		const v = document.getElementById('visitor-chip');
-		v.addEventListener('click', selectVisitor);
-		v.addEventListener('keydown', function(e) { onChipKey(e, selectVisitor); });
-	})();
 	document.getElementById('card-close').addEventListener('click', closeCard);
 
 	// Settings popover (⚙): opens under the bar, closes on a click outside or Esc
@@ -2973,13 +2969,27 @@
 		return true;
 	}
 
-	// Right edge under the ⚙ button, wherever the centred bar ends
+	// Right edge over the ⚙ button: the bar is at the bottom, the popover opens upwards
 	function placeSettings() {
 		const pop = document.getElementById('settings-pop');
 		const r = document.getElementById('settings_button').getBoundingClientRect();
-		pop.style.top = (r.bottom + 10) + 'px';
+		pop.style.top = 'auto';
+		pop.style.bottom = (window.innerHeight - r.top + 10) + 'px';
 		pop.style.right = Math.max(16, window.innerWidth - r.right) + 'px';
 	}
+
+	// The panel, the status line and the drag note sit above the bar, whose height follows the
+	// mode and the screen (two rows on a phone): --cmd-h carries it to the CSS
+	function syncBarHeight() {
+		const bar = document.getElementById('control-bar');
+		if (bar) document.documentElement.style.setProperty('--cmd-h', bar.offsetHeight + 'px');
+	}
+	syncBarHeight();
+	if (typeof ResizeObserver === 'function') new ResizeObserver(syncBarHeight).observe(document.getElementById('control-bar'));
+	window.addEventListener('resize', syncBarHeight);
+
+	// 💾 in the bar: the save menu (the same one Esc opens)
+	document.getElementById('save_button').addEventListener('click', function() { toggleMenu(); });
 
 	document.getElementById('settings_button').addEventListener('click', function(e) {
 		e.stopPropagation();
@@ -3008,7 +3018,7 @@
 		const btn = document.getElementById('video_button');
 		if (btn) btn.setAttribute('aria-pressed', String(on));
 		if (on && document.activeElement && document.activeElement.closest &&
-				document.activeElement.closest('#settings-pop, #side-card, #bottom-strip')) {
+				document.activeElement.closest('#settings-pop, #side-card, #control-bar, #feed-box')) {
 			document.activeElement.blur();  // focus must not stay in a hidden surface
 		}
 		if (on) closeSettings();
@@ -3150,12 +3160,13 @@
 		}
 	}
 
-	// ESC key handler: the popover first, then the card, then the menu
+	// ESC key handler: the popover first, then the card, then the open feed, then the menu
 	document.addEventListener('keydown', function(e) {
 		if (e.key === 'Escape') {
 			if (!isMenuOpen()) {
 				if (closeSettings()) return;
 				if (cardMode) { closeCard(); return; }
+				if (typeof closeFeed === 'function' && closeFeed()) return;
 			}
 			toggleMenu();
 		}

@@ -221,7 +221,7 @@ class LayoutTest(unittest.TestCase):
 
     def test_card_height_is_the_same_for_both_modes(self):
         css = CSS.read_text()
-        self.assertIn("max-height: min(460px, calc(100vh - 190px));", self.rule(css, "\n.side-card"))
+        self.assertIn("max-height: min(460px, calc(100vh - var(--cmd-h) - 72px));", self.rule(css, "\n.side-card"))
         self.assertNotIn("max-height: 280px", css)
         self.assertNotIn('.side-card[data-mode="person"] {', css)
 
@@ -229,10 +229,9 @@ class LayoutTest(unittest.TestCase):
         css = CSS.read_text()
         self.assertIn("flex: none;", self.rule(css, "\n.time-display"))
         self.assertIn("flex: none;", self.rule(css, "\n.control-btn"))
-        phone = css.split("@media (max-width: 480px) {")[1].split("\n}\n")[0]
-        self.assertIn("--bar-h: 96px;", phone)
-        self.assertIn("flex-wrap: wrap;", phone)
+        # a phone: the command bar takes three rows (controls, modes, the mode's tray)
         touch = css.split("@media (max-width: 700px) {")[1].split("\n}\n")[0]
+        self.assertIn('grid-template-areas: "left right" "modes modes" "mid mid";', touch)
         self.assertIn("min-height: 40px;", touch)
         self.assertIn("width: 40px;", touch)
 

@@ -138,7 +138,7 @@ class HomeTemplatesTest(unittest.TestCase):
     def test_layout_is_bar_strip_and_one_card(self):
         home = (self.TEMPLATES / "home.html").read_text()
         panel = (self.TEMPLATES / "outside_panel.html").read_text()
-        for ident in ("control-bar", "bottom-strip", "visitor-chip", "settings_button", "settings-pop",
+        for ident in ("control-bar", "bottom-strip", "mode-switch", "settings_button", "settings-pop",
                       "start-hero", "status-strip", "game-time-content", "speed_slider", "play_button",
                       "pause_button", "skip_button"):
             self.assertIn(f'id="{ident}"', home)
@@ -184,15 +184,17 @@ class HomeTemplatesTest(unittest.TestCase):
         self.assertIn('getElementById("start-form").requestSubmit()', main)
         self.assertEqual(main.count('"{% url \'api_start\' %}"'), 1)
 
-    def test_strip_has_a_chip_per_resident_and_a_visitor_chip(self):
+    def test_strip_has_a_chip_per_resident_and_the_visitor_is_a_mode(self):
         home = (self.TEMPLATES / "home.html").read_text()
         chip = home.split('id="chip__{{ p_name_os }}"')[1].split("{% endfor %}")[0]
         self.assertIn('data-persona-name="{{ p_name }}"', chip)
         self.assertIn('role="button" tabindex="0" aria-pressed="false"', chip)
         self.assertIn("{{ p_name.split.0 }}", chip)  # first name only
         self.assertIn("chip-new", chip)  # new conversation / reply dot
-        self.assertRegex(home, r'id="visitor-chip"[^>]*role="button"[^>]*tabindex="0"')
-        self.assertRegex(home, r'id="visitor-chip"[\s\S]*id="outside-wallet"')
+        # the visitor chip became the bar's Ziyaretçi mode; its wallet sits in that tray
+        self.assertNotIn('id="visitor-chip"', home)
+        self.assertRegex(home, r'class="mode-btn" data-ui-mode="visit" aria-pressed="false"')
+        self.assertRegex(home, r'id="visit-tray"[\s\S]*id="outside-wallet"')
 
     def test_chip_click_selects_the_resident_and_opens_the_card(self):
         js = (self.TEMPLATES / "main_script.html").read_text()
@@ -207,7 +209,7 @@ class HomeTemplatesTest(unittest.TestCase):
         self.assertNotIn("innerHTML", card)
         # Space and Enter select; the global Space (pause) hotkey leaves strip, card and popover alone
         self.assertRegex(js, r"e\.key === 'Enter' \|\| e\.key === ' '")
-        self.assertIn("closest('#bottom-strip, #side-card, #settings-pop, #start-hero')", js)
+        self.assertIn("closest('#control-bar, #side-card, #settings-pop, #start-hero, #feed-box')", js)
 
     def test_a_still_click_on_a_sprite_or_label_selects_it(self):
         js = (self.TEMPLATES / "main_script.html").read_text()
@@ -229,8 +231,8 @@ class HomeTemplatesTest(unittest.TestCase):
         js = (self.TEMPLATES / "main_script.html").read_text()
         body = self.js_body(js, "updateFollowOffset")
         self.assertIn("side-card", body)
-        self.assertIn("bottom-strip", body)
         self.assertIn("control-bar", body)
+        self.assertIn("card.right + 8", body)  # the panel is on the left now: the resident sits right of it
 
     def test_sleeping_resident_label_gets_zzz_and_labels_stay_a_dark_pill(self):
         js = (self.TEMPLATES / "main_script.html").read_text()
@@ -293,25 +295,27 @@ class HomeTemplatesTest(unittest.TestCase):
             self.assertIn(ident, home)
         css = (self.TEMPLATES.parents[1] / "static_dirs/css/style.css").read_text()
         # video mode hides the bar, the strip, the card, the popover and the status line: map + title + clock + caption
-        for sel in ("body.video-mode .top-bar", "body.video-mode .bottom-strip", "body.video-mode .side-card",
+        for sel in ("body.video-mode .cmd-bar", "body.video-mode .feed-box", "body.video-mode .side-card",
                     "body.video-mode .settings-pop", "body.video-mode .status-strip", "body.video-mode .start-hero"):
             self.assertIn(sel, css)
         self.assertIn("prefers-reduced-motion: reduce", css)
         # no selection: the newest changed action of anyone becomes the caption
         self.assertIn("if (!selectedPersona || curr_persona_name === selectedPersona) showCaption(curr_persona_name, actionText);", js)
-        self.assertIn("'#settings-pop, #side-card, #bottom-strip'", js)  # focus must not stay in a hidden surface
+        self.assertIn("'#settings-pop, #side-card, #control-bar, #feed-box'", js)  # focus must not stay in a hidden surface
 
     def test_surfaces_share_one_grid(self):
         css = (self.TEMPLATES.parents[1] / "static_dirs/css/style.css").read_text()
         self.assertIn("--ui-gap: 16px;", css)
-        self.assertIn("top: var(--ui-gap);", css.split(".top-bar {")[1].split("}")[0])
-        strip = css.split(".bottom-strip {")[1].split("}")[0]
+        self.assertIn("top: var(--ui-gap);", css.split(".feed-box {")[1].split("}")[0])
+        bar = css.split(".cmd-bar {")[1].split("}")[0]
         for line in ("left: var(--ui-gap);", "right: var(--ui-gap);", "bottom: var(--ui-gap);"):
-            self.assertIn(line, strip)
+            self.assertIn(line, bar)
         card = css.split(".side-card {")[1].split("}")[0]
-        self.assertIn("right: var(--ui-gap);", card)
-        self.assertIn("bottom: calc(var(--ui-gap) + var(--strip-h) + 8px);", card)  # sits right above the strip
-        self.assertIn("width: 320px;", card)
+        self.assertIn("left: var(--ui-gap);", card)
+        self.assertIn("bottom: calc(var(--ui-gap) + var(--cmd-h) + 8px);", card)  # sits right above the bar
+        self.assertIn("width: 360px;", card)
+        js = (self.TEMPLATES / "main_script.html").read_text()
+        self.assertIn("setProperty('--cmd-h', bar.offsetHeight + 'px')", js)  # the bar's real height
 
     def test_name_label_is_a_pill_1_6x_larger(self):
         js = (self.TEMPLATES / "main_script.html").read_text()

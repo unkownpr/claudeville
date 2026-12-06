@@ -274,7 +274,7 @@ function mk(opts = {}) {
     setAlpha(v) { this.alpha = v; return this; }, setPosition(a, b) { this.x = a; this.y = b; return this; } });
   const sb = {
     tile_width: T, mapBounds: { width: 140 * T, height: 100 * T }, LABEL_DEPTH: 4, webStarted: true,
-    isPaused: false, worldKey: "", blockedAt: (x, y) => x === 5 && y === 5,
+    isPaused: false, worldKey: "", window: { uiMode: "build" }, blockedAt: (x, y) => x === 5 && y === 5,
     personas: { A: sprite(10 * T + 16, 11 * T), B: sprite(12 * T + 16, 11 * T) },
     personaTile: { A: [10, 10], B: [12, 10] }, walkFrom: { A: [1, 1] }, lyingWanted: { A: "bed" }, seatWanted: { A: "x" },
     movementQueue: [{ persona: { A: { movement: [10, 10] }, B: { movement: [12, 10] } } }],
@@ -357,6 +357,12 @@ const tick = () => new Promise(r => setImmediate(r));
   out.g_ground = e.api.dragMove(px(340, 300));
   e.api.dragPress({ ...px(...aAt), button: 2 });
   out.g_right = e.api.dragMove(px(aAt[0] + 30, aAt[1]));
+  // h: dragging is an İnşa tool: in Yaşam / Ziyaretçi a press on a resident pans the map
+  for (const m of ["life", "visit"]) {
+    e = mk({ sb: { window: { uiMode: m } } });
+    e.api.dragPress(px(...aAt));
+    out["h_" + m] = e.api.dragMove(px(aAt[0] + 30, aAt[1]));
+  }
   console.log(JSON.stringify(out));
 })();
 """
@@ -418,6 +424,9 @@ const tick = () => new Promise(r => setImmediate(r));
     def test_no_drag_before_the_run_starts_from_bare_ground_or_with_the_right_button(self):
         g = self.got
         self.assertEqual((g["g_idle"], g["g_ground"], g["g_right"]), (False, False, False))
+
+    def test_only_the_build_mode_drags(self):
+        self.assertEqual((self.got["h_life"], self.got["h_visit"]), (False, False))
 
 
 if __name__ == "__main__":
