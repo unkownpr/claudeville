@@ -516,7 +516,19 @@ def _shift_wage(scratch, job, action):
     for w_from, w_to, shift in _shift_windows(job, sector, start, end):
         minutes = (min(end, w_to) - max(start, w_from)).total_seconds() / 60
         total += max(minutes, 0) * shift.get("wage", 0) / 60
-    return total
+    return total * weather_trade(sector, end)
+
+
+WEATHER_TRADE = {"yağmurlu": 0.5, "karlı": 0.5, "fırtınalı": 0.0}  # share of trade left outdoors
+
+
+def weather_trade(sector, now):
+    """The share of an open-air place's trade the weather leaves (a barber under the plane tree
+    in a storm has no customer); 1.0 indoors, off-town or in fine weather."""
+    reg = places.active()
+    if not (now and sector and reg.is_outdoor(sector)):
+        return 1.0
+    return WEATHER_TRADE.get(almanac.weather_of(now.date(), reg.town)[0], 1.0)
 
 
 def _working(scratch, job, action):

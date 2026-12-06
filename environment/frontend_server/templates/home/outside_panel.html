@@ -1,6 +1,6 @@
 <!-- The one card (bottom right, above the strip). Two modes, never both:
      person  = the selected resident: Konuş / Ver / Günlük / İlişkiler
-     visitor = the owner's own actions: Sipariş / Olay / Akış
+     visitor = the owner's own actions: Sipariş / Olay / Dünya / Akış
      The tabs Konuş, Ver, Sipariş, Olay drive the hidden #outside-action select (it keeps the
      values the page posts). Styles: style.css (.side-card). Script: outside_script.html. -->
 <div id="side-card" class="ui-overlay side-card" data-mode="" role="region" aria-label="Kart">
@@ -33,6 +33,7 @@
     <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="rel" aria-selected="false" tabindex="-1">İlişkiler</button>
     <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="order" aria-selected="false" tabindex="-1">Sipariş</button>
     <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="event" aria-selected="false" tabindex="-1">Olay</button>
+    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="world" aria-selected="false" tabindex="-1">Dünya</button>
     <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="feed" aria-selected="false" tabindex="-1">Akış</button>
   </div>
   <div class="sc-body">
@@ -119,6 +120,43 @@
     <div id="pane-diary" class="sc-pane" hidden>
       <div id="diary-msg" class="pp-note"></div>
       <div id="diary-log" class="pp-scroll" aria-live="polite"></div>
+    </div>
+    <!-- Dünya: the owner's weather, walls and things on the map (outside_script: world) -->
+    <div id="pane-world" class="sc-pane" hidden>
+      <div class="pp-field">
+        <label class="pp-label" for="world-weather">Hava</label>
+        <select id="world-weather">
+          <option value="">Takvime bırak</option>
+          <option value="açık">Açık</option>
+          <option value="bulutlu">Bulutlu</option>
+          <option value="yağmurlu">Yağmurlu</option>
+          <option value="karlı">Karlı</option>
+          <option value="sisli">Sisli</option>
+          <option value="rüzgârlı">Rüzgârlı</option>
+          <option value="fırtınalı">Fırtınalı</option>
+        </select>
+      </div>
+      <div class="pp-field">
+        <label class="pp-label" for="world-feel">Sıcaklık</label>
+        <select id="world-feel">
+          <option value="">(mevsimine göre)</option>
+          <option value="ayaz">Ayaz</option>
+          <option value="serin">Serin</option>
+          <option value="ılık">Ilık</option>
+          <option value="sıcak">Sıcak</option>
+        </select>
+      </div>
+      <button id="world-weather-send" type="button" class="pp-btn primary">Havayı uygula</button>
+      <div id="world-mode" class="pp-seg" role="group" aria-label="Haritaya tıklayınca">
+        <button type="button" class="pp-btn small" data-world-mode="block" aria-pressed="false">Engel koy</button>
+        <button type="button" class="pp-btn small" data-world-mode="prop" aria-pressed="false">Eşya koy</button>
+        <button type="button" class="pp-btn small" data-world-mode="remove" aria-pressed="false">Kaldır</button>
+      </div>
+      <div class="pp-field">
+        <label class="pp-label" for="world-prop">Eşyanın adı</label>
+        <input id="world-prop" maxlength="60" placeholder="ör. bank, pankart, çiçek saksısı" autocomplete="off">
+      </div>
+      <div id="world-msg" class="pp-note" role="status"></div>
     </div>
     <div id="pane-feed" class="sc-pane" hidden>
       <div id="player-log" class="pp-scroll" aria-live="polite"></div>

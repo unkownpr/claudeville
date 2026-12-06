@@ -20,7 +20,8 @@ GAP_LENGTHS = (20, 30, 40)
 TEA_LEAN = (0.7, 0.3)       # chance of the tea house this evening: even / odd sum of the name
 LUNCH_OUT = (0.75, 0.3)     # chance of eating out: work away from home / no work away
 SUNDAY_LATE_MIN = 60
-BAD_WEATHER = ("yağmurlu", "karlı")
+BAD_WEATHER = almanac.ROUGH
+STAY_IN = {"yağmurlu": 0.6, "karlı": 0.6, "fırtınalı": 1.0}  # chance an outing outdoors is given up
 
 
 def _u(name, day, key):
@@ -55,6 +56,18 @@ def walk_place(name, day, registry):
     outdoors = sorted(s for s in registry.sectors
                       if registry.is_outdoor(s) and not registry.is_private(s))
     return outdoors[int(_u(name, day, "walk") * len(outdoors))] if outdoors else None
+
+
+def weather_keeps_in(name, now, sector, registry=None) -> str:
+    """The weather as a reason to give up going out to an open-air sector: its word
+    ("fırtınalı"), or '' to go. Rain or snow put most off (a draw per resident, day and hour),
+    a storm everyone. Off-town, indoors or in fine weather ''."""
+    registry = registry or places.active()
+    if not (now and sector and registry.is_outdoor(sector)):
+        return ""
+    weather = almanac.weather_of(now.date(), registry.town)[0]
+    chance = STAY_IN.get(weather, 0.0)
+    return weather if chance and _u(name, now.date(), f"stay-in-{now.hour}") < chance else ""
 
 
 def plan_line(scratch) -> str:

@@ -598,6 +598,92 @@
 	llmLoad();
 	// ---- end model settings
 
+	// ---- world: the owner's weather, walls and things on the map. outside_script's /feed poll
+	// hands the world in (setWorld); walls are brown tiles, things a marker with their name
+	// (Phaser text, never HTML), the weather a light tint plus falling drops or flakes.
+	const WEATHER_ICON = { "açık": "☀️", "bulutlu": "☁️", "yağmurlu": "🌧️", "karlı": "❄️",
+		"sisli": "🌫️", "rüzgârlı": "💨", "fırtınalı": "⛈️" };
+	const WEATHER_TINT = { "bulutlu": [0x7f8c99, 0.12], "yağmurlu": [0x3c5a78, 0.18],
+		"karlı": [0xeef4ff, 0.18], "sisli": [0xd0d4d8, 0.32], "fırtınalı": [0x1c2433, 0.32] };
+	const WEATHER_FALL = { "yağmurlu": [70, 0.1], "fırtınalı": [140, 0.45], "karlı": [60, 0] };  // drops, slant
+	const WORLD_DEPTH = 2.2;  // over the ground and the foreground, under the night and the residents
+	let worldKey = "";
+	let worldItems = [];
+	let worldSky = null;      // { tint, drops, timer, kind, points }
+
+	function setWorld(w) {
+		if (!gameScene || !w) return;
+		const key = JSON.stringify(w);
+		if (key === worldKey) return;
+		worldKey = key;
+		for (const o of worldItems) o.destroy();
+		worldItems = [];
+		const T = tile_width;
+		const g = gameScene.add.graphics().setDepth(WORLD_DEPTH);
+		worldItems.push(g);
+		for (const [x, y] of w.blocks || []) {
+			g.fillStyle(0x7a5230, 0.95).fillRect(x * T + 1, y * T + 1, T - 2, T - 2);
+			g.lineStyle(2, 0x4a3018, 1).strokeRect(x * T + 1, y * T + 1, T - 2, T - 2);
+			g.lineStyle(1, 0x4a3018, 0.8).lineBetween(x * T + 2, y * T + T / 2, x * T + T - 2, y * T + T / 2);
+		}
+		for (const p of w.props || []) {
+			g.fillStyle(0xf2c14e, 1).fillCircle(p.x * T + T / 2, p.y * T + T / 2, T / 4);
+			g.lineStyle(2, 0x6b4f12, 1).strokeCircle(p.x * T + T / 2, p.y * T + T / 2, T / 4);
+			const label = gameScene.add.text(p.x * T + T / 2, p.y * T - 2, String(p.name), {
+				fontFamily: "sans-serif", fontSize: "11px", color: "#ffffff",
+				backgroundColor: "rgba(0,0,0,0.55)", padding: { x: 3, y: 1 } })
+				.setOrigin(0.5, 1).setDepth(WORLD_DEPTH);
+			worldItems.push(label);
+		}
+		setSky(w.now ? w.now[0] : null, w.now ? w.now[1] : null);
+	}
+
+	function setSky(kind, feel) {
+		let icon = document.getElementById("weather-icon");
+		const bar = document.querySelector("#control-bar .time-display");
+		if (!icon && bar) {
+			icon = document.createElement("span");
+			icon.id = "weather-icon";
+			icon.className = "tb-weather";
+			bar.appendChild(icon);
+		}
+		if (icon) {
+			icon.textContent = kind ? (WEATHER_ICON[kind] || "") : "";
+			icon.title = kind ? "Hava: " + kind + (feel ? ", " + feel : "") : "";
+		}
+		if (worldSky && worldSky.kind === kind) return;
+		if (worldSky) {
+			worldSky.tint.destroy();
+			worldSky.drops.destroy();
+			if (worldSky.timer) worldSky.timer.remove();
+		}
+		worldSky = null;
+		if (!kind || !gameScene) return;
+		const tint = gameScene.add.graphics().setDepth(NIGHT_DEPTH - 0.1);
+		const [color, alpha] = WEATHER_TINT[kind] || [0, 0];
+		tint.fillStyle(color, alpha).fillRect(0, 0, mapBounds.width, mapBounds.height);
+		const drops = gameScene.add.graphics().setScrollFactor(0).setDepth(LABEL_DEPTH + 1);
+		worldSky = { kind, tint, drops, timer: null, points: [] };
+		const fall = WEATHER_FALL[kind];
+		if (!fall) return;
+		const sky = worldSky;
+		const W = () => gameScene.scale.width, H = () => gameScene.scale.height;
+		for (let i = 0; i < fall[0]; i++) sky.points.push([Math.random() * W(), Math.random() * H()]);
+		sky.timer = gameScene.time.addEvent({ delay: 60, loop: true, callback: function () {
+			const snow = kind === "karlı";
+			sky.drops.clear();
+			sky.drops.lineStyle(1, 0xcfe3ff, 0.6).fillStyle(0xffffff, 0.85);
+			for (const pt of sky.points) {
+				pt[1] += snow ? 1.5 : 14;
+				pt[0] += snow ? Math.sin(pt[1] / 30) : fall[1] * 14;
+				if (pt[1] > H() || pt[0] > W()) { pt[0] = Math.random() * W(); pt[1] = -10; }
+				if (snow) sky.drops.fillCircle(pt[0], pt[1], 1.6);
+				else sky.drops.lineBetween(pt[0], pt[1], pt[0] - fall[1] * 10, pt[1] - 10);
+			}
+		} });
+	}
+	// ---- end world
+
 	document.getElementById("start-form").addEventListener("submit", async function(e) {
 		e.preventDefault();
 		const stopping = webStarted;
@@ -1638,6 +1724,9 @@
 	    const wasDown = isDragging;
 	    isDragging = false;
 	    if (!wasDown || pointer.button !== 0 || pointer.getDistance() >= 5) return;
+	    // Dünya tab with a mode on: the click picks the tile (outside_script's worldClick)
+	    if (typeof worldClick === "function" &&
+	        worldClick(Math.floor(pointer.worldX / tile_width), Math.floor(pointer.worldY / tile_width))) return;
 	    const hit = personaAtPoint(pointer.worldX, pointer.worldY);
 	    if (hit) selectPersona(hit);
 	  });

@@ -9,8 +9,9 @@ world in a 2-dimensional matrix.
 
 import json
 import math
+from collections import deque
 
-from utils import maze_assets_loc
+from utils import collision_block_id, maze_assets_loc
 from utils.file_utils import read_file_to_list
 
 DOOR_MAX_WIDTH = 4  # tiles; wider openings are open edges, not doorways
@@ -521,3 +522,45 @@ class Maze:
         for event in curr_tile_ev_cp:
             if event[0] == subject:
                 self.tiles[tile[1]][tile[0]]["events"].remove(event)
+
+    # -- the owner's walls (outside.py) ------------------------------------
+    def walkable(self, tile):
+        """In the map and no collision (PathFinder's own test)."""
+        x, y = tile
+        return 0 <= x < self.maze_width and 0 <= y < self.maze_height \
+            and self.collision_maze[y][x] != collision_block_id
+
+    def set_block(self, tile, on):
+        """The owner's wall on a tile (on) or its removal; the tile's own value comes back.
+        It is a collision tile like any other: every PathFinder walks round it."""
+        x, y = tile
+        blocks = self.__dict__.setdefault("owner_blocks", {})
+        if on and tile not in blocks:
+            blocks[tile] = self.collision_maze[y][x]
+            self.collision_maze[y][x] = collision_block_id
+            self.tiles[y][x]["collision"] = True
+        elif not on and tile in blocks:
+            self.collision_maze[y][x] = blocks.pop(tile)
+            self.tiles[y][x]["collision"] = self.collision_maze[y][x] != "0"
+
+    def clear_blocks(self):
+        for tile in list(self.__dict__.get("owner_blocks", {})):
+            self.set_block(tile, False)
+
+    def cuts_off(self, tile):
+        """Walling this tile would cut walkable tiles off from each other: its walkable
+        neighbours no longer reach one another (4-neighbour, as PathFinder walks)."""
+        x, y = tile
+        near = [(x + dx, y + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                if self.walkable((x + dx, y + dy))]
+        if len(near) < 2:
+            return False
+        left, seen, queue = set(near[1:]), {tile, near[0]}, deque([near[0]])
+        while queue and left:
+            cx, cy = queue.popleft()
+            for step in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                if step not in seen and self.walkable(step):
+                    seen.add(step)
+                    left.discard(step)
+                    queue.append(step)
+        return bool(left)

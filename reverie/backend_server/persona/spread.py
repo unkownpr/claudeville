@@ -16,6 +16,16 @@ KINDS = {            # event kind -> (limbic event word, valence, intensity, sum
     "kutlama": ("joy", 0.5, 0.5, "Kasabada güzel bir şey kutlanıyor"),
     "kötü haber": ("sadness", -0.45, 0.5, "Kasabada kötü bir haber var"),
 }
+# The owner's weather change as news (outside.py): weather -> (news text, seed as in KINDS or None)
+WEATHER_NEWS = {
+    "açık": ("Hava açtı", ("pleasure", 0.25, 0.25, "Hava açtı")),
+    "bulutlu": ("Hava bulutlandı", None),
+    "yağmurlu": ("Yağmur başladı", ("annoyance", -0.25, 0.3, "Yağmur başladı")),
+    "karlı": ("Kar yağmaya başladı", ("joy", 0.3, 0.3, "Kar yağıyor")),
+    "rüzgârlı": ("Rüzgâr çıktı", None),
+    "sisli": ("Sis çöktü", None),
+    "fırtınalı": ("Fırtına çıktı", ("fear", -0.45, 0.45, "Fırtına çıktı")),
+}
 HEARD_FACTOR = 0.7   # a feeling from hearsay is weaker than one from the sight
 
 

@@ -44,7 +44,8 @@ AMENDS_KEPT = datetime.timedelta(hours=3)  # after an amends line the grudge rul
 
 BAD_WEATHER = {"yağmurlu": "Yağmurda dışarıdasın, ıslandın.",
                "karlı": "Karda dışarıdasın, donuyorsun.",
-               "rüzgârlı": "Rüzgârda dışarıdasın, savruluyorsun."}
+               "rüzgârlı": "Rüzgârda dışarıdasın, savruluyorsun.",
+               "fırtınalı": "Fırtınada dışarıdasın, sırılsıklam oldun."}
 
 
 def _first(name):
