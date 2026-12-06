@@ -999,6 +999,11 @@ class ReverieServer:
             if need_lock and not self._step_lock.acquire(blocking=False):
                 return _conflict("Bir adım sürüyor; biraz sonra tekrar dene.")
 
+            # A page loaded while the town runs joins it (main_script joinRunning, body {}): it
+            # changes nothing, so it waits on nothing (the local probe queued behind the residents'
+            # calls kept the page on Başlat ~10 s) and lifts no outage
+            joining = self.started and not data
+
             def _apply():
                 before = claude_structure.llm_saved()
                 if llm:
@@ -1010,7 +1015,7 @@ class ReverieServer:
 
                 # A local model must answer before a run starts (a blocking HTTP call: no
                 # step lock is held, the event loop is not involved)
-                if claude_structure.PROVIDER == "openai":
+                if claude_structure.PROVIDER == "openai" and not joining:
                     ok, message = claude_structure.llm_probe()
                     if not ok:
                         return jsonify(
@@ -1021,7 +1026,8 @@ class ReverieServer:
                         ), 503
 
                 # Başlat lifts an outage pause: Claude's (no probe) or a local one whose probe just passed
-                claude_structure.llm_clear_outage()
+                if not joining:
+                    claude_structure.llm_clear_outage()
 
                 reload = False
                 if fresh or (base is not None and base != self._base_key()):

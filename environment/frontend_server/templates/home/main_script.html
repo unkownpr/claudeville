@@ -294,6 +294,7 @@
 	// Master switch for auto-simulation. Off until this visitor starts the sim
 	// with Başlat (or already did: the server says so on reload).
 	let simulationActive = {{ started|yesno:"true,false" }};
+	const RUNNING_AT_LOAD = {{ running|yesno:"true,false" }};  // someone's run is going
 	let queuedMovements = 0;      // Steps queued but not yet animated
 	let displayedStep = step;     // Step currently being displayed
 	let simulatedStep = step;     // Step simulated on backend
@@ -638,6 +639,23 @@
 		} catch (err) {
 			return false;
 		}
+	}
+
+	// Loaded while the town runs (the home view's running): no Başlat until the join is answered,
+	// a neutral line instead (the page used to show Başlat ~10 s, then drop it)
+	const CONNECTING_TEXT = "Kasabaya bağlanılıyor…";
+	function setConnecting(on) {
+		for (const id of ["hero-label", "hero-base", "hero-start"]) document.getElementById(id).hidden = on;
+		const msg = document.getElementById("hero-message");
+		if (on) msg.textContent = CONNECTING_TEXT;
+		else if (msg.textContent === CONNECTING_TEXT) msg.textContent = "";
+	}
+	async function joinAtLoad(running) {
+		if (!running) return joinRunning();  // (started in the moment since the page was made)
+		setConnecting(true);
+		const joined = await joinRunning();
+		setConnecting(false);  // joined: the hero is hidden; not: Başlat (and the reason) shows
+		return joined;
 	}
 	// ---- end simsui
 
@@ -3331,6 +3349,6 @@
 		requestSimulation(TARGET_BUFFER);
 	} else {
 		updateSimStatus('Simülasyon başlatılmadı', false);
-		joinRunning();
+		joinAtLoad(RUNNING_AT_LOAD);
 	}
 </script>

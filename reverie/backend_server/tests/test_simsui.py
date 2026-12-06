@@ -167,7 +167,7 @@ const sb = { document, console, LLM_STATUS_URL: "/api/status/", CSRF_TOKEN: "t",
   fetch: async (url, opt) => { fetches.push([url, opt && opt.method]);
     return sb._reply(url); } };
 vm.runInNewContext(code + "\n;this.api = { NEED_ROWS, needGood, needCritical, moodTone, moodColor, renderVitals," +
-  " renderRelations, chipVitals, joinRunning, startFailText, healthSick, MOOD_DOT_FONT };", sb);
+  " renderRelations, chipVitals, joinRunning, joinAtLoad, startFailText, healthSick, MOOD_DOT_FONT };", sb);
 const api = sb.api;
 const out = {};
 out.need_rows = api.NEED_ROWS; out.mood_font = api.MOOD_DOT_FONT;
@@ -250,6 +250,29 @@ out.e = [api.startFailText(403, {}), api.startFailText(403, { message: "x" }), a
     : { ok: false, status: 403, json: async () => ({}) };
   out.j_joined = await api.joinRunning();
   out.j_calls = webStartedCalls.slice(); out.j_msgs = msgs.slice();
+  // k: loaded while the town runs: no Başlat while the join is out, then watching
+  const hero = () => ["hero-label", "hero-base", "hero-start"].map(id => byId(id).hidden);
+  webStartedCalls = []; out.k_during = null;
+  sb._reply = url => {
+    if (url !== "/api/status/") out.k_during = [hero(), byId("hero-message").textContent];
+    return url === "/api/status/"
+      ? { ok: true, status: 200, json: async () => ({ started: true }) }
+      : { ok: true, status: 200, json: async () => ({ status: "ok", started: true }) };
+  };
+  out.k_joined = await api.joinAtLoad(true);
+  out.k_after = [hero(), byId("hero-message").textContent, webStartedCalls.slice()];
+  // l: the join is refused: Başlat comes back with the reason
+  sb._reply = url => url === "/api/status/"
+    ? { ok: true, status: 200, json: async () => ({ started: true }) }
+    : { ok: false, status: 403, json: async () => ({}) };
+  sb.showStartMessage = t => { byId("hero-message").textContent = t; };
+  out.l_joined = await api.joinAtLoad(true);
+  out.l_after = [hero(), byId("hero-message").textContent];
+  // m: nothing running at load: no connecting line, the join is still tried
+  byId("hero-message").textContent = ""; fetches = [];
+  sb._reply = () => ({ ok: true, status: 200, json: async () => ({ started: false }) });
+  out.m_joined = await api.joinAtLoad(false);
+  out.m_after = [hero(), byId("hero-message").textContent, fetches.map(f => f[0])];
   console.log(JSON.stringify(out));
 })();
 """
@@ -333,6 +356,16 @@ out.e = [api.startFailText(403, {}), api.startFailText(403, { message: "x" }), a
         self.assertEqual(g["e"][2], "Koşu ilerledi")
         self.assertEqual(g["e"][3:], ["Bir hata oluştu.", "Bir hata oluştu."])
 
+    def test_a_page_loaded_while_the_town_runs_shows_no_basla_until_joined(self):
+        g = self.got
+        self.assertEqual(g["k_during"], [[True, True, True], "Kasabaya bağlanılıyor…"])
+        self.assertTrue(g["k_joined"])
+        self.assertEqual(g["k_after"], [[False, False, False], "", [True]])  # (the hero is hidden by setStarted)
+        self.assertFalse(g["l_joined"])
+        self.assertEqual(g["l_after"], [[False, False, False], g["e"][0]])
+        self.assertFalse(g["m_joined"])
+        self.assertEqual(g["m_after"], [[False, False, False], "", ["/api/status/"]])
+
     def test_a_running_run_is_joined_by_the_page(self):
         g = self.got
         self.assertTrue(g["f_joined"])
@@ -400,7 +433,7 @@ class PanelMarkupTest(unittest.TestCase):
 
     def test_page_joins_a_running_run_on_load_and_the_map_dot_is_placed_with_the_bubble(self):
         js = (TEMPLATES / "main_script.html").read_text()
-        self.assertIn("joinRunning();", js.split("// ---- end simsui")[1])
+        self.assertIn("joinAtLoad(RUNNING_AT_LOAD);", js.split("// ---- end simsui")[1])
         body = js.split("function placeBubble(name) {")[1].split("\n\t}\n")[0]
         self.assertIn("placeMoodDot(name)", body)
 
