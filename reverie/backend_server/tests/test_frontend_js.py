@@ -595,5 +595,51 @@ console.log(JSON.stringify(out));
         self.assertIn("claudeville.balloons", (self.TEMPLATES / "main_script.html").read_text())
 
 
+class ZoomStepsScriptRunTest(unittest.TestCase):
+    """Wheel zoom lands only on steps where 32 * zoom is a whole number (no tile seams); run by node."""
+
+    TEMPLATES = Path(__file__).resolve().parents[3] / "environment/frontend_server/templates/home"
+    DRIVER = r"""
+const vm = require("vm"), fs = require("fs");
+const sb = {};
+vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n;this.api = { ZOOM_STEPS, stepZoom };", sb);
+const { ZOOM_STEPS, stepZoom } = sb.api;
+const out = { steps: ZOOM_STEPS };
+let z = 1; const ins = [];
+for (let i = 0; i < 12; i++) { z = stepZoom(z, 1); ins.push(z); }
+out.ins = ins;
+z = 1; const outs = [];
+for (let i = 0; i < 12; i++) { z = stepZoom(z, -1); outs.push(z); }
+out.outs = outs;
+out.between = [stepZoom(0.7, 1), stepZoom(0.7, -1), stepZoom(1.3, 1), stepZoom(1.3, -1), stepZoom(9, -1), stepZoom(0.1, 1)];
+console.log(JSON.stringify(out));
+"""
+
+    def test_every_step_is_a_whole_number_of_pixels_per_tile_and_the_ends_hold(self):
+        import json
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node yok")
+        js = (self.TEMPLATES / "main_script.html").read_text()
+        block = js.split("// ---- zoom steps")[1].split("// ---- end zoom steps")[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "b.js").write_text(block, encoding="utf-8")
+            (Path(tmp) / "d.js").write_text(self.DRIVER, encoding="utf-8")
+            done = subprocess.run([node, "d.js", "b.js"], cwd=tmp, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = json.loads(done.stdout.strip().splitlines()[-1])
+        for z in got["steps"]:
+            self.assertEqual(32 * z, int(32 * z), z)
+        self.assertEqual(got["steps"], sorted(got["steps"]))
+        self.assertEqual(got["ins"], [1.25, 1.5, 2, 2.5, 3] + [3] * 7)
+        self.assertEqual(got["outs"], [0.75, 0.5, 0.25] + [0.25] * 9)
+        self.assertEqual(got["between"], [0.75, 0.5, 1.5, 1.25, 2.5, 0.25])
+        # the wheel handler uses the steps, not an additive fractional step
+        self.assertNotIn("zoomStep", js)
+
+
 if __name__ == "__main__":
     unittest.main()
