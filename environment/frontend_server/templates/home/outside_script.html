@@ -54,9 +54,18 @@
 			it.text + (it.place ? " · " + it.place : "")],
 		// Dünya: the owner's weather, walls and things
 		weather: it => ["Hava", it.weather ? it.weather + (it.feel ? ", " + it.feel : "") : "takvime bırakıldı"],
-		block: it => ["Ziyaretçi", (it.on === false ? "engeli kaldırdı" : "engel koydu") + " (" + it.x + ", " + it.y + ")"],
-		prop: it => ["Ziyaretçi", it.name + (it.on === false ? " kaldırıldı" : " kondu") + " (" + it.x + ", " + it.y + ")"]
+		// the place with its case from the server ("Arasta'ya", "Arasta'da"); a street keeps the tile
+		block: it => ["Ziyaretçi", it.on === false
+			? (it.place_in ? it.place_in + "ki engeli kaldırdı" : "engeli kaldırdı" + tileText(it))
+			: (it.place_to ? it.place_to + " engel koydu" : "engel koydu" + tileText(it))],
+		prop: it => ["Ziyaretçi", it.on === false
+			? (it.place_in ? it.place_in + "ki " + it.name + " kaldırıldı" : it.name + " kaldırıldı" + tileText(it))
+			: (it.place_to ? it.place_to + " " + it.name + " kondu" : it.name + " kondu" + tileText(it))]
 	};
+
+	function tileText(it) {
+		return " (" + it.x + ", " + it.y + ")";
+	}
 
 	// "Hasan", "Hasan ve Zehra", "Hasan, Zehra ve Recep" from full resident names
 	function joinNames(names) {
@@ -538,9 +547,13 @@
 		return true;
 	};
 	// main_script's drag block: put a resident down on a tile. {ok, message}: the server's own text
+	// A refusal is the drag's own message (main_script shows it); it must not stay on the card's
+	// Konuş line as if a message had failed
 	window.moveSend = async function (cmd) {
 		const ok = await send(cmd);
-		return { ok, message: ok ? ((lastReply && lastReply.message) || "") : ($("outside-error").textContent || "İşlem yapılamadı") };
+		const message = ok ? ((lastReply && lastReply.message) || "") : ($("outside-error").textContent || "İşlem yapılamadı");
+		if (!ok) $("outside-error").textContent = "";
+		return { ok, message };
 	};
 	$("world-weather-send").addEventListener("click", function () {
 		const weather = $("world-weather").value || null;

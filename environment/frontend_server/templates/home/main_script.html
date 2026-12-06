@@ -33,6 +33,7 @@
 	  width: window.innerWidth,
 	  height: window.innerHeight,
 	  parent: "game-container",
+	  backgroundColor: "#1a1a2e",  // the page's own ground (style.css body) round a small map
 	  pixelArt: true,
 	  scale: {
 	    mode: Phaser.Scale.RESIZE,
@@ -71,6 +72,13 @@
 		if (i < 0) i = ZOOM_STEPS.length - 1;
 		else if (ZOOM_STEPS[i] > current + 1e-9 && dir > 0) i -= 1;  // between steps: round toward the move
 		return ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, i + (dir > 0 ? 1 : -1)))];
+	}
+	// Camera bounds for a zoom: Phaser 3.55 pins a map narrower than the view to the left edge
+	// (a black strip on the right at 0.25); bounds widened to the view, centred on the map, keep
+	// the map in the middle. [x, y, width, height] in world pixels.
+	function cameraBounds(mapW, mapH, viewW, viewH, zoom) {
+		const w = Math.max(mapW, viewW / zoom), h = Math.max(mapH, viewH / zoom);
+		return [(mapW - w) / 2, (mapH - h) / 2, w, h];
 	}
 	// ---- end zoom steps
 	let mainCamera = null;
@@ -776,8 +784,11 @@
 	const WEATHER_ICON = { "açık": "☀️", "bulutlu": "☁️", "yağmurlu": "🌧️", "karlı": "❄️",
 		"sisli": "🌫️", "rüzgârlı": "💨", "fırtınalı": "⛈️" };
 	const WEATHER_TINT = { "bulutlu": [0x7f8c99, 0.12], "yağmurlu": [0x3c5a78, 0.18],
-		"karlı": [0xeef4ff, 0.18], "sisli": [0xd0d4d8, 0.32], "fırtınalı": [0x1c2433, 0.32] };
+		"karlı": [0xeef4ff, 0.18], "sisli": [0x9ea7b0, 0.42], "fırtınalı": [0x1c2433, 0.32] };
 	const WEATHER_FALL = { "yağmurlu": [70, 0.1], "fırtınalı": [140, 0.45], "karlı": [60, 0] };  // drops, slant
+	// Fog: a grey veil (WEATHER_TINT) plus pale banks drifting across the view, so it reads as
+	// fog and not as snow's light tint; thin enough that the streets stay readable
+	const FOG_BANKS = 6, FOG_ALPHA = 0.2;
 	const WORLD_DEPTH = 2.2;  // over the ground and the foreground, under the night and the residents
 	let worldKey = "";
 	let worldItems = [];
@@ -840,12 +851,33 @@
 		const drops = gameScene.add.graphics().setScrollFactor(0).setDepth(LABEL_DEPTH + 1);
 		worldSky = { kind, tint, drops, timer: null, points: [] };
 		const fall = WEATHER_FALL[kind];
-		if (!fall) return;
 		const sky = worldSky;
 		const W = () => gameScene.scale.width, H = () => gameScene.scale.height;
+		// A scroll-factor-0 layer still takes the camera zoom about the view's middle: at 0.25 the
+		// drops and fog banks shrank to a patch in the centre. Undo it so they cover the view.
+		const fit = () => {
+			const z = (gameScene.cameras && gameScene.cameras.main.zoom) || 1;
+			sky.drops.setScale(1 / z).setPosition(W() / 2 * (1 - 1 / z), H() / 2 * (1 - 1 / z));
+		};
+		if (kind === "sisli") {
+			for (let i = 0; i < FOG_BANKS; i++) sky.points.push([Math.random() * W(), (i + 0.5) / FOG_BANKS]);
+			sky.timer = gameScene.time.addEvent({ delay: 60, loop: true, callback: function () {
+				fit();
+				sky.drops.clear();
+				sky.drops.fillStyle(0xeef1f4, FOG_ALPHA);
+				for (const pt of sky.points) {
+					pt[0] += 0.5;
+					if (pt[0] > W() * 1.4) pt[0] = -W() * 0.4;
+					sky.drops.fillEllipse(pt[0], pt[1] * H(), W() * 0.8, H() / FOG_BANKS * 1.8);
+				}
+			} });
+			return;
+		}
+		if (!fall) return;
 		for (let i = 0; i < fall[0]; i++) sky.points.push([Math.random() * W(), Math.random() * H()]);
 		sky.timer = gameScene.time.addEvent({ delay: 60, loop: true, callback: function () {
 			const snow = kind === "karlı";
+			fit();
 			sky.drops.clear();
 			sky.drops.lineStyle(1, 0xcfe3ff, 0.6).fillStyle(0xffffff, 0.85);
 			for (const pt of sky.points) {
@@ -1383,7 +1415,7 @@
 		const lean = seat.dir === "l" ? -SEAT_LEAN : seat.dir === "r" ? SEAT_LEAN : 0;
 		const x = fx + lean + (shareOffset[name] || 0);
 		setSpritePosition(name, x, fy + SEAT_DROP);
-		nameLabels[name].setPosition(x, fy + 1);
+		placeNameLabel(name, x, fy + 1);
 	}
 
 	// Feet point of a persona's tile, nudged aside if someone else stands there
@@ -1405,7 +1437,7 @@
 			.setCrop(0, 0, s.width, 20).setTint(0xb8b8d0);
 		s.setDepth(PERSONA_DEPTH + 0.5 * Math.min(1, pose.under / Math.max(1, mapBounds.height)));
 		pronunciatios[name].setPosition(pose.headX, pose.headY - 22);
-		nameLabels[name].setPosition(pose.x, pose.under + 1);
+		placeNameLabel(name, pose.x, pose.under + 1);
 		placeBubble(name);
 	}
 
@@ -1420,6 +1452,79 @@
 		return true;
 	}
 
+	// ---- declutter: residents standing close. Name labels that would overlap move down one
+	// under the other (the higher one keeps its place); of balloons that overlap only the one in
+	// front is whole (the newest speech line, then the newest action), the rest shrink until
+	// they are clear. Plain rectangles, once a frame; no physics.
+	const BUBBLE_SMALL = 0.55;
+
+	function overlaps(a, b) {
+		return Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2;
+	}
+
+	// [{key, x, y, w, h}] (x, y the centre) -> {key: dy}, dy >= 0 the shift down
+	function stackLabels(boxes) {
+		const placed = [], out = {};
+		for (const b of boxes.slice().sort((a, c) => a.y - c.y || a.x - c.x || (a.key < c.key ? -1 : 1))) {
+			let dy = 0;
+			for (let i = 0; i <= boxes.length && placed.some(p => overlaps(p, { ...b, y: b.y + dy })); i++) dy += b.h + 1;
+			placed.push({ ...b, y: b.y + dy });
+			out[b.key] = dy;
+		}
+		return out;
+	}
+
+	// [{key, x, y, w, h, rank}] (lower rank in front) -> the keys shown small
+	function smallBubbles(boxes) {
+		const whole = [], small = new Set();
+		for (const b of boxes.slice().sort((a, c) => a.rank - c.rank)) {
+			if (whole.some(p => overlaps(p, b))) small.add(b.key);
+			else whole.push(b);
+		}
+		return small;
+	}
+
+	function placeNameLabel(name, x, y) {
+		const box = nameLabels[name];
+		box.baseY = y;
+		box.setPosition(x, y + (box.stackDy || 0));
+	}
+
+	function declutter() {
+		const labels = [];
+		for (const name in nameLabels) {
+			const box = nameLabels[name];
+			if (!box.pillSize || box.baseY === undefined) continue;
+			labels.push({ key: name, x: box.x, y: box.baseY + box.pillSize.h / 2, w: box.pillSize.w, h: box.pillSize.h });
+		}
+		const dys = stackLabels(labels);
+		for (const name in dys) {
+			const box = nameLabels[name];
+			if (box.stackDy === dys[name]) continue;
+			box.stackDy = dys[name];
+			box.setPosition(box.x, box.baseY + box.stackDy);
+		}
+		const zoom = typeof zoomLevel === "number" && zoomLevel > 0 ? zoomLevel : 1;
+		const scale = Math.min(2.5, Math.max(1, 1 / zoom));
+		const bubbles = [];
+		for (const [all, front] of [[speechBubbles, 0], [actionBubbles, 1e9]]) {
+			for (const name in all) {
+				const b = all[name], size = b.box.size;
+				if (!size) continue;
+				const w = size.w * scale, h = size.h * scale;
+				bubbles.push({ key: name + (front ? "/a" : "/s"), b, name, x: b.box.x, y: b.box.y - h / 2, w, h,
+					rank: front - b.born });
+			}
+		}
+		const small = smallBubbles(bubbles);
+		for (const it of bubbles) {
+			const was = !!it.b.small;
+			it.b.small = small.has(it.key);
+			if (was !== it.b.small) placeBubble(it.name);
+		}
+	}
+	// ---- end declutter
+
 	// ---- balloons: speech lines and action bubbles above the residents
 	var speechBubbles = {};   // name -> { box, text, convo, remaining, visible }
 	var actionBubbles = {};   // name -> { box, remaining }
@@ -1428,6 +1533,8 @@
 	let shownLines = new Set();
 	const ACTION_BUBBLE_MS = 4000, ACTION_BUBBLE_CHARS = 60, MAX_QUEUE_WAIT_MS = 20000;
 	const BALLOONS_KEY = "claudeville.balloons";
+	let bubbleSeq = 0;  // bubbles in the order they went up: the newest speech stays whole
+
 
 	// The "Balonlar" setting: on unless the saved choice is "0"
 	function balloonsOn() {
@@ -1446,7 +1553,9 @@
 		b.box.setPosition(pronunciatios[name].x, pronunciatios[name].y - 12);
 		// Zoomed out the world shrinks: grow the box back (up to 2.5x) so the words stay readable
 		const zoom = typeof zoomLevel === "number" && zoomLevel > 0 ? zoomLevel : 1;
-		b.box.setScale && b.box.setScale(Math.min(2.5, Math.max(1, 1 / zoom)));
+		b.box.setScale && b.box.setScale(Math.min(2.5, Math.max(1, 1 / zoom)) * (b.small ? BUBBLE_SMALL : 1));
+		// a shrunk balloon goes under the whole one, so it never covers the line being read
+		b.box.setDepth && b.box.setDepth(LABEL_DEPTH + (b.small ? 0.5 : 0.6));
 	}
 
 	function removeBubble(name) {
@@ -1484,7 +1593,9 @@
 			g.lineBetween(-4, -6, 0, 0);
 			g.lineBetween(4, -6, 0, 0);
 		}
-		return gameScene.add.container(0, 0, [g, label]).setDepth(LABEL_DEPTH + 0.5);
+		const box = gameScene.add.container(0, 0, [g, label]).setDepth(LABEL_DEPTH + 0.5);
+		box.size = { w, h: h + 6 };  // for the crowd check (declutter)
+		return box;
 	}
 
 	// Short, wrapped line above the speaker; the partner's older bubble goes.
@@ -1499,7 +1610,8 @@
 			font: "12px sans-serif", color: "#1b1b1b", resolution: 2,
 			wordWrap: { width: 160, useAdvancedWrap: true }
 		}, 0xffffff, 0x333333, 0.95);
-		speechBubbles[name] = { box, text: txt, convo, remaining: readMs(txt) * 1.3, visible: true };
+		speechBubbles[name] = { box, text: txt, convo, remaining: readMs(txt) * 1.3, visible: true,
+			born: ++bubbleSeq };
 		placeBubble(name);
 		showCaption(name, line);
 	}
@@ -1517,7 +1629,7 @@
 			font: "bold 12px sans-serif", color: "#1b1b1b", resolution: 2,
 			wordWrap: { width: 150, useAdvancedWrap: true }
 		}, 0xfff4cc, 0x8a6d00, 1, true);
-		actionBubbles[name] = { box, remaining: ACTION_BUBBLE_MS };
+		actionBubbles[name] = { box, remaining: ACTION_BUBBLE_MS, born: ++bubbleSeq };
 		placeBubble(name);
 	}
 
@@ -1605,7 +1717,7 @@
 		// y-sort: whoever stands lower on the map is drawn in front
 		s.setDepth(PERSONA_DEPTH + 0.5 * Math.min(1, y / Math.max(1, mapBounds.height)));
 		pronunciatios[name].setPosition(x, y - tile_width - 10);
-		nameLabels[name].setPosition(x, y + 1);
+		placeNameLabel(name, x, y + 1);
 		placeBubble(name);
 	}
 
@@ -1980,7 +2092,9 @@
 	  mainCamera = camera;
 	  mapBounds = { width: map.widthInPixels, height: map.heightInPixels };
 
-	  camera.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
+	  const fitBounds = () => camera.setBounds(...cameraBounds(map.widthInPixels, map.heightInPixels,
+	    camera.width, camera.height, camera.zoom));
+	  fitBounds();
 	  camera.centerOn(map.widthInPixels / 2, map.heightInPixels / 2);
 
 	  // Mouse drag panning
@@ -2032,6 +2146,7 @@
 	    if (deltaY !== 0) zoomLevel = stepZoom(zoomLevel, deltaY < 0 ? 1 : -1);
 
 	    camera.setZoom(zoomLevel);
+	    fitBounds();
 
 	    const zoomIndicator = document.getElementById('zoom-indicator');
 	    if (zoomIndicator) {
@@ -2042,6 +2157,7 @@
 	  // Handle window resize
 	  this.scale.on('resize', function(gameSize) {
 	    camera.setViewport(0, 0, gameSize.width, gameSize.height);
+	    fitBounds();
 	  });
 
 	  // *** SET UP PERSONAS ***
@@ -2194,6 +2310,7 @@
 	  const elapsed = lastFrameTime === null ? delta : frameNow - lastFrameTime;
 	  lastFrameTime = frameNow;
 	  updateFollowOffset();
+	  declutter();
 
 	  // Skip if paused or menu open (but NOT if skipping - we want to run fast during skip)
 	  if (isPaused || isMenuOpen()) {

@@ -149,6 +149,42 @@ class MoveTest(MoveCase):
         self.assertEqual(self.a.scratch.sightings, sights)
         self.assertEqual(len([i for i in desk.feed_after(0) if i["type"] == "move"]), 1)
 
+    def test_the_move_is_town_news_seen_near_and_heard_far(self):
+        """Those who saw them appear "saw" it, the far ones hear it later by distance, the
+        moved one has only their own sighting, and the news fades (persona.spread)."""
+        self.server.curr_time = self.a.scratch.curr_time
+        self.move()  # B stays far
+        self.assertEqual(self.b.scratch.town_news, [])  # not reached yet
+        self.assertEqual(self.a.scratch.town_news, [])
+        self.server.curr_time += datetime.timedelta(minutes=30)
+        self.desk.apply_pending(self.server)
+        self.assertEqual(len(self.b.scratch.town_news), 1)
+        self.assertTrue(self.b.scratch.town_news[0].startswith("Duydun: A bir anda ortaya çıktı"),
+                        self.b.scratch.town_news)
+        self.assertEqual(self.a.scratch.town_news, [])
+        self.server.curr_time += datetime.timedelta(minutes=outside.WEATHER_NEWS_MIN)
+        self.desk.apply_pending(self.server)
+        self.assertEqual(self.b.scratch.town_news, [])  # old news fades
+
+    def test_one_who_saw_them_appear_has_seen_it(self):
+        self.server.curr_time = self.a.scratch.curr_time
+        self.server.personas_tile["B"] = (self.far[0] + 2, self.far[1])
+        self.move()
+        self.desk.apply_pending(self.server)
+        self.assertEqual(len(self.b.scratch.town_news), 1)
+        self.assertTrue(self.b.scratch.town_news[0].startswith("Gördün: A bir anda"),
+                        self.b.scratch.town_news)
+
+    def test_the_feed_line_names_the_place_not_the_tile(self):
+        """Akış: "Has Fırın'a engel koydu", not "(45, 7)"; a street keeps the tile."""
+        inside = next(t for t in self.maze.address_tiles.get("Çınarlı:Arasta", ())
+                      if self.maze.walkable(t) and not self.maze.access_tile(t)["game_object"])
+        self.move("A", inside)
+        item = self.desk.feed_after(0)[-1]
+        self.assertEqual((item["place"], item["place_to"], item["place_in"]),
+                         ("Arasta", "Arasta'ya", "Arasta'da"))
+        self.assertEqual(outside._feed_place(self.maze, open_tile(self.maze)), {})  # a street
+
 
 class LongRunWithMovesTest(unittest.TestCase):
     """One sim day on the scripted model with ten random moves: nothing raises, nobody stands

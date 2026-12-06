@@ -146,5 +146,50 @@ class EmptyRegistryPayTest(unittest.TestCase):
         self.assertEqual(s.money, 500)
 
 
+class CaseSuffixTest(unittest.TestCase):
+    """The case suffixes the screen showed wrong ("ana oda'ya", "Çınarlı Okulu'ya"): the
+    apostrophe only after a proper name, the n of a possessive, a common noun's p ç k soft."""
+
+    def test_the_names_seen_on_the_screen(self):
+        for name, want in [("ana oda", "ana odaya"), ("sınıf", "sınıfa"),
+                           ("kıraathane salonu", "kıraathane salonuna"),
+                           ("Yılmazların evi", "Yılmazların evine"),
+                           ("Çınarlı Okulu", "Çınarlı Okulu'na"), ("kitap", "kitaba"),
+                           ("Recep", "Recep'e"), ("mutfak", "mutfağa"), ("Has Fırın", "Has Fırın'a"),
+                           ("Buse'nin odası", "Buse'nin odasına"), ("buzdolabı", "buzdolabına")]:
+            self.assertEqual(turkce.dative(name), want, name)
+
+    def test_every_case_goes_through_one_core(self):
+        def forms(n):
+            return tuple(f(n) for f in (turkce.dative, turkce.accusative, turkce.genitive,
+                                        turkce.locative, turkce.ablative))
+        self.assertEqual(forms("oturma odası"), ("oturma odasına", "oturma odasını",
+                         "oturma odasının", "oturma odasında", "oturma odasından"))
+        self.assertEqual(forms("Öğrenci Yurdu"), ("Öğrenci Yurdu'na", "Öğrenci Yurdu'nu",
+                         "Öğrenci Yurdu'nun", "Öğrenci Yurdu'nda", "Öğrenci Yurdu'ndan"))
+        self.assertEqual(forms("dolap"), ("dolaba", "dolabı", "dolabın", "dolapta", "dolaptan"))
+        self.assertEqual(forms("tezgâh"), ("tezgâha", "tezgâhı", "tezgâhın", "tezgâhta",
+                                           "tezgâhtan"))
+
+    def test_town_data_decides_proper_and_common(self):
+        """Every cinarli.json name: a person and a capitalised place keep the apostrophe,
+        a room, an object and "X'lerin evi" never get one."""
+        import json
+        from pathlib import Path
+        town = json.loads((Path(__file__).resolve().parents[2] / "towns/cinarli.json")
+                          .read_text("utf-8"))
+        common = set(town["arenas"].values()) | set(town["objects"].values()) | {
+            v for o in town["arena_overrides"].values() for v in o.values()}
+        proper = {c["name"].split()[0] for c in town["cast"]} | {
+            p for p in town["places"] if p.split()[-1][0].isupper()}
+        for name in common | (set(town["places"]) - proper):
+            self.assertNotIn("'", turkce.dative(name)[len(name):], name)
+        for name in proper:
+            self.assertEqual(turkce.dative(name)[len(name)], "'", name)
+        from persona.persona import _town_suffix
+        self.assertEqual(_town_suffix("Çınarlı Okulu", "in"), "Çınarlı Okulu'nda")
+        self.assertEqual(_town_suffix("Aydınların evi", "to"), "Aydınların evine")
+
+
 if __name__ == "__main__":
     unittest.main()

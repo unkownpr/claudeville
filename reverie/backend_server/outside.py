@@ -16,7 +16,7 @@ import unicodedata
 import zlib
 
 from persona import almanac, belief, emotions, health, heart, money, needs, places, spread
-from persona.turkce import fold
+from persona.turkce import dative, fold, locative
 
 SAY_MAX = 200  # characters; longer text is refused, never cut
 INBOX_MAX = 2  # waiting visitor lines per resident (scratch.player_inbox)
@@ -366,6 +366,8 @@ def _news_for(events, persona, now):
     wording; before that only an advance notice (announced before it began) is known."""
     out = []
     for e in events:
+        if e.get("about") == persona.name:  # their own move: they have the sighting
+            continue
         line = _news_line(e)
         reach = (e.get("reach") or {}).get(persona.name)
         if reach is None or e["start"] > now:
@@ -422,9 +424,10 @@ def _refresh_news(desk, reverie):
     now = reverie.curr_time
     reg = places.active()
     day_line = almanac.day_line(now.date(), reg.town) if reg.sectors else ""
-    desk.weather_news[:] = [e for e in desk.weather_news
-                            if now - e["start"] <= datetime.timedelta(minutes=WEATHER_NEWS_MIN)]
-    news = desk.events[:EVENTS_OPEN_MAX] + desk.weather_news
+    for kept in (desk.weather_news, desk.move_news):
+        kept[:] = [e for e in kept
+                   if now - e["start"] <= datetime.timedelta(minutes=WEATHER_NEWS_MIN)]
+    news = desk.events[:EVENTS_OPEN_MAX] + desk.weather_news + desk.move_news
     for e in news:
         if not e["woken"] and e["start"] <= now and "reach" not in e:
             e["reach"] = _spread_plan(reverie, e)
@@ -631,7 +634,8 @@ def _block_apply(desk, reverie, cmd):
     else:
         desk.world["blocks"].discard(tile)
         desk.noticed.pop(tile, None)
-    desk.feed_add({"type": "block", "x": tile[0], "y": tile[1], "on": on})
+    desk.feed_add({"type": "block", "x": tile[0], "y": tile[1], "on": on,
+                   **_feed_place(reverie.maze, tile)})
 
 
 def _prop_name(name):
@@ -677,11 +681,13 @@ def _prop_apply(desk, reverie, cmd):
     if on:
         name = _prop_name(cmd["name"])
         desk.world["props"][tile] = name
-        desk.feed_add({"type": "prop", "x": tile[0], "y": tile[1], "name": name, "on": True})
+        desk.feed_add({"type": "prop", "x": tile[0], "y": tile[1], "name": name, "on": True,
+                       **_feed_place(reverie.maze, tile)})
     else:
         name = desk.world["props"].pop(tile)
         desk.noticed.pop(tile, None)
-        desk.feed_add({"type": "prop", "x": tile[0], "y": tile[1], "name": name, "on": False})
+        desk.feed_add({"type": "prop", "x": tile[0], "y": tile[1], "name": name, "on": False,
+                       **_feed_place(reverie.maze, tile)})
 
 
 def _notice_text(desk, tile):
@@ -743,13 +749,25 @@ def _move_check(desk, cmd):
     return Reply(False, problem) if problem else Reply(True, "Sakin yerleştirildi.")
 
 
+def _sector_at(maze, tile):
+    """The sector a tile is in, "" on a street or without a map."""
+    try:
+        return maze.get_tile_path(tile, "sector").split(":")[1]
+    except (IndexError, KeyError, TypeError, AttributeError):
+        return ""
+
+
 def _place_phrase(maze, tile):
     """Where a tile is, for a resident's own words: the sector's name, else the street."""
-    try:
-        sector = maze.get_tile_path(tile, "sector").split(":")[1]
-    except (IndexError, KeyError, TypeError, AttributeError):
-        sector = ""
-    return sector or "sokakta bir yer"
+    return _sector_at(maze, tile) or "sokakta bir yer"
+
+
+def _feed_place(maze, tile):
+    """The place of a feed line ("Arasta'ya engel koydu"): the sector with its cases; nothing
+    on a street, where the line keeps the coordinates."""
+    sector = _sector_at(maze, tile)
+    return {"place": sector, "place_to": dative(sector), "place_in": locative(sector)} \
+        if sector else {}
 
 
 def _move_apply(desk, reverie, cmd):
@@ -795,6 +813,7 @@ def _move_apply(desk, reverie, cmd):
         heart.seed_moved(persona, where)  # a feeling must never undo the move
     except (AttributeError, TypeError, ValueError):
         pass
+    seen = []
     for other_name, other in reverie.personas.items():  # those who see it appear
         at = (getattr(reverie, "personas_tile", None) or {}).get(other_name)
         if other_name == name or at is None or needs.is_asleep(other.scratch):
@@ -806,8 +825,25 @@ def _move_apply(desk, reverie, cmd):
             continue
         _sight(other.scratch, f"{name} birden burada belirdi; nereden geldiğini kimse görmedi",
                now, _sector_now(reverie, other))
-    desk.feed_add({"type": "move", "name": name, "x": tile[0], "y": tile[1],
-                   "from": list(old)})
+        seen.append(other_name)
+    item = desk.feed_add({"type": "move", "name": name, "x": tile[0], "y": tile[1],
+                          "from": list(old), **_feed_place(maze, tile)})
+    _move_news(desk, reverie, item, name, tile, seen, now)
+
+
+def _move_news(desk, reverie, item, name, tile, seen, now):
+    """The move is town news like a change of weather (persona.spread): those who saw them
+    appear saw it, the others hear it by distance, and it fades after WEATHER_NEWS_MIN. The
+    moved resident has their own sighting and is left out."""
+    if not now:
+        return
+    where = {n: tuple(t) for n, t in (getattr(reverie, "personas_tile", None) or {}).items()
+             if n != name and n in reverie.personas}
+    desk.move_news[:] = [e for e in desk.move_news if e["about"] != name] + [{
+        "id": f"tasima-{item['n']}", "text": f"{name} bir anda ortaya çıktı, nereden geldiğini "
+        "kimse görmedi", "place": item.get("place") or None, "at": now.strftime("%H:%M"),
+        "start": now, "woken": False, "notice": False, "kind": "taşıma", "about": name,
+        "reach": spread.plan(now, {tile}, where, seen), "woke": set()}]
 
 
 # type -> (check at submit, apply under the step lock)
@@ -835,6 +871,7 @@ class Desk:
         # the owner's world: weather (None: the almanac's), walls {(x, y)}, things {(x, y): name}
         self.world = {"weather": None, "feel": None, "blocks": set(), "props": {}}
         self.weather_news = []  # the last weather change as a news item (not saved)
+        self.move_news = []  # the last move of each resident as a news item (not saved)
         self.noticed = {}  # (x, y) -> residents who saw that wall or thing
         self._lock = threading.RLock()
         self._queue = []

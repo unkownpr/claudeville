@@ -153,6 +153,27 @@ class ProbeTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(msg)
 
+    def test_server_away_says_what_to_do_not_the_exception(self):
+        """No Python exception name on the page; what happened and what to do, by cause."""
+        import socket
+        for reason, words in [(ConnectionRefusedError(61, "refused"), "kapalı"),
+                              (socket.gaierror(8, "nodename"), "adres"),
+                              (socket.timeout("timed out"), "yanıt vermedi")]:
+            def boom(*a, reason=reason):
+                raise urllib.error.URLError(reason)
+
+            with mock.patch.object(lo, "_http", boom), self.assertLogs(lo.__name__) as logs:
+                ok, msg, _ = lo.probe(base_url=BASE, model="m", ctx_needed=1, schema=SCHEMA)
+            self.assertFalse(ok)
+            self.assertIn(words, msg)
+            self.assertNotIn("Error", msg)
+            self.assertIn(BASE, msg)
+            self.assertIn("URLError", "\n".join(logs.output))  # the exception goes to the log
+
+    def test_model_not_loaded_says_what_to_do(self):
+        ok, msg, _ = self.run_probe(lambda m, u, b: self.models(mid="baska"))
+        self.assertIn("yüklü değil", msg)
+
 
 class GuardTest(unittest.TestCase):
     def test_real_http_blocked_in_test_package(self):

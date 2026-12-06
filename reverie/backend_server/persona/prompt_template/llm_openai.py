@@ -5,6 +5,7 @@ Authorization header and is never logged, returned or put in an error). All netw
 """
 
 import json
+import logging
 import re
 import socket
 import time
@@ -46,6 +47,25 @@ def _http(method: str, url: str, body: dict | None, timeout: float,
     except ValueError:
         parsed = {"error": raw.decode("utf-8", "replace")[:500]}
     return status, parsed if isinstance(parsed, dict) else {"error": parsed}
+
+
+def _unreachable(exc: BaseException, base_url: str) -> str:
+    """What the page says when the server did not answer: what happened and what to do.
+    The exception itself goes to the log, never to the page."""
+    logging.getLogger(__name__).warning("local model unreachable at %s: %s: %s",
+                                        base_url, type(exc).__name__, exc)
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, socket.gaierror):
+        return (f"Yerel model sunucusunun adresi bulunamadı: {base_url}. "
+                "⚙ menüsündeki adresi kontrol et.")
+    if _is_timeout(exc):
+        return (f"Yerel model sunucusu yanıt vermedi: {base_url}. Sunucu meşgul ya da "
+                "model hâlâ yükleniyor olabilir; biraz bekleyip tekrar dene.")
+    if isinstance(reason, ConnectionRefusedError):
+        return (f"Yerel model sunucusu kapalı görünüyor: {base_url}. Sunucuyu başlat "
+                "(make yerel), sonra tekrar dene.")
+    return (f"Yerel model sunucusuna bağlanılamadı: {base_url}. Sunucunun açık ve adresin "
+            "doğru olduğunu kontrol edip tekrar dene.")
 
 
 def _is_timeout(exc: BaseException) -> bool:
@@ -117,13 +137,14 @@ def probe(*, base_url: str, model: str, ctx_needed: int, schema: dict) -> tuple[
     try:
         status, data = _http("GET", base_url.rstrip("/") + "/models", None, 10)
     except Exception as e:  # noqa: BLE001
-        return False, f"Yerel modele ulaşılamadı ({type(e).__name__}): {base_url}", info
+        return False, _unreachable(e, base_url), info
     if status != 200:
         return False, f"Model listesi alınamadı (HTTP {status}): {base_url}", info
     entries = data.get("data") if isinstance(data.get("data"), list) else []
     entry = next((m for m in entries if isinstance(m, dict) and m.get("id") == model), None)
     if entry is None:
-        return False, f"Model bulunamadı: {model}", info
+        return False, (f"Model bulunamadı: {model} sunucuda yüklü değil. Sunucuda bu modeli "
+                       "yükle ya da ⚙ menüsünden yüklü bir model seç."), info
     ctx = entry.get("context_length")
     info["context_length"] = ctx
     if isinstance(ctx, int) and ctx < ctx_needed:

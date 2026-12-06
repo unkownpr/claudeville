@@ -695,22 +695,14 @@ def _seen_activity(nearby_personas):
 # lowest priority up, so nothing overlaps.
 # ---------------------------------------------------------------------------
 _ERRAND_RE = re.compile(r"Bugünkü iş:\s*(.+?)\.?\s*$")
-_POSSESSIVE_END = "ıiuü"  # "Okulu'nda", "dairesi'nde"; "Arasta'da", "Has Fırın'da"
 SLEEP_TEXT = "uyku (yatakta uyuma)"
 LUNCH_MIN = 45
 ERRAND_MIN = 30
 
 
 def _town_suffix(name, case):
-    """`name` with its Turkish case: case 'in' (-de/-da) or 'to' (-e/-a); a name made like a
-    possessive (last letter ı i u ü: "Çınarlı Okulu", "Aydınların evi") takes the n."""
-    back = _last_vowel(name) in "aıou"
-    if name[-1:].lower() in _POSSESSIVE_END:
-        return f"{name}'n{'a' if back else 'e'}" if case == "to" \
-            else f"{name}'n{'da' if back else 'de'}"
-    if case == "to":
-        return _dative(name)
-    return f"{name}'{'t' if name[-1:].lower() in 'fstkçşhp' else 'd'}{'a' if back else 'e'}"
+    """`name` with its Turkish case: case 'in' (-de/-da) or 'to' (-e/-a)."""
+    return turkce.locative(name) if case == "in" else turkce.dative(name)
 
 
 def town_errand(scratch):
