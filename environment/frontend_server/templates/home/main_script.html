@@ -407,18 +407,63 @@
 		if (el) el.style.width = percent + "%";
 	}
 
+	// A need from 60 on is worth a look (yellow), from 85 it is urgent (red, needs.CRITICAL)
+	const NEED_WARN_AT = 60;
+	// Why the mood is what it is, from what the card already knows (no model call): the worst need
+	const NEED_WHY = { hunger: "aç", fatigue: "yorgun", bladder: "tuvaleti var" };
+	const CLOSE_SHOWN = 3;
+
+	function moodWhy(view) {
+		const needs = (view && view.needs) || {};
+		const worst = NEED_ROWS.map(([key]) => [key, Number(needs[key]) || 0])
+			.filter(([, val]) => val >= NEED_WARN_AT).sort((a, b) => b[1] - a[1]);
+		if (!worst.length) return "";
+		return worst.map(([key, val]) => (needCritical(val) ? "çok " : "") + NEED_WHY[key]).join(", ");
+	}
+
+	// Durum's "Yakınları": the strongest bonds (warm ▲ / hurt ▼, the word beside it)
+	function renderClose(list) {
+		const box = document.getElementById("sel-close-list");
+		if (!box) return;
+		box.textContent = "";
+		const rows = (Array.isArray(list) ? list : []).filter(r => r && r.name).slice(0, CLOSE_SHOWN);
+		for (const r of rows) {
+			const warm = (Number(r.score) || 0) >= 0;
+			const el = document.createElement("span");
+			el.className = "sc-close-item " + (warm ? "warm" : "cool");
+			el.title = String(r.name) + (r.label ? " · " + r.label : "");
+			el.textContent = (warm ? "▲ " : "▼ ") + String(r.name).split(" ")[0] + (r.label ? " · " + r.label : "");
+			box.appendChild(el);
+		}
+		document.getElementById("sel-close").hidden = rows.length === 0;
+	}
+
 	// The card's bars and lines for one resident's view (text and widths only)
 	function renderVitals(v) {
 		const view = v || {};
 		const needs = view.needs || {};
-		for (const [key] of NEED_ROWS) {
+		for (const [key, label] of NEED_ROWS) {
 			const row = document.getElementById("need-" + key);
 			setBar("need-" + key + "-fill", needGood(needs[key]));
+			const pct = document.getElementById("need-" + key + "-pct");
+			if (pct) pct.textContent = key in needs ? "%" + needGood(needs[key]) : "";
 			if (row) {
 				row.classList.toggle("low", needCritical(needs[key]));
-				row.title = key in needs ? "%" + needGood(needs[key]) : "";
+				row.classList.toggle("warn", !needCritical(needs[key]) && Number(needs[key]) >= NEED_WARN_AT);
+				row.title = key in needs ? label + " %" + needGood(needs[key]) + (needCritical(needs[key]) ? " · acil" : "") : "";
 			}
 		}
+		const why = document.getElementById("sel-why");
+		if (why) why.textContent = moodWhy(view);
+		renderClose(view.relations);
+		const said = document.getElementById("sel-said");
+		if (said) {
+			said.hidden = !view.said;
+			said.textContent = view.said ? "💬 “" + view.said + "”" : "";
+			said.title = view.said || "";
+		}
+		const empty = document.getElementById("sel-empty");
+		if (empty) empty.hidden = !!(view.mood || view.action || view.needs);
 		const goalBar = document.getElementById("sel-goal-bar");
 		const pct = view.goalPercent;
 		const hasGoal = typeof pct === "number" && isFinite(pct);
@@ -473,7 +518,21 @@
 		if (relPane && !relPane.hidden) renderRelations((view || {}).relations);
 	}
 
-	// Strip chip: a border in the mood's colour, a small dot when a need is critical
+	// Portrait badge: asleep, talking or walking this step (icon + the word as its title)
+	const CHIP_STATES = { sleep: ["💤", "uyuyor"], talk: ["💬", "konuşuyor"], walk: ["👣", "yürüyor"] };
+	function chipState(name) {
+		const d = typeof lastPersonaData !== "undefined" ? lastPersonaData[name] : null;
+		if (!d) return "";
+		if (typeof isSleepy === "function" && isSleepy(d)) return "sleep";
+		if (d.chatting_with) return "talk";
+		const from = typeof walkFrom !== "undefined" ? walkFrom[name] : null;
+		const tile = typeof personaTile !== "undefined" ? personaTile[name] : null;
+		const to = tile && typeof tileFeet === "function" ? tileFeet(tile) : null;
+		return from && to && Math.abs(from[0] - to[0]) + Math.abs(from[1] - to[1]) > 1 ? "walk" : "";
+	}
+
+	// Strip chip: a ring in the mood's colour round the portrait (the mood emoji beside the name
+	// says it in words), a small dot when a need is critical, a badge for sleep / talk / walk
 	function chipVitals(chip, view) {
 		if (!chip) return;
 		const tone = moodTone(view && view.mood);
@@ -481,9 +540,19 @@
 		const needs = (view && view.needs) || {};
 		const urgent = NEED_ROWS.filter(([key]) => needCritical(needs[key])).map(([, label]) => label);
 		chip.classList.toggle("chip-warn", urgent.length > 0);
-		// the red dot has words on hover / for a screen reader
 		const who = chip.getAttribute && chip.getAttribute("data-persona-name");
-		if (who) chip.title = urgent.length ? who + " · acil: " + urgent.join(", ") : who;
+		const st = who ? chipState(who) : "";
+		chip.dataset.state = st;
+		const badge = who && document.getElementById("state__" + who.replace(/ /g, "_"));
+		if (badge) {
+			badge.textContent = st ? CHIP_STATES[st][0] : "";
+			badge.title = st ? CHIP_STATES[st][1] : "";
+		}
+		// the dot and the badge have words on hover / for a screen reader
+		if (who) {
+			chip.title = who + (st ? " · " + CHIP_STATES[st][1] : "") + (urgent.length ? " · acil: " + urgent.join(", ") : "");
+			chip.setAttribute("aria-label", [chip.title, view && view.mood, view && view.action].filter(Boolean).join(" · "));
+		}
 	}
 
 	// Map: a small mood-coloured mark beside the emoji above the head (🤒 when ill)
@@ -2914,6 +2983,7 @@
 		placeEl.title = v.address;
 		const goalEl = set('sel-goal', v.goal ? "🎯 " + v.goal : "");
 		goalEl.title = v.goal || "";
+		if (typeof lastSaidBy === 'function') v.said = lastSaidBy(selectedPersona);  // outside_script keeps the lines
 		if (typeof renderSimsui === 'function') renderSimsui(v);
 	}
 

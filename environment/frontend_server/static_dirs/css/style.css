@@ -1,4 +1,8 @@
 /* ===== FULL SCREEN GAME ===== */
+html {
+  color-scheme: dark;  /* native scrollbars and controls follow the dark town (Ayarlar too) */
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -31,6 +35,29 @@ html, body {
   --danger: #e5534b;
   --ui-fast: 0.18s;
   --ui-slide: 0.25s;
+  /* one scale for spacing, corners, type and colour (aşama 2) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --tap: 40px;
+  --text-dim: rgba(255, 255, 255, 0.65);
+  --surface: rgba(20, 20, 30, 0.92);
+  --accent: #4caf50;
+  --accent-on: #2f7d32;
+  --accent-ring: #66bb6a;
+  --accent-soft: rgba(76, 175, 80, 0.22);
+  --warn: #e6c34a;
+  --mood-good: #4caf50;
+  --mood-neutral: #e6c34a;
+  --mood-bad: #e5534b;
 }
 
 /* ===== UI OVERLAY BASE ===== */
@@ -131,6 +158,13 @@ html, body {
 .cmd-bar[data-ui-mode="build"] [data-tray="build"],
 .cmd-bar[data-ui-mode="visit"] [data-tray="visit"] {
   display: flex;
+  animation: cb-tray-in 0.14s ease-out;  /* a mode change fades the middle in; none with reduced motion */
+}
+
+/* opacity only: a transform would make the tray the containing block of the İnşa tray above the bar */
+@keyframes cb-tray-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* Yaşam · İnşa · Ziyaretçi: the pressed one is the mode you are in (green + a bar under it) */
@@ -597,8 +631,13 @@ kbd {
   gap: 6px;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  scrollbar-width: none;  /* the ‹ › buttons move it; no scrollbar line under the portraits */
+  scroll-behavior: smooth;
+  padding: 6px 2px;
+}
+
+.chip-list::-webkit-scrollbar {
+  display: none;
 }
 
 .chip {
@@ -1777,21 +1816,22 @@ body.video-mode .start-hero {
   display: none;
 }
 
-/* Strip chip: the border carries the mood, a dot says a need is critical */
-.chip.mood-good {
-  border-color: rgba(76, 175, 80, 0.75);
+/* Strip chip: a ring round the portrait carries the mood (the emoji beside the name says it in
+   words), a dot says a need is critical */
+.chip.mood-good .chip-avatar {
+  box-shadow: 0 0 0 2px var(--mood-good);
 }
 
-.chip.mood-neutral {
-  border-color: rgba(230, 195, 74, 0.6);
+.chip.mood-neutral .chip-avatar {
+  box-shadow: 0 0 0 2px var(--mood-neutral);
 }
 
-.chip.mood-bad {
-  border-color: rgba(229, 83, 75, 0.85);
+.chip.mood-bad .chip-avatar {
+  box-shadow: 0 0 0 2px var(--mood-bad);
 }
 
-.persona-chip:not(.has-data) {
-  border-color: transparent;
+.persona-chip:not(.has-data) .chip-avatar {
+  box-shadow: none;
 }
 
 .chip.chip-warn::after {
@@ -1806,11 +1846,6 @@ body.video-mode .start-hero {
   border: 1px solid rgba(20, 20, 30, 0.9);
 }
 
-.chip.selected.mood-good,
-.chip.selected.mood-neutral,
-.chip.selected.mood-bad {
-  border-color: #4CAF50;
-}
 
 /* ===== İNŞA TRAY (#pane-world, inside the bar): tools + actions on one row, the prop tray
    (category tabs + one row of things) under it; Ortam opens above the bar ===== */
@@ -2272,5 +2307,760 @@ body.video-mode .start-hero {
 @media (max-width: 700px) {
   .feed-box {
     width: min(240px, calc(100vw - 2 * var(--ui-gap)));
+  }
+}
+
+/* =====================================================================================
+   AŞAMA 2 — polish on the approved layout: one scale (the :root tokens), 40 px touch targets,
+   visible focus, a fuller Durum, the İnşa tray above the bar, portrait badges, a feed with icons
+   and times. Last in the file so it wins over the rules above; its phone block closes it.
+   ===================================================================================== */
+
+/* ---- touch targets and focus */
+.control-btn {
+  width: var(--tap);
+  height: var(--tap);
+}
+
+.sc-close,
+.sc-carry {
+  height: var(--tap);
+  min-width: var(--tap);
+}
+
+.sc-tab,
+.pp-cat-tab,
+.side-card .pp-btn,
+.cmd-bar .pp-btn,
+.feed-older {
+  min-height: var(--tap);
+}
+
+.strip-arrow:focus-visible,
+.bt-btn:focus-visible,
+.feed-older:focus-visible,
+.pp-cat-item:focus-visible {
+  outline: 2px solid #7dd87d;
+  outline-offset: 2px;
+}
+
+/* ---- Yaşam / İnşa / Ziyaretçi: big enough to read, the one you are in is filled */
+.cb-modes {
+  padding: var(--sp-1);
+}
+
+.mode-btn {
+  min-width: 76px;
+  min-height: 56px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.mode-icon {
+  font-size: 22px;
+}
+
+.mode-btn[aria-pressed="true"] {
+  background: var(--accent-on);
+  border-color: var(--accent-ring);
+  box-shadow: inset 0 -3px 0 #a5d6a7;
+}
+
+/* ---- portraits: mood ring, a sleep / talk / walk badge, the selected one stands out */
+.chip {
+  height: 48px;
+}
+
+.chip-avatar {
+  position: relative;
+  overflow: visible;
+  width: 34px;
+  height: 34px;
+}
+
+.chip-avatar img {
+  border-radius: var(--r-sm);
+}
+
+.chip-state {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(20, 20, 30, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.chip-state:empty {
+  display: none;
+}
+
+.chip.selected {
+  background: rgba(76, 175, 80, 0.28);
+  border-color: var(--accent-ring);
+  box-shadow: 0 0 0 1px var(--accent-ring), 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.chip.selected .chip-name {
+  color: #fff;
+}
+
+.strip-arrow {
+  flex: none;
+  width: var(--tap);
+  height: 48px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: inherit;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.strip-arrow:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.strip-arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip-list {
+    scroll-behavior: auto;
+  }
+}
+
+/* Yaşam with nobody picked: one line where the panel would open */
+.life-hint {
+  display: none;
+  position: fixed;
+  z-index: 99;
+  left: var(--ui-gap);
+  bottom: calc(var(--ui-gap) + var(--cmd-h) + 8px);
+  max-width: calc(100vw - 2 * var(--ui-gap));
+  box-sizing: border-box;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: 999px;
+  background: var(--surface);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: var(--fs-sm);
+  pointer-events: none;
+}
+
+#control-bar[data-ui-mode="life"] ~ .life-hint {
+  display: block;
+}
+
+body:has(#side-card.open) .life-hint,
+body:has(#start-hero:not([hidden])) .life-hint,
+body.video-mode .life-hint {
+  display: none;
+}
+
+/* ---- the panel: Durum is as tall as its content; Konuş keeps its field at the bottom */
+.side-card {
+  max-height: min(580px, calc(100vh - var(--cmd-h) - 72px));
+}
+
+.side-card[data-tab="state"] .sc-body {
+  display: none;
+}
+
+#side-card .sc-meta {
+  flex-direction: column;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: var(--sp-1);
+  padding: 0 14px;
+  white-space: normal;
+}
+
+.sc-feel {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-2);
+  color: #fff;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.sc-why {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--warn);
+}
+
+.sc-why::before {
+  content: "· ";
+  color: var(--text-dim);
+}
+
+.sc-why:empty {
+  display: none;
+}
+
+.sc-facts {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+
+.sc-money {
+  flex: none;
+  color: #fff;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-money:not(:empty)::before {
+  content: "💰 ";
+}
+
+#side-card .sc-facts .sc-place {
+  flex: 1 1 auto;
+  margin-top: 0;
+}
+
+#side-card #sel-goal {
+  font-size: var(--fs-sm);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+#side-card .sc-vitals {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  gap: 6px;
+  padding: var(--sp-2) 14px 14px;
+  font-size: var(--fs-sm);
+}
+
+#side-card .sc-now,
+#side-card .sc-next {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+#side-card .sc-now {
+  color: #fff;
+}
+
+#side-card .sc-now[hidden],
+#side-card .sc-next[hidden],
+#side-card .sc-now:empty {
+  display: none;
+}
+
+.sc-needs {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: var(--sp-2);
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.sc-vitals:has(#sel-empty:not([hidden])) .sc-needs {
+  display: none;
+}
+
+.sc-need {
+  height: 16px;
+}
+
+.sc-need-pct {
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-need.warn .sc-fill {
+  background: var(--warn);
+}
+
+.sc-need.warn .sc-need-label,
+.sc-need.warn .sc-need-pct {
+  color: var(--warn);
+}
+
+.sc-need.low .sc-need-pct {
+  color: var(--danger);
+}
+
+/* urgent: the label carries a sign too, not only the red */
+.sc-need.low .sc-need-label::before {
+  content: "⚠ ";
+}
+
+.sc-sub {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.sc-close-rels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.sc-close-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sc-close-item {
+  padding: 2px var(--sp-2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+
+.sc-close-item.warm {
+  color: #f0b07a;
+}
+
+.sc-close-item.cool {
+  color: #8fbce6;
+}
+
+.sc-said {
+  padding: 6px var(--sp-2);
+  border-left: 3px solid rgba(255, 255, 255, 0.25);
+  border-radius: 0 6px 6px 0;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.88);
+  font-style: italic;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Konuş (say / give) and Telefon: the lines scroll, the field and its button stay at the bottom */
+#outside-form[data-action="say"],
+#outside-form[data-action="give"],
+#pane-phone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  overflow: hidden;
+}
+
+#outside-form[data-action="say"] .sc-talk,
+#pane-phone .sc-talk {
+  flex: 1 1 auto;
+  min-height: 64px;
+  max-height: 260px;
+}
+
+#outside-form .sc-fields,
+.sc-compose,
+#say-mode,
+.sc-phone-note,
+#phone-msg {
+  flex: none;
+}
+
+.sc-compose {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.sc-compose input {
+  flex: 1;
+  min-width: 0;
+}
+
+.side-card .sc-compose .pp-btn {
+  width: auto;
+  flex: none;
+}
+
+#phone-msg:empty {
+  display: none;
+}
+
+.sc-phone-note {
+  font-size: var(--fs-sm);
+}
+
+.pp-status {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--text-dim);
+  letter-spacing: 0.2px;
+}
+
+.pp-status.seen {
+  color: #7fc4ff;
+}
+
+/* Konuş's ways: icon over the word, the chosen one filled */
+.sc-channel .pp-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: var(--sp-1);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.ch-icon {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.sc-channel .pp-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  outline: 1px solid var(--accent-ring);
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+/* ---- İnşa: four tools and three actions in the bar, equal and with icons; above the bar the
+   status line and, for Eşya koy, the catalog tray */
+#pane-world.build-tray {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--sp-3);
+}
+
+.bt-tools,
+.bt-acts {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 84px;
+  gap: var(--sp-1);
+}
+
+#pane-world .bt-acts {
+  margin-left: auto;
+}
+
+.bt-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 56px;
+  padding: var(--sp-1) 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.9);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+  transition: background var(--ui-fast) ease;
+}
+
+.bt-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.bt-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+#pane-world .bt-btn[aria-pressed="true"],
+#pane-world .bt-btn[aria-expanded="true"] {
+  background: var(--accent-on);
+  border-color: var(--accent-ring);
+  color: #fff;
+  box-shadow: inset 0 -3px 0 #a5d6a7;
+}
+
+.bt-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.bt-pop {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: min(760px, calc(100% - 300px));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: 10px var(--sp-3);
+  border-radius: var(--r-lg);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--surface);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+}
+
+.bt-status {
+  flex: none;
+}
+
+.bt-status .pp-note {
+  white-space: normal;
+  overflow: visible;
+  font-size: var(--fs-md);
+}
+
+.bt-tray {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 0;
+}
+
+#world-catalog {
+  flex: none;  /* the old row layout gave it flex-basis 0: as a column that is no height at all */
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+}
+
+.pp-cat-tabs {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pp-cat-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.pp-cat-tab {
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-sm);
+}
+
+.pp-cat-grid {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 6px;
+  max-height: calc(2 * 72px + 6px);  /* two rows; more scroll */
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+#pane-world .pp-cat-item {
+  position: relative;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-height: 72px;
+  padding: 6px var(--sp-1);
+  white-space: normal;
+  text-align: center;
+  font-size: var(--fs-xs);
+  line-height: 1.15;
+}
+
+#pane-world .pp-cat-item .pp-cat-icon {
+  font-size: 28px;
+  line-height: 1;
+}
+
+#pane-world .pp-cat-item[aria-pressed="true"] {
+  background: var(--accent-on);
+  outline: 2px solid #fff;
+}
+
+#pane-world .pp-cat-item[aria-pressed="true"]::after {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+#world-own {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+#world-own .pp-label {
+  flex: none;
+  margin: 0;
+}
+
+#world-own input {
+  flex: 1;
+  width: auto;
+  max-width: 280px;
+}
+
+/* ---- Ziyaretçi: the hint wraps to two lines instead of being cut */
+.vt-text .pp-hint {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+}
+
+/* ---- Akış: one row per line: kind icon, game time, who: text; "Daha eski" opens the rest */
+.feed-box {
+  width: 360px;
+}
+
+.feed-head {
+  min-height: 44px;
+}
+
+.feed-body #player-log {
+  gap: 2px;
+}
+
+.pp-feed {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: var(--sp-1) 6px;
+  border-left: 3px solid transparent;
+  border-radius: 0 6px 6px 0;
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+  animation: pp-in 0.2s ease-out;
+}
+
+.pp-feed[data-kind="talk"] { border-left-color: #5b9bd5; }
+.pp-feed[data-kind="news"] { border-left-color: #ffb74d; }
+.pp-feed[data-kind="weather"] { border-left-color: #80cbc4; }
+.pp-feed[data-kind="owner"] { border-left-color: var(--accent); }
+
+.pp-feed[hidden] {
+  display: none;
+}
+
+.pp-feed-icon,
+.pp-feed-time {
+  flex: none;
+}
+
+.pp-feed-time {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.pp-feed-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.feed-older {
+  width: 100%;
+  margin-bottom: 6px;
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.feed-older:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+
+/* ---- Ayarlar: a dark scrollbar on the dark page */
+.ayarlar {
+  scrollbar-color: rgba(255, 255, 255, 0.25) #14141e;
+}
+
+.ayarlar::-webkit-scrollbar {
+  width: 10px;
+}
+
+.ayarlar::-webkit-scrollbar-track {
+  background: #14141e;
+}
+
+.ayarlar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 5px;
+}
+
+/* ---- a phone: everything above stays; these fit 390 px */
+@media (max-width: 700px) {
+  .mode-btn {
+    min-height: var(--tap);
+  }
+
+  .sc-close,
+  .sc-carry,
+  .sc-tab {
+    min-height: var(--tap);
+    height: auto;
+  }
+
+  #pane-world.build-tray {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .bt-tools,
+  .bt-acts {
+    flex: 1 1 100%;
+    grid-auto-flow: row;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .bt-acts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  #pane-world .bt-acts {
+    margin-left: 0;
+  }
+
+  .bt-btn {
+    min-height: 48px;
+  }
+
+  .bt-pop {
+    width: 100%;
+  }
+
+  .pp-cat-grid {
+    grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  }
+
+  .strip-arrow {
+    width: var(--tap);
+  }
+
+  .feed-box {
+    width: min(260px, calc(100vw - 2 * var(--ui-gap)));
   }
 }
