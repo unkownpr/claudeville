@@ -1684,7 +1684,10 @@ class ReverieServer:
 
     def _move_entry(self, name, next_tile, pronunciatio, description, chat, had_llm_call):
         persona = self.personas[name]
+        dark = {"dark": True, **({"dark_uneasy": True} if heart.dark_uneasy(persona.scratch) else {})} \
+            if getattr(persona.scratch, "in_dark", False) else {}  # outside.py sets in_dark each step
         return {
+            **dark,
             "movement": next_tile,
             "pronunciatio": pronunciatio,
             "description": description,

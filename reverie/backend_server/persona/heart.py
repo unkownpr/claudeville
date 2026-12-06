@@ -137,13 +137,19 @@ def seed_dark(persona):
     """Night with no light near (outside.py decides): uneasy, by temperament. A bold resident
     (negative_sensitivity under DARK_BOLD) is not frightened; a touchy one more."""
     s = persona.scratch
-    if not places.active().sectors or not s.curr_time:
-        return False
-    touchy = float((getattr(s, "temperament", None) or {}).get("negative_sensitivity") or 1.0)
-    if touchy < DARK_BOLD:
+    if not places.active().sectors or not s.curr_time or not dark_uneasy(s):
         return False
     return seed(persona, "dark", _item("fear", "Etraf karanlık, tedirginsin", -0.25,
-                                       min(0.5, 0.25 * touchy)))
+                                       min(0.5, 0.25 * _touchy(s))))
+
+
+def _touchy(scratch):
+    return float((getattr(scratch, "temperament", None) or {}).get("negative_sensitivity") or 1.0)
+
+
+def dark_uneasy(scratch):
+    """The dark frightens this resident (seed_dark; the card names it as the mood's reason)."""
+    return _touchy(scratch) >= DARK_BOLD
 
 
 def _sector(scratch):

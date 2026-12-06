@@ -2521,6 +2521,21 @@ body.video-mode .life-hint {
   display: none;
 }
 
+/* Night with no light near (the step's dark): a small mark in Durum, a dimmed portrait */
+.sc-dark {
+  margin-left: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+
+.sc-dark[hidden] {
+  display: none;
+}
+
+.chip.chip-dark .chip-avatar {
+  filter: brightness(0.6);
+}
+
 .sc-facts {
   display: flex;
   align-items: baseline;

@@ -2,6 +2,8 @@
 1. A resident carried to a tile with no way into town stood there for 700 steps "walking".
 No model call."""
 
+import re
+import shutil
 import unittest
 from unittest import mock
 
@@ -12,7 +14,9 @@ from persona.prompt_template import claude_structure as cs
 from tests.test_dunya import WorldCase, open_tile
 from persona import visitor
 from tests.test_canli_kosu_hatalari import HALIME, stranger_scratch
+from tests.test_arayuz_cila import run_node
 from tests.test_persona import make_persona
+from tests.test_simsui import FAKE_DOM, TEMPLATES
 
 STRIP = (18, 66)  # walkable, on the strip round the map: no way into town (run 2, Hasan)
 HASAN_BED = (20, 65)
@@ -226,6 +230,82 @@ class WokenByTalkTest(TownCase):
         self.assertIn("seni uykudan uyandırdı", visitor.situation(s))
         visitor.settle(s, "Ha? Kimsiniz?")
         self.assertNotIn("uyandırdı", visitor.situation(s))
+
+
+DARK_DRIVER = FAKE_DOM + r"""
+const sb = { document, console, lastPersonaData: { "Ali Can": {}, "Uyku Su": { sleep: true } },
+  walkFrom: {}, personaTile: {}, tileFeet: t => t, isSleepy: d => !!d.sleep };
+vm.runInNewContext(code + "\n;this.api = { renderVitals, moodWhy, chipVitals, takeDark };", sb);
+const api = sb.api;
+const out = {};
+const chip = name => { const c = new El("chip"); c.getAttribute = k => (k === "data-persona-name" ? name : null); return c; };
+const view = {};
+api.takeDark(view, { dark: true, dark_uneasy: true });
+api.renderVitals({ mood: "😟 tedirgin", ...view, needs: { hunger: 70 } });
+out.uneasy = [byId("sel-why").textContent, byId("sel-dark").hidden];
+const c = chip("Ali Can");
+api.chipVitals(c, view);
+out.badge = [byId("state__Ali_Can").textContent, byId("state__Ali_Can").title, c.has("chip-dark"), c.title];
+const s = chip("Uyku Su");
+api.chipVitals(s, view);
+out.asleep_badge = byId("state__Uyku_Su").textContent;
+api.takeDark(view, { dark: true });
+out.bold = api.moodWhy(view);
+api.takeDark(view, {});
+api.renderVitals(view);
+api.chipVitals(c, view);
+out.light = [byId("sel-why").textContent, byId("sel-dark").hidden, byId("state__Ali_Can").textContent, c.has("chip-dark")];
+console.log(JSON.stringify(out));
+"""
+
+
+class DarkOnThePageTest(unittest.TestCase):
+    """5: in_dark was in no payload; the page could not show it. The Durum block run in node."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("node"):
+            raise unittest.SkipTest("node yok")
+        js = (TEMPLATES / "main_script.html").read_text()
+        block = js.split("// ---- simsui")[1].split("// ---- end simsui")[0].split("\n", 1)[1]
+        block = re.sub(r"\{% url 'api_start' %\}", "/api/start/", block)
+        cls.got = run_node(DARK_DRIVER, block)
+
+    def test_the_card_names_the_dark_and_the_fear_of_it(self):
+        self.assertEqual(self.got["uneasy"], ["karanlıktan tedirgin, aç", False])
+        self.assertEqual(self.got["bold"], "")  # in the dark, not afraid of it
+
+    def test_the_portrait_badge_says_karanlikta_unless_asleep(self):
+        self.assertEqual(self.got["badge"][:3], ["🌑", "karanlıkta", True])
+        self.assertIn("karanlıkta", self.got["badge"][3])
+        self.assertEqual(self.got["asleep_badge"], "💤")
+
+    def test_light_again_clears_it(self):
+        self.assertEqual(self.got["light"], ["", True, "", False])
+
+    def test_the_panel_has_the_mark(self):
+        panel = (TEMPLATES / "outside_panel.html").read_text()
+        self.assertIn('id="sel-dark"', panel)
+
+
+class DarkInThePayloadTest(unittest.TestCase):
+    def test_the_step_entry_says_dark_and_whether_it_frightens(self):
+        from reverie import ReverieServer
+        p = make_persona("A")
+        p.scratch.money, p.scratch.in_dark = 10, True
+        server = ReverieServer.__new__(ReverieServer)
+        server.personas = {"A": p}
+        server._take_player_reply = lambda name: None
+        with mock.patch("persona.emotions.mood", return_value="😟 tedirgin"), \
+                mock.patch("persona.health.card", return_value=""), mock.patch("persona.goals.card", return_value=None):
+            p.scratch.temperament = {"negative_sensitivity": 1.5}
+            entry = server._move_entry("A", (1, 1), "🚶", "yürüyor", None, False)
+            self.assertEqual((entry["dark"], entry["dark_uneasy"]), (True, True))
+            p.scratch.temperament = {"negative_sensitivity": 0.1}
+            entry = server._move_entry("A", (1, 1), "🚶", "yürüyor", None, False)
+            self.assertEqual((entry["dark"], "dark_uneasy" in entry), (True, False))
+            p.scratch.in_dark = False
+            self.assertNotIn("dark", server._move_entry("A", (1, 1), "🚶", "yürüyor", None, False))
 
 
 if __name__ == "__main__":
