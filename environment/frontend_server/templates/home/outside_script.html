@@ -60,7 +60,13 @@
 			: (it.place_to ? it.place_to + " engel koydu" : "engel koydu" + tileText(it))],
 		prop: it => ["Ziyaretçi", it.on === false
 			? (it.place_in ? it.place_in + "ki " + it.name + " kaldırıldı" : it.name + " kaldırıldı" + tileText(it))
-			: (it.place_to ? it.place_to + " " + it.name + " kondu" : it.name + " kondu" + tileText(it))]
+			: (it.place_to ? it.place_to + " " + it.name + " kondu" : it.name + " kondu" + tileText(it))],
+		break: it => ["Ziyaretçi", it.on === false
+			? (it.place_in ? it.place_in + "ki duvarı geri koydu" : "duvarı geri koydu" + tileText(it))
+			: (it.place_in ? it.place_in + " duvar yıktı" : "duvar yıktı" + tileText(it))],
+		shift: it => ["Ziyaretçi", (it.name || "engel") + " başka kareye taşındı" +
+			(it.place_in ? " (" + it.place_in + ")" : tileText({ x: it.to[0], y: it.to[1] }))],
+		power: it => ["Elektrik", it.on === false ? "kesildi" : "geldi"]
 	};
 
 	function tileText(it) {
@@ -379,6 +385,8 @@
 						$("world-weather").value = world.weather || "";
 						$("world-feel").value = world.feel || "";
 					}
+					renderCatalog(world.catalog);
+					renderWorldButtons();
 					if (typeof setWorld === "function") setWorld(world);  // main_script draws it
 				}
 			}
@@ -507,45 +515,150 @@
 
 	// ---- Dünya: the weather, and with a mode on a map click puts a wall or a thing on the tile
 	// (main_script's click hook calls worldClick(x, y); true = the click was taken here)
-	let world = null;        // the last /feed world: {weather, feel, now, blocks, props}
+	let world = null;        // the last /feed world: {weather, feel, now, blocks, props, breaks, power, catalog...}
 	let worldShown = false;
-	let worldMode = null;    // "block" | "prop" | "remove" | null
+	let worldMode = null;    // "block" | "prop" | "remove" | "carry" | null
+	let propPick = "";       // the catalog thing picked for Eşya koy ("" = none)
+	let carryName = null;    // carry: the resident picked, waiting for a tile
+	let carryOnce = false;   // the card's Taşı: the mode ends after one move
+	const CAT_GROUPS = { "oturma": "Oturma", "süs": "Süs", "duyuru": "Duyuru", "olay": "Olay",
+		"engel": "Engelleyici", "yiyecek": "Yiyecek", "ışık": "Işık" };
+	function worldNote(text) {
+		$("world-msg").textContent = text;
+		if (worldMode === "carry" && mode !== "visitor" && typeof dragMsg === "function") dragMsg(text);
+	}
 	function setWorldMode(m) {
 		worldMode = m;
+		carryName = null;
+		window.carryMode = m === "carry";  // main_script's drag block: the grab cursor over residents
+		if (m !== "carry") carryOnce = false;
 		for (const b of document.querySelectorAll("#world-mode [data-world-mode]")) {
 			b.setAttribute("aria-pressed", String(b.dataset.worldMode === m));
 		}
-		$("world-msg").textContent = m ? "Haritada bir kareye tıkla" : "";
+		$("world-catalog").hidden = m !== "prop";
+		$("world-own").hidden = m !== "prop";
+		$("world-msg").textContent = m === "carry" ? "Bir sakine, sonra gideceği kareye tıkla"
+			: m === "prop" ? "Bir eşya seç, sonra haritada bir kareye tıkla"
+			: m === "remove" ? "Senin koyduğunu kaldırır, haritanın duvarını yıkar; yıkık duvara tıklarsan geri konur"
+			: m ? "Haritada bir kareye tıkla" : "";
 	}
 	for (const b of document.querySelectorAll("#world-mode [data-world-mode]")) {
 		b.addEventListener("click", function () {
 			setWorldMode(worldMode === this.dataset.worldMode ? null : this.dataset.worldMode);
 		});
 	}
+	// Eşya koy: the catalog as a grid of buttons (icon + name), grouped; textContent only
+	let catalogKey = "";
+	function renderCatalog(list) {
+		const key = JSON.stringify(list || []);
+		if (key === catalogKey) return;
+		catalogKey = key;
+		const box = $("world-catalog");
+		box.textContent = "";
+		let group = null, grid = null;
+		for (const it of list || []) {
+			if (it.group !== group) {
+				group = it.group;
+				const title = document.createElement("div");
+				title.className = "pp-cat-title";
+				title.textContent = CAT_GROUPS[group] || group;
+				box.appendChild(title);
+				grid = document.createElement("div");
+				grid.className = "pp-cat-grid";
+				box.appendChild(grid);
+			}
+			const b = document.createElement("button");
+			b.type = "button";
+			b.className = "pp-btn small pp-cat-item";
+			b.dataset.prop = it.name;
+			b.setAttribute("aria-pressed", String(it.name === propPick));
+			b.title = it.name + (it.walk ? "" : " (yolu kapatır)") + (it.light ? " (ışık verir)" : "");
+			const icon = document.createElement("span");
+			icon.className = "pp-cat-icon";
+			icon.setAttribute("aria-hidden", "true");
+			icon.textContent = it.icon;
+			const label = document.createElement("span");
+			label.textContent = it.name;
+			b.appendChild(icon);
+			b.appendChild(label);
+			b.addEventListener("click", function () { pickProp(this.dataset.prop); });
+			grid.appendChild(b);
+		}
+	}
+	function pickProp(name) {
+		propPick = name;  // a second tap keeps it (a tap may arrive twice on a phone); "" clears
+		if (propPick) $("world-prop").value = "";
+		for (const b of $("world-catalog").children) {
+			for (const c of b.children || []) {
+				if (c.dataset && c.dataset.prop !== undefined) c.setAttribute("aria-pressed", String(c.dataset.prop === propPick));
+			}
+		}
+		worldNote(propPick ? propPick + ": haritada bir kareye tıkla" : "Bir eşya seç, sonra haritada bir kareye tıkla");
+	}
+	$("world-prop").addEventListener("input", function () { if (this.value.trim() && propPick) pickProp(""); });
+	function renderWorldButtons() {
+		const power = !world || world.power !== false;
+		$("world-power").setAttribute("aria-pressed", String(!power));
+		$("world-power").textContent = power ? "Elektrik kesintisi" : "Elektriği geri ver";
+		$("world-undo").disabled = !(world && world.undo);
+		$("world-clear").disabled = !(world && ((world.blocks || []).length || (world.props || []).length || (world.breaks || []).length));
+	}
 	async function worldSend(cmd) {
 		const msg = $("world-msg");
-		if (typeof webStarted === "undefined" || !webStarted) { msg.textContent = "Önce kasabayı başlat"; return; }
+		if (typeof webStarted === "undefined" || !webStarted) { msg.textContent = "Önce kasabayı başlat"; return false; }
 		const ok = await send(cmd);
 		msg.textContent = ok ? ((lastReply && lastReply.message) || "Tamam") : ($("outside-error").textContent || "İşlem yapılamadı");
+		return ok;
+	}
+	async function carryTo(name, x, y) {
+		const once = carryOnce;
+		const r = typeof dragSettle === "function" ? await dragSettle(name, x, y)
+			: await window.moveSend({ type: "move", name, x, y });
+		$("world-msg").textContent = (r && r.message) || "";
+		if (r && r.ok && once) setWorldMode(null);
 	}
 	window.worldClick = function (x, y) {
+		if (worldMode === "carry") {
+			const hit = typeof pressedResident === "function" ? pressedResident() : null;
+			if (hit && hit !== carryName) {
+				carryName = hit;
+				worldNote(first(hit) + " seçildi; şimdi gideceği kareye tıkla");
+			} else if (!carryName) {
+				worldNote("Önce taşınacak sakine tıkla");
+			} else {
+				carryTo(carryName, x, y);
+				if (!carryOnce) carryName = null;
+			}
+			return true;
+		}
 		if (!worldMode || mode !== "visitor" || tab !== "world") return false;
 		const at = t => t[0] === x && t[1] === y;
 		if (worldMode === "block") {
 			worldSend({ type: "block", x, y, on: true });
 		} else if (worldMode === "prop") {
-			const name = $("world-prop").value.trim();
-			if (!name) { $("world-msg").textContent = "Önce eşyanın adını yaz"; return true; }
+			const name = $("world-prop").value.trim() || propPick;
+			if (!name) { $("world-msg").textContent = "Önce bir eşya seç ya da adını yaz"; return true; }
 			worldSend({ type: "prop", x, y, name });
 		} else if (world && (world.blocks || []).some(at)) {
 			worldSend({ type: "block", x, y, on: false });
 		} else if (world && (world.props || []).some(p => at([p.x, p.y]))) {
 			worldSend({ type: "prop", x, y, on: false });
+		} else if (world && (world.breaks || []).some(at)) {
+			worldSend({ type: "break", x, y, on: false });
 		} else {
-			$("world-msg").textContent = "Bu karede senin koyduğun bir şey yok";
+			worldSend({ type: "break", x, y, on: true });  // the map's own wall: the server decides
 		}
 		return true;
 	};
+	// The card's Taşı: carry the selected resident; the next tile click puts them there
+	$("sel-carry").addEventListener("click", function () {
+		if (!who) return;
+		const name = who;
+		setWorldMode("carry");
+		carryOnce = true;
+		carryName = name;
+		worldNote(first(name) + ": haritada gideceği kareye tıkla");
+	});
 	// main_script's drag block: put a resident down on a tile. {ok, message}: the server's own text
 	// A refusal is the drag's own message (main_script shows it); it must not stay on the card's
 	// Konuş line as if a message had failed
@@ -558,6 +671,19 @@
 	$("world-weather-send").addEventListener("click", function () {
 		const weather = $("world-weather").value || null;
 		worldSend({ type: "weather", weather, feel: (weather && $("world-feel").value) || null });
+	});
+	$("world-power").addEventListener("click", function () {
+		worldSend({ type: "power", on: !!(world && world.power === false) });
+	});
+	$("world-undo").addEventListener("click", async function () {
+		if (await worldSend({ type: "undo" })) {
+			const back = lastReply && lastReply.undo;  // a resident carried back shows there at once
+			if (back && back.type === "move" && typeof dragPlace === "function") dragPlace(back.name, [back.x, back.y]);
+		}
+	});
+	$("world-clear").addEventListener("click", function () {
+		if (typeof confirm === "function" && !confirm("Koyduğun bütün engel ve eşyalar kalkacak, yıktığın duvarlar geri konacak. Emin misin?")) return;
+		worldSend({ type: "clear" });
 	});
 
 	for (const b of document.querySelectorAll("#card-tabs .sc-tab")) {

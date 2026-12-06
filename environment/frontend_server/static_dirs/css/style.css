@@ -1707,6 +1707,90 @@ body.video-mode .start-hero {
   text-align: center;
 }
 
+/* mode and action rows wrap two to a line on a phone; every button is a 40px touch target */
+#pane-world .pp-modes {
+  flex-wrap: wrap;
+}
+
+#pane-world .pp-modes .pp-btn,
+#pane-world .pp-cat-item,
+#pane-world > .pp-btn {
+  flex: 1 1 calc(50% - 4px);
+  min-height: 40px;
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.15;
+}
+
+#pane-world .pp-modes .pp-btn[aria-pressed="true"],
+#pane-world .pp-cat-item[aria-pressed="true"] {
+  background: #4CAF50;
+}
+
+/* Eşya koy: the catalog, grouped, as a grid of icon + name buttons */
+.pp-cat[hidden],
+#world-own[hidden] {
+  display: none;
+}
+
+.pp-cat-title {
+  margin: 4px 0 2px;
+  font-size: 0.8em;
+  opacity: 0.75;
+}
+
+.pp-cat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 4px;
+}
+
+#pane-world .pp-cat-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  text-align: left;
+  font-size: 0.85em;
+  overflow: hidden;
+}
+
+.pp-cat-icon {
+  flex: none;
+  font-size: 1.25em;
+}
+
+/* the person card's Taşı: carry the selected resident */
+.sc-carry {
+  flex: none;
+  min-width: 40px;
+  height: 28px;
+  margin-right: 4px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font: inherit;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+
+.sc-carry:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+@media (max-width: 700px) {
+  .sc-carry {
+    height: 40px;
+  }
+}
+
+.sc-carry:focus-visible {
+  outline: 2px solid #7dd87d;
+  outline-offset: 2px;
+}
+
 .tb-weather {
   margin-left: 6px;
 }
