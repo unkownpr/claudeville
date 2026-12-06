@@ -100,6 +100,37 @@
             <input id="llm-concurrency" type="number" min="1" max="16" step="1" placeholder="varsayılan">
           </label>
         </div>
+        <!-- Modeller: named profiles (Claude or an OpenAI-compatible server, e.g. OpenCode) and
+             which resident uses which. The key is never typed here: only the NAME of an
+             environment variable of the container (key_env). -->
+        <div id="llm-profiles" class="sp-field">
+          <span class="sp-label">Modeller</span>
+          <ul id="llm-profile-list" class="pf-list"></ul>
+          <div id="llm-profile-form" class="pf-form">
+            <input id="pf-name" type="text" maxlength="40" placeholder="Ad (ör. opencode)" autocomplete="off" spellcheck="false">
+            <select id="pf-kind">
+              <option value="openai" selected>OpenAI uyumlu</option>
+              <option value="claude">Claude</option>
+            </select>
+            <input id="pf-base-url" type="text" maxlength="200" placeholder="Adres (https://…/v1)" autocomplete="off" spellcheck="false">
+            <input id="pf-model" type="text" maxlength="120" placeholder="Model adı" autocomplete="off" spellcheck="false">
+            <input id="pf-ctx" type="number" min="2048" max="262144" step="1024" placeholder="Bağlam (token)">
+            <input id="pf-concurrency" type="number" min="1" max="16" step="1" placeholder="Eşzamanlı çağrı">
+            <input id="pf-key-env" type="text" maxlength="64" placeholder="Anahtar değişkeni adı (ör. OPENCODE_API_KEY)" autocomplete="off" spellcheck="false">
+            <div class="sp-row">
+              <button id="pf-add" type="button" class="pp-btn">Ekle</button>
+              <button id="pf-opencode" type="button" class="pp-btn">OpenCode şablonu</button>
+            </div>
+          </div>
+          <span class="sp-label">Sakin modelleri</span>
+          <div id="llm-assign-list" class="pf-assign">
+            {% for p_name, p_name_os in persona_names %}
+            <label class="pf-assign-row"><span>{{ p_name.split.0 }}</span>
+              <select class="llm-assign" data-persona-name="{{ p_name }}"><option value="genel" selected>genel</option></select>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
       </div>
     </div>
     <button id="start-button" type="submit" class="pp-btn primary">Başlat</button>
