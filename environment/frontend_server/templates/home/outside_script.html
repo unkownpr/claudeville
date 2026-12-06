@@ -534,6 +534,11 @@
 		}
 		return true;
 	};
+	// main_script's drag block: put a resident down on a tile. {ok, message}: the server's own text
+	window.moveSend = async function (cmd) {
+		const ok = await send(cmd);
+		return { ok, message: ok ? ((lastReply && lastReply.message) || "") : ($("outside-error").textContent || "İşlem yapılamadı") };
+	};
 	$("world-weather-send").addEventListener("click", function () {
 		const weather = $("world-weather").value || null;
 		worldSend({ type: "weather", weather, feel: (weather && $("world-feel").value) || null });
