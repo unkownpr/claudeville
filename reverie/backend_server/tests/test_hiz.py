@@ -390,3 +390,37 @@ class ResumeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArrivalLoopTest(unittest.TestCase):
+    """hiz 2 madde 4: asked on arrival, the model wrote the same walk again with a new start; the
+    next step asked again (run n6 09:22, Hasan 177-179 and 91-93: three calls a step apart)."""
+
+    def walker(self, start):
+        from tests.test_persona import make_persona as mp
+        from tests.test_yasam_tur3 import MARIA
+        p = mp(MARIA, (7, 1))
+        s = p.scratch
+        s.act_description, s.act_start_time = "kafeye yürüyor", start
+        s.act_address, s.planned_path = "w:cafe:kitchen:coffee machine", []
+        s.curr_time = start
+        return p
+
+    def test_same_walk_answered_on_arrival_is_not_asked_again(self):
+        from tests.test_persona import T0, Grid
+        maze = Grid({(7, 1), (8, 1)})
+        p = self.walker(T0)
+        self.assertTrue(p._walk_is_over(maze))
+        p.scratch.act_start_time = p.scratch.curr_time = T0 + datetime.timedelta(seconds=10)
+        self.assertFalse(p._walk_is_over(maze))
+
+    def test_another_walk_or_a_later_one_is_asked(self):
+        from tests.test_persona import T0, Grid
+        maze = Grid({(7, 1), (8, 1)})
+        p = self.walker(T0)
+        self.assertTrue(p._walk_is_over(maze))
+        p.scratch.act_start_time = p.scratch.curr_time = T0 + datetime.timedelta(hours=3)
+        self.assertTrue(p._walk_is_over(maze))  # the same walk hours later is a new walk
+        p.scratch.act_description = "eve yürüyor"
+        p.scratch.act_start_time = p.scratch.curr_time = T0 + datetime.timedelta(hours=3, seconds=10)
+        self.assertTrue(p._walk_is_over(maze))

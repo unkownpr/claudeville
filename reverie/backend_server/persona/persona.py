@@ -34,6 +34,8 @@ APPROACH_REPATHS = 3
 # An owner at their own place with a guest nobody talks to is asked again
 # this often (one LLM call), not only when someone new comes in.
 OWNER_LOOKS_UP = datetime.timedelta(minutes=10)
+# The same walk written again this soon after an arrival ask is the answer to it (_walk_is_over)
+ARRIVAL_ECHO = datetime.timedelta(minutes=2)
 # A talk is held this close: the one who starts it walks up next to the other.
 WALK_UP_RANGE = 2
 # A planned path that has not moved for this many steps (10 s each) is planned again,
@@ -2040,7 +2042,15 @@ class Persona:
             return False
         if getattr(self, "_walk_over_for", None) == s.act_start_time:
             return False  # already asked once; the LLM chose to continue
+        asked = getattr(self, "_walk_over_asked", None)
+        if asked and asked[:2] == (s.act_description, s.act_address) and s.act_start_time \
+                and datetime.timedelta(0) <= s.act_start_time - asked[2] <= ARRIVAL_ECHO:
+            # Asked on arrival, the model wrote the same walk again: that is its "continue",
+            # not a new walk to ask about at the next step (run n6: three calls a step apart)
+            self._walk_over_for = s.act_start_time
+            return False
         self._walk_over_for = s.act_start_time
+        self._walk_over_asked = (s.act_description, s.act_address, s.curr_time)
         if maze is None or self._at_destination(s.act_address or "", maze):
             self._arrival_context = (
                 "You have arrived; your walk is over. Decide what you do here now "
@@ -4531,7 +4541,7 @@ class Persona:
             self.scratch.act_path_set = True
             # A new walk (also a resumed one) ends in its own arrival: Klaus sat
             # 10 minutes under a walk label after an interrupted walk (_walk_is_over)
-            self._walk_over_for = None
+            self._walk_over_for = self._walk_over_asked = None
             return path[1]
 
         return self.scratch.curr_tile
