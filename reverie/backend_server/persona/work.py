@@ -108,7 +108,7 @@ def closed_door(scratch, address, description):
             and not (money.stand_in_text(description) and _sick_owner(sector))
             and not money.shop_open(reg.town, sector, now)):
         return address, description
-    return here, f"{sector} şu an kapalı ({money.shop_closed_note(sector, now)}); gitmekten vazgeçiyor."
+    return here, f"{sector} kapalı olduğundan olduğu yerde kalıyor."
 
 
 def holiday_line(scratch) -> str:

@@ -167,9 +167,10 @@ const sb = { document, console, LLM_STATUS_URL: "/api/status/", CSRF_TOKEN: "t",
   fetch: async (url, opt) => { fetches.push([url, opt && opt.method]);
     return sb._reply(url); } };
 vm.runInNewContext(code + "\n;this.api = { NEED_ROWS, needGood, needCritical, moodTone, moodColor, renderVitals," +
-  " renderRelations, chipVitals, joinRunning, startFailText, healthSick };", sb);
+  " renderRelations, chipVitals, joinRunning, startFailText, healthSick, MOOD_DOT_FONT };", sb);
 const api = sb.api;
 const out = {};
+out.need_rows = api.NEED_ROWS; out.mood_font = api.MOOD_DOT_FONT;
 const needs = { hunger: 30, fatigue: 90, bladder: 0 };
 // a: need bars
 api.renderVitals({ needs, goalPercent: 40, action: "Çay demliyor", next: { at: "14:00", text: "Kütüphane" } });
@@ -195,6 +196,17 @@ api.renderRelations(undefined);
 out.b_undef = byId("rel-empty").hidden;
 api.renderRelations([{ name: "<b>x</b>", score: 10, label: "yakın" }]);
 out.b_text = byId("rel-list").children[0].children[0].textContent;
+// b2: values missing or extreme: nothing throws, text stays text, the bar stays inside the track
+api.renderVitals({ needs: {}, goalPercent: null, action: "x".repeat(300), next: { text: "Kütüphane" } });
+out.b2_next_no_time = byId("sel-next").textContent;
+out.b2_now_long = byId("sel-now").textContent.length;
+api.renderVitals({ needs: {}, next: { at: "14:00", text: "" } });
+out.b2_next_empty = [byId("sel-next").hidden, byId("sel-next").textContent];
+api.renderVitals({ needs: {}, next: { at: "14:00" } });
+out.b2_next_no_text = byId("sel-next").hidden;
+api.renderRelations([{ score: "x" }, { name: "A".repeat(80), score: 900, label: "çok yakın arkadaş" }, { name: "B", score: -900, label: null }]);
+out.b2_rows = byId("rel-list").children.map(r => r.children.map(c => c.textContent));
+out.b2_fill = byId("rel-list").children.map(r => { const f = r.children[1].children[0]; return [f.style.left, f.style.width]; });
 // c: mood tones
 out.c_tone = ["😊 neşeli", "🤩 coşkulu", "😄 mutlu", "😐 sakin", "🙂 huzurlu", "😕 keyifsiz", "😢 üzgün", "😞 çökkün",
   "😣 çok acı içinde", "garip bir şey", "", undefined].map(api.moodTone);
@@ -278,6 +290,29 @@ out.e = [api.startFailText(403, {}), api.startFailText(403, { message: "x" }), a
         self.assertFalse(g["b_undef"])
         self.assertEqual(g["b_text"], "<b>x</b>")  # text, never markup
 
+    def test_next_line_and_relations_survive_missing_and_extreme_values(self):
+        g = self.got
+        self.assertEqual(g["b2_next_no_time"], "Sırada: Kütüphane")
+        self.assertEqual(g["b2_next_empty"], [True, ""])
+        self.assertTrue(g["b2_next_no_text"])
+        self.assertEqual(g["b2_rows"], [["", "", ""], ["A" * 80, "", "çok yakın arkadaş"], ["B", "", ""]])
+        self.assertEqual(g["b2_fill"], [["50%", "0%"], ["50%", "50%"], ["0%", "50%"]])  # clamped to the track
+
+    def test_long_card_lines_are_cut_with_an_ellipsis_not_wider_than_the_card(self):
+        css = (TEMPLATES.parents[1] / "static_dirs/css/style.css").read_text()
+        for sel in (".sc-line", ".sc-rel-name", ".sc-rel-label"):
+            rule = css.split("\n" + sel + " {")[1].split("}")[0]
+            for decl in ("white-space: nowrap", "overflow: hidden", "text-overflow: ellipsis"):
+                self.assertIn(decl, rule, sel)
+
+    def test_need_labels_name_the_good_end_of_the_bar(self):
+        self.assertEqual([label for _k, label in self.got["need_rows"]], ["Tokluk", "Dinçlik", "Rahatlık"])
+
+    def test_mood_mark_is_as_big_as_the_emoji_beside_it(self):
+        g = self.got
+        self.assertGreaterEqual(int(re.match(r"(\d+)px", g["mood_font"]).group(1)), 20)
+        self.assertEqual(g["mood_font"], "22px sans-serif")
+
     def test_mood_colours_come_from_the_mood_words(self):
         g = self.got
         self.assertEqual(g["c_tone"], ["good", "good", "good", "neutral", "neutral", "bad", "bad", "bad",
@@ -350,8 +385,10 @@ class PanelMarkupTest(unittest.TestCase):
         for ident in ("need-hunger-fill", "need-fatigue-fill", "need-bladder-fill", "sel-goal-bar", "sel-goal-fill",
                       "sel-now", "sel-next", "pane-rel", "rel-list", "rel-empty"):
             self.assertIn(f'id="{ident}"', html)
-        for label in ("Açlık", "Yorgunluk", "Tuvalet", "İlişkiler"):
+        for label in ("Tokluk", "Dinçlik", "Rahatlık", "İlişkiler"):
             self.assertIn(label, html)
+        for old in ("Açlık", "Yorgunluk", "Tuvalet"):  # a full bar is good: the old words read backwards
+            self.assertNotIn(old, html)
         self.assertRegex(html, r'data-tab="rel"')
 
     def test_scripts_never_put_resident_text_in_html(self):
