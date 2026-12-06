@@ -149,6 +149,26 @@ class ThinkingAcrossStepsTest(unittest.TestCase):
         self.assertEqual(tuple(moved["persona"]["A"]["movement"]), (30, 30))
         self.assertEqual(self.slow.scratch.planned_path, [])
 
+    def test_carried_while_thinking_drops_the_old_call_and_asks_from_the_new_tile(self):
+        run_step(self, self.server)  # A thinks on (10, 10)
+        task = self.server._thinking["A"][0]
+        self.server.personas_tile["A"] = (30, 30)  # the owner moved them (outside._move_apply)
+        with mock.patch.object(claude_structure, "forget_sessions") as forget:
+            reverie._on_loop(lambda: self.server._drop_call_of("A"))
+        forget.assert_called_once_with(["A"])
+        self.assertNotIn("A", self.server._thinking)
+        self.slow.release()
+        moved = run_step(self, self.server)
+        self.assertTrue(task.cancelled())
+        self.assertEqual(self.slow.moves, 2)  # asked again, from where they were put
+        self.assertEqual(tuple(moved["persona"]["A"]["movement"]), (30, 31))
+
+    def test_a_talk_call_of_two_is_kept_when_one_is_carried(self):
+        self.server._thinking = {"A": ("t", (10, 10), 3), "B": ("t", (11, 11), 3)}
+        self.server._drop_call_of("A")
+        self.assertEqual(set(self.server._thinking), {"A", "B"})
+        self.server._thinking = {}
+
     def test_failed_call_after_thinking_keeps_the_place(self):
         async def broken(*a, **k):
             self.slow.parked = True

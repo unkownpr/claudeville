@@ -135,6 +135,13 @@ class MoveTest(MoveCase):
         self.assertEqual(len(woke), 1)
         self.assertEqual(woke[0][2], "uyanıyor, şaşkınlıkla etrafına bakıyor")
 
+    def test_a_call_asked_on_the_old_tile_is_dropped(self):
+        # live 2026-12-06: Buse's answer asked in bed landed in the kitchen 27 sim minutes later
+        dropped = []
+        self.server._drop_call_of = dropped.append
+        self.move()
+        self.assertEqual(dropped, ["A"])
+
     def test_steps_already_computed_do_not_walk_the_old_way(self):
         self.server._pending_movements = [{"persona": {"A": {"movement": (1, 1)}, "B": {"movement": (2, 2)}}}]
         self.move()

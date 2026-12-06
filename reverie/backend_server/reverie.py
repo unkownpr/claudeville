@@ -1707,6 +1707,24 @@ class ReverieServer:
         entry["thinking"] = True
         return entry
 
+    def _drop_call_of(self, name):
+        """The owner carried a resident whose call is out (outside._move_apply): the call was
+        about where they were, so it is cancelled and the next step asks from the new tile.
+        Live 2026-12-06: Buse, carried from her bed to the kitchen, got the answer asked in bed
+        ("uyuyor @ ...yatak") 27 sim minutes later and stood in the kitchen "asleep in bed".
+        A talk's call (two residents on one task) is kept: the other one is not carried.
+        On the loop's thread (the owner's commands are applied there)."""
+        thinking = getattr(self, "_thinking", None) or {}
+        if name not in thinking:
+            return
+        task = thinking[name][0]
+        if task is not None and sum(t is task for t, _, _ in thinking.values()) > 1:
+            return
+        del thinking[name]
+        if task is not None and not task.done():
+            task.cancel()
+            claude_structure.forget_sessions([name])
+
     def _drop_thinking(self):
         """Forget the calls still out (another run is loaded): they are cancelled and the
         residents' sessions dropped. On the loop's thread the cancel is immediate: an answer

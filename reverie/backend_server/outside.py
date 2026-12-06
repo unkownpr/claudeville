@@ -1127,6 +1127,9 @@ def _move_apply(desk, reverie, cmd):
         if group:
             group.remove_participant(name)
             group.said_goodbye.add(name)
+    drop = getattr(reverie, "_drop_call_of", None)
+    if drop:  # an answer asked on the old tile is not applied on the new one
+        drop(name)
     maze.remove_subject_events_from_tile(name, old)
     reverie.personas_tile[name] = tile
     s.curr_tile = tile
