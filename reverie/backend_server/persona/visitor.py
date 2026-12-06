@@ -1,19 +1,48 @@
-"""The visitor (the owner, talking from outside the map) as the step prompt sees them.
+"""The visitor (the owner) as the step prompt sees them: nobody in the town knows them.
 
 A leaf module: the prompt block, the answer's validity and the retry rule live here;
-claude_structure builds the prompt and parses the answer, persona.py applies the outcome.
+claude_structure builds the prompt and parses the answer, persona.py applies the outcome,
+outside.py decides the channel. A line reaches a resident in one of three ways (CHANNELS):
+  body  - the owner walks the map and stands within HEAR_R of the resident: a stranger,
+  phone - a message from an unknown number (outside.py holds it while they sleep or work),
+  voice - neither: a voice from nowhere, whose source the resident cannot see.
+The owner's name ("Ziyaretçi", VISITOR) is an internal key only; a resident calls them what
+they learned: a stranger, an unknown number, an unseen voice, or the name they were told.
+
 Scratch fields (all optional, read with defaults): player_inbox (waiting lines),
 player_heard (lines in the call being made), player_talk (last TALK_LINES lines, both
-sides), player_tries (put-backs spent on the current line), player_reply."""
+sides), player_tries (put-backs spent on the current line), player_reply,
+player_channel (the channel of the waiting lines), player_reply_channel, voice_count
+(unseen voices heard), visitor_name / visitor_name_from (the name they learned and from
+whom; None: from the owner's own mouth), phone_inbox (messages not read yet, outside.py)."""
 
+import re
+
+from persona.turkce import fold
+
+VISITOR = "Ziyaretçi"  # internal key of the owner (belief.VISITOR, the inbox lines)
 MAX_REPLY = 200       # chars of a visitor_reply; above it the reply is rejected
 MAX_TRIES = 2         # an unusable answer puts the line back this many times
-MAX_BLOCK = 1200      # chars of the prompt block
+MAX_BLOCK = 1400      # chars of the prompt block
 TALK_LINES = 4        # lines of the talk kept (scratch.player_talk)
 NO_REPLY = "(cevap vermedi)"
+HEAR_R = 4            # tiles: a body this near is heard and can be talked to (talk range)
 
+BODY, PHONE, VOICE = "body", "phone", "voice"
+CHANNELS = (BODY, PHONE, VOICE)
+MARK = "=== SANA SÖYLENEN ==="  # every channel's section starts with it (in_prompt)
 
-_QUOTES = str.maketrans({'"': "'", "\u201c": "'", "\u201d": "'", "«": "'", "»": "'"})
+_SPEAKER = {BODY: "Yabancı", PHONE: "Bilinmeyen numara", VOICE: "Görünmeyen ses"}
+_ANSWER = {
+    BODY: 'Ona cevabını üst düzey "visitor_reply" alanına yaz (en çok 200 karakter, Türkçe, '
+          'kendi sesinle). "social" alanını bunun için kullanma.',
+    VOICE: 'Ağzından çıkanı (seslenme, mırıldanma, dua) üst düzey "visitor_reply" alanına yaz '
+           '(en çok 200 karakter, Türkçe, kendi sesinle). "social" alanını bunun için kullanma.',
+    PHONE: 'Cevap yazarsan mesajını üst düzey "visitor_reply" alanına yaz (en çok 200 karakter, '
+           'Türkçe, kendi üslubunla); yazmak istemezsen o alanı hiç yazma.',
+}
+
+_QUOTES = str.maketrans({'"': "'", "“": "'", "”": "'", "«": "'", "»": "'"})
 
 
 def plain(text):
@@ -35,6 +64,96 @@ def usable_reply(value):
     return text if 0 < len(text) <= MAX_REPLY else None
 
 
+def in_prompt(prompt):
+    """A visitor's line waits in this prompt (the local schema then offers visitor_reply)."""
+    return MARK in (prompt or "")
+
+
+def channel(scratch):
+    c = getattr(scratch, "player_channel", None)
+    return c if c in CHANNELS else VOICE
+
+
+def known_name(scratch):
+    name = getattr(scratch, "visitor_name", None)
+    return name if isinstance(name, str) and name.strip() else None
+
+
+# "Adım Deniz", "benim adım Deniz", "ismim Deniz": the owner telling their name. The name must
+# be capitalised ("bir adım attım" is a step, "adım adım" is "step by step").
+_NAME_RE = re.compile(r"(?:^|[\s,.;:!?])(?:[Bb]enim\s+)?(?:[Aa]dım|[İi]smim)\s+"
+                      r"([A-ZÇĞİÖŞÜ][a-zçğıöşü]{1,19})\b")
+
+
+def said_name(text):
+    """The name the owner gives in this line, or None."""
+    m = _NAME_RE.search(str(text or ""))
+    if not m or fold(m.group(1)) == "adim":
+        return None
+    return m.group(1)
+
+
+def learn(scratch, text):
+    """The owner told this resident their name: learned first hand. Returns the name or None."""
+    name = said_name(text)
+    if name:
+        scratch.visitor_name, scratch.visitor_name_from = name, None
+    return name
+
+
+def hear_name(scratch, lines, personas):
+    """After a talk: a resident who does not know the owner's name learns it when someone who
+    knows it said it in the talk (gossip, not first hand). lines: [speaker, line, ...]."""
+    me = getattr(scratch, "name", None)
+    if known_name(scratch):
+        return None
+    for entry in lines or []:
+        if not entry or len(entry) < 2 or entry[0] == me or entry[0] not in personas:
+            continue
+        name = known_name(personas[entry[0]].scratch)
+        if name and re.search(rf"\b{re.escape(fold(name))}\b", fold(str(entry[1]))):
+            scratch.visitor_name, scratch.visitor_name_from = name, entry[0]
+            return name
+    return None
+
+
+def speaker(scratch, who):
+    """How a speaker of the talk is named in this resident's prompt: 'Sen', the name the owner
+    gave, else what the channel shows of them."""
+    if who == getattr(scratch, "name", None):
+        return "Sen"
+    return known_name(scratch) or _SPEAKER[channel(scratch)]
+
+
+def _name_part(scratch):
+    name = known_name(scratch)
+    if not name:
+        return "Adını bilmiyorsun."
+    if getattr(scratch, "visitor_name_from", None):
+        return f"Başkalarından duyduğun kadarıyla adı {name}; onu tanımıyorsun."
+    return f"Sana adının {name} olduğunu söyledi; onun dışında onu tanımıyorsun."
+
+
+def situation(scratch):
+    """The Turkish sentence of what is happening, by channel (named in code, never guessed)."""
+    from persona import soul  # leaf: soul has no imports of its own
+    ch, temper = channel(scratch), soul.temper_text(scratch)
+    if ch == BODY:
+        text = ("Yanında daha önce kasabada hiç görmediğin biri duruyor ve seninle konuşuyor; "
+                f"kasabadan biri değil. {_name_part(scratch)} Çevrendekiler de duyabilir.")
+    elif ch == PHONE:
+        who = f"kendini {known_name(scratch)} diye tanıtan birinden" if known_name(scratch) \
+            else "tanımadığın bir numaradan"
+        text = (f"Telefonuna {who} mesaj geldi; numaranı nereden bulduğunu bilmiyorsun. "
+                "Cevap yazmak zorunda değilsin.")
+    else:
+        count = getattr(scratch, "voice_count", 0) or 0
+        again = f" Bu, duyduğun {count}. ses." if count > 1 else ""
+        text = ("Etrafında konuşan kimseyi göremiyorsun: kaynağını göremediğin bir ses duydun. "
+                f"Bu bir tanıdığın sesi değil; nereden geldiğini bilmiyorsun.{again}")
+    return f"{text} {temper}".rstrip()
+
+
 def _talk(scratch):
     talk = getattr(scratch, "player_talk", None)
     return [list(line) for line in talk if isinstance(line, (list, tuple)) and len(line) == 2] \
@@ -42,22 +161,20 @@ def _talk(scratch):
 
 
 def block(scratch):
-    """The Turkish visitor section: the last talk lines and the waiting lines. '' without a
-    waiting line. At most MAX_BLOCK chars; the oldest talk lines go first."""
+    """The Turkish section of the waiting lines, by channel: MARK, what is happening, the last
+    talk lines and the waiting lines. '' without a waiting line. At most MAX_BLOCK chars; the
+    oldest talk lines go first. The owner's internal name never appears in it."""
     heard = [line for line in (getattr(scratch, "player_heard", None) or [])][-2:]
     if not heard:
         return ""
-    me = getattr(scratch, "name", None)
 
     def row(who, text):
-        return f'{"Sen" if who == me else who}: "{_short(text, MAX_REPLY)}"'
+        return f'{speaker(scratch, who)}: "{_short(text, MAX_REPLY)}"'
 
-    head = ("\n=== ZİYARETÇİ ===\nKasaba dışından bir ziyaretçi seninle konuşuyor; kendini "
-            "tanıtmadıysa kim olduğunu bilmezsin.\n")
-    tail = ("Şimdi söylediği:\n" + "\n".join(row(w, t) for w, t in heard) +
-            '\nCevabını üst düzey "visitor_reply" alanına yaz (en çok 200 karakter, Türkçe, '
-            'kendi sesinle). "social" alanını ziyaretçi için kullanma.\n')
-    room = MAX_BLOCK - len(head) - len(tail) - len("Konuşmanız:\n")
+    head = f"\n{MARK}\n{situation(scratch)}\n"
+    tail = ("Şimdi duyduğun:\n" + "\n".join(row(w, t) for w, t in heard) + "\n"
+            + _ANSWER[channel(scratch)] + "\n")
+    room = MAX_BLOCK - len(head) - len(tail) - len("Daha önce:\n")
     older = []
     for who, text in reversed(_talk(scratch)[-TALK_LINES:]):
         line = row(who, text) + "\n"
@@ -65,27 +182,38 @@ def block(scratch):
             break
         room -= len(line)
         older.insert(0, line)
-    middle = "Konuşmanız:\n" + "".join(older) if older else ""
+    middle = "Daha önce:\n" + "".join(older) if older else ""
     return head + middle + tail
+
+
+def unanswered_text(scratch, line):
+    """The memory of a line the resident did not answer, in the resident's own terms."""
+    what = {BODY: "Tanımadığım bir yabancı bana bir şey söyledi, cevap veremedim",
+            PHONE: "Tanımadığım bir numaradan mesaj geldi, cevap yazmadım",
+            VOICE: "Kaynağını göremediğim bir ses bana bir şey söyledi, cevap veremedim"}
+    return f'{what[channel(scratch)]}: "{plain(line)[:80]}"'
 
 
 def settle(scratch, reply):
     """After a model call that answered: the heard lines are used up. A usable reply
-    (visitor_reply) becomes scratch.player_reply and joins player_talk. An unusable one puts
-    the lines back (player_tries counts it), at most MAX_TRIES times, then the visitor gets
-    NO_REPLY. Returns the lines nobody answered (to remember) or [] when answered."""
+    (visitor_reply) becomes scratch.player_reply (its channel player_reply_channel) and joins
+    player_talk. An unusable one puts the lines back (player_tries counts it), at most
+    MAX_TRIES times, then the visitor gets NO_REPLY; a phone message may simply go unanswered
+    (no retry, nothing sent back). Returns the lines nobody answered (to remember) or []."""
     heard = list(getattr(scratch, "player_heard", None) or [])
     scratch.player_heard = []
     if not heard:
         return []
     text = usable_reply(reply)
     tries = getattr(scratch, "player_tries", 0) or 0
-    if text is None and tries < MAX_TRIES:
+    phone = channel(scratch) == PHONE
+    if text is None and tries < MAX_TRIES and not phone:
         scratch.player_tries = tries + 1
         scratch.player_inbox = heard + list(scratch.player_inbox or [])
         return []
     scratch.player_tries = 0
-    scratch.player_reply = text or NO_REPLY
+    scratch.player_reply = text or (None if phone else NO_REPLY)
+    scratch.player_reply_channel = channel(scratch)
     talk = _talk(scratch) + [list(line) for line in heard]
     if text:
         talk.append([scratch.name, text])

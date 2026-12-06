@@ -311,7 +311,7 @@ class VisitorTest(Base):
         wrong = json.dumps({"continuing": True, "social": {
             "wants_to_talk": True, "target": None, "conversation_line": leaked}}, ensure_ascii=False)
         town.override = lambda prompt, kind, schema, name: \
-            wrong if kind == "step" and "=== ZİYARETÇİ ===" in prompt else None
+            wrong if kind == "step" and visitor_mod.in_prompt(prompt) else None
         town.outside(type="say", name=GROCER, text="Merhaba")
         outputs = []
         for _ in range(3):

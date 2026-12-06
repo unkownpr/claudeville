@@ -177,7 +177,8 @@ def api_simulate(request):
 
 
 OUTSIDE_TYPES = ("say", "give", "order", "event", "event_cancel", "show", "weather", "block", "prop", "move",
-                 "break", "shift", "undo", "clear", "power")
+                 "break", "shift", "undo", "clear", "power",
+                 "enter", "walk", "leave", "phone")
 
 
 def api_outside(request):

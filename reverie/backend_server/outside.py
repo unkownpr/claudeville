@@ -16,11 +16,15 @@ import unicodedata
 import zlib
 
 import props
-from persona import almanac, belief, dayflow, emotions, health, heart, money, needs, places, spread
+from path_finder import PathFinder
+from persona import almanac, belief, dayflow, emotions, health, heart, money, needs, places, soul, spread, visitor
 from persona.turkce import dative, fold, locative
+from utils import collision_block_id
 
 SAY_MAX = 200  # characters; longer text is refused, never cut
 INBOX_MAX = 2  # waiting visitor lines per resident (scratch.player_inbox)
+PHONE_MAX = 2  # unread phone messages per resident (scratch.phone_inbox), as many as are shown
+PHONE_BUSY_MIN = 30  # sim minutes a message waits for a resident on shift before it is read
 
 FEED_FILE = "feed.jsonl"
 START_MONEY = 1000  # TL the owner carries per run
@@ -97,28 +101,74 @@ def _say_check(desk, cmd):
     waiting = len(desk.inbox(name)) + len(desk.heard(name)) + desk.queued("say", name)
     if waiting >= INBOX_MAX:
         return Reply(False, f"{name} henüz önceki mesajlarını yanıtlamadı; biraz bekle.", 409)
-    return Reply(True, "Mesaj iletildi.")
+    reply = Reply(True, "Yanındasın: yüz yüze söyledin." if name in _near(desk.reverie, desk)
+                  else "Yanında değilsin: sözün ona kaynağı görünmeyen bir ses olarak ulaşacak.")
+    return reply
 
 
-def _say_apply(desk, reverie, cmd):
-    name, text = cmd["name"], cmd["text"].strip()
-    persona = reverie.personas.get(name)
-    if persona is None:
-        return
-    inbox = persona.scratch.player_inbox
-    if len(inbox) + len(desk.heard(name)) >= INBOX_MAX:
-        desk.requeue(cmd)  # accepted with a 200: kept for the next step, never dropped
-        return
-    _leave_previous(desk, reverie, name)
-    inbox.append([desk.visitor["name"], text])
-    # What the visitor says is hearsay for the one addressed, about the residents it names or,
-    # naming nobody, about the listener (WP23, WP27)
+def _take_word(persona, reverie, text):
+    """What the owner says is hearsay for the one addressed, about the residents it names or,
+    naming nobody, about the listener (WP23, WP27)."""
     try:
         belief.visitor_word(persona, text, reverie.personas, lambda: belief.certainty_from_trust(
             (emotions.relation(persona, belief.VISITOR) or {}).get("trust")))
     except Exception:  # noqa: BLE001 - belief bookkeeping must never stop the line or the feed
         logging.getLogger(__name__).exception("visitor word not taken as a belief")
-    desk.feed_add({"type": "say", "name": name, "text": text})
+
+
+def _say_apply(desk, reverie, cmd):
+    """A spoken line: face to face when the owner's body stands near (HEAR_R), else a voice
+    from nowhere. Lines of another channel still waiting keep this one for the next step."""
+    name, text = cmd["name"], cmd["text"].strip()
+    persona = reverie.personas.get(name)
+    if persona is None:
+        return
+    s = persona.scratch
+    channel = visitor.BODY if name in _near(reverie, desk) else visitor.VOICE
+    inbox = s.player_inbox
+    waiting = inbox or desk.heard(name)
+    if len(inbox) + len(desk.heard(name)) >= INBOX_MAX or (waiting and visitor.channel(s) != channel):
+        desk.requeue(cmd)  # accepted with a 200: kept for the next step, never dropped
+        return
+    _leave_previous(desk, reverie, name)
+    s.player_channel = channel
+    inbox.append([desk.visitor["name"], text])
+    visitor.learn(s, text)
+    _take_word(persona, reverie, text)
+    now = getattr(s, "curr_time", None) or reverie.curr_time
+    if channel == visitor.VOICE:
+        _unseen_voice(persona, text, now)
+    else:
+        _overheard(desk, reverie, name, text, now)
+    desk.feed_add({"type": "say", "name": name, "text": text, "channel": channel})
+
+
+def _unseen_voice(persona, text, now):
+    """A voice with nobody to be seen: counted (it grows each time), felt by temper and kept as
+    a memory the resident may tell others about. No model call."""
+    s = persona.scratch
+    s.voice_count = (getattr(s, "voice_count", 0) or 0) + 1
+    try:
+        heart.seed_voice(persona, soul.temper(s), s.voice_count)
+    except Exception:  # noqa: BLE001 - a feeling must never stop the line or the feed
+        logging.getLogger(__name__).exception("unseen voice not felt")
+    mem = getattr(persona, "a_mem", None)
+    if mem is None or not now:
+        return
+    memo = f"Etrafımda kimse yokken kaynağını göremediğim bir ses duydum: «{visitor.plain(text)[:80]}»"
+    mem.add_thought(now, now + datetime.timedelta(days=30), s.name, "thought", memo[:50], memo,
+                    {"thought", "ses"}, 6, memo, None)
+
+
+def _overheard(desk, reverie, name, text, now):
+    """A line said face to face is heard by the others standing near too (a sighting each)."""
+    first = name.split()[0]
+    for other in _near(reverie, desk):
+        persona = reverie.personas.get(other)
+        if other == name or persona is None or needs.is_asleep(persona.scratch):
+            continue
+        _sight(persona.scratch, f"Tanımadığın bir yabancı {dative(first)} şöyle dedi: "
+               f"{visitor.plain(text)}", now, _sector_now(reverie, persona))
 
 
 def _leave_previous(desk, reverie, name):
@@ -126,8 +176,8 @@ def _leave_previous(desk, reverie, name):
     waiting (WP08: one thought each) and the inbox is emptied."""
     before, desk.last_talk = desk.last_talk, name
     previous = reverie.personas.get(before) if before and before != name else None
-    if previous is None:
-        return
+    if previous is None or visitor.channel(previous.scratch) == visitor.PHONE:
+        return  # a phone message waits on the phone, whoever the owner talks to next
     lines, previous.scratch.player_inbox = list(previous.scratch.player_inbox), []
     previous.scratch.player_tries = 0
     for _, line in lines:
@@ -159,7 +209,7 @@ def _give_apply(desk, reverie, cmd):
     desk.visitor["money"] -= amount
     persona.scratch.money += amount
     now = persona.scratch.curr_time
-    text = f"Bir ziyaretçi bana {amount} TL verdi"
+    text = f"Tanımadığım biri bana {amount} TL verdi"
     persona.a_mem.add_thought(now, now + datetime.timedelta(days=30), name,
                               "thought", text[:50], text, {"thought", "visitor"}, 4, text, None)
     desk.feed_add({"type": "give", "name": name, "amount": amount})
@@ -440,6 +490,7 @@ def _refresh_news(desk, reverie):
     _arrivals(reverie, desk.events, now)
     _notice_world(desk, reverie, now)
     dark = _darkness(desk, reverie) if reg.sectors else set()
+    _notice_visitor(desk, reverie, now)
     for persona in reverie.personas.values():
         s = persona.scratch
         s.town_news = _news_for(news, persona, now)
@@ -1086,7 +1137,7 @@ def _move_apply(desk, reverie, cmd):
             if entry:
                 entry["movement"] = tile
     where = _place_phrase(maze, tile)
-    now = s.curr_time or reverie.curr_time
+    now = getattr(s, "curr_time", None) or reverie.curr_time
     if needs.is_asleep(s):  # woken: awake before the sighting is shown
         try:
             address = maze.get_tile_path(tile, "arena")
@@ -1134,6 +1185,211 @@ def _move_news(desk, reverie, item, name, tile, seen, now):
         "reach": spread.plan(now, {tile}, where, seen), "woke": set()}]
 
 
+# -- the owner's body on the map: enter, walk, leave (nobody knows them) ------------
+def _body(desk):
+    tile = desk.visitor.get("tile")
+    return tuple(tile) if tile else None
+
+
+def _chebyshev(a, b):
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
+
+
+def _in_view(maze, a, b, radius):
+    return _chebyshev(a, b) <= radius and (not hasattr(maze, "has_line_of_sight")
+                                           or maze.has_line_of_sight(a, b))
+
+
+def _near(reverie, desk):
+    """Residents within visitor.HEAR_R of the owner's body (and in sight of it): they hear it
+    and can be talked to face to face. [] without a body or a map."""
+    body = _body(desk)
+    tiles = getattr(reverie, "personas_tile", None) or {}
+    maze = getattr(reverie, "maze", None)
+    if body is None:
+        return []
+    return sorted(n for n, t in tiles.items() if t is not None and _in_view(maze, tuple(t), body, visitor.HEAR_R))
+
+
+def _entry_tile(desk, reverie):
+    """Where the owner comes into town: the walkable tile nearest the map's edge that the
+    residents can reach (4-neighbour, as PathFinder walks), the lowest (y, x) on a tie."""
+    if desk.entry:
+        return desk.entry
+    maze = reverie.maze
+    w, h = maze.maze_width, maze.maze_height
+    starts = [tuple(t) for t in (getattr(reverie, "personas_tile", None) or {}).values()
+              if t is not None and maze.walkable(tuple(t))]
+    seen, queue = set(starts), list(starts)
+    while queue:
+        x, y = queue.pop()
+        for nxt in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if nxt not in seen and maze.walkable(nxt):
+                seen.add(nxt)
+                queue.append(nxt)
+    if not seen:
+        return None
+    desk.entry = min(seen, key=lambda t: (min(t[0], t[1], w - 1 - t[0], h - 1 - t[1]), t[1], t[0]))
+    return desk.entry
+
+
+def _enter_check(desk, cmd):
+    if _body(desk) is not None:
+        return Reply(False, "Zaten kasabadasın.")
+    if not hasattr(getattr(desk.reverie, "maze", None), "walkable"):
+        return Reply(False, "Harita yok.")
+    return Reply(True, "Kasabaya girdin; kimse seni tanımıyor.")
+
+
+def _enter_apply(desk, reverie, cmd):
+    if _body(desk) is not None or not hasattr(getattr(reverie, "maze", None), "walkable"):
+        return
+    tile = _entry_tile(desk, reverie)
+    if tile is None:
+        return
+    desk.visitor["tile"], desk.visitor_seen = list(tile), set()
+    desk.feed_add({"type": "enter", "x": tile[0], "y": tile[1]})
+    _notice_visitor(desk, reverie, reverie.curr_time)
+
+
+def _walk_path(desk, reverie, cmd):
+    """(path, problem): the walk from the body to the tile round walls and things, or a Turkish
+    reason why there is none."""
+    body = _body(desk)
+    if body is None:
+        return None, "Önce kasabaya gir."
+    maze = getattr(reverie, "maze", None)
+    if not hasattr(maze, "walkable"):
+        return None, "Harita yok."
+    tile = _tile(cmd, maze)
+    if tile is None:
+        return None, "Kare haritanın içinde olmalı (x, y tam sayı)."
+    if tile == body:
+        return None, "Zaten oradasın."
+    if not maze.walkable(tile):
+        return None, "Oraya yürünemez (duvar ya da engel)."
+    if tile in desk.world["props"]:
+        return None, "Orada bir eşya duruyor."
+    if tile in {tuple(t) for t in (getattr(reverie, "personas_tile", None) or {}).values() if t}:
+        return None, "Orada biri duruyor."
+    path = PathFinder(maze.collision_maze, collision_block_id, set(desk.world["props"])) \
+        .find_path(body, tile)
+    if not path or tuple(path[-1]) != tile:
+        return None, "Oraya giden bir yol yok."
+    return [list(p) for p in path], None
+
+
+def _walk_check(desk, cmd):
+    path, problem = _walk_path(desk, desk.reverie, cmd)
+    if problem:
+        return Reply(False, problem)
+    reply = Reply(True, "Yürüyorsun.")
+    reply.extra = {"path": path}
+    return reply
+
+
+def _walk_apply(desk, reverie, cmd):
+    path, problem = _walk_path(desk, reverie, cmd)
+    if problem:  # the town changed since the check: not walked
+        return
+    desk.visitor["tile"] = path[-1]
+    desk.feed_add({"type": "walk", "x": path[-1][0], "y": path[-1][1]})
+    _notice_visitor(desk, reverie, reverie.curr_time)
+
+
+def _leave_check(desk, cmd):
+    return Reply(True, "Kasabadan çıktın.") if _body(desk) is not None \
+        else Reply(False, "Kasabada değilsin.")
+
+
+def _leave_apply(desk, reverie, cmd):
+    if _body(desk) is None:
+        return
+    desk.visitor["tile"], desk.visitor["near"], desk.visitor_seen = None, [], set()
+    desk.feed_add({"type": "leave"})
+
+
+def _notice_visitor(desk, reverie, now):
+    """Every step and after each walk: who stands near the body (visitor.near, for the page),
+    and each awake resident who first sees it (within their vision and in sight) takes in a
+    stranger once a visit, a sighting. One who learned the owner's name sees them by it."""
+    body = _body(desk)
+    desk.visitor["near"] = _near(reverie, desk)
+    tiles = getattr(reverie, "personas_tile", None) or {}
+    maze = getattr(reverie, "maze", None)
+    if body is None or not now:
+        return
+    for name, persona in reverie.personas.items():
+        at, s = tiles.get(name), persona.scratch
+        if at is None or name in desk.visitor_seen or needs.is_asleep(s):
+            continue
+        if not _in_view(maze, tuple(at), body, getattr(s, "vision_r", None) or 8):
+            continue
+        desk.visitor_seen.add(name)
+        known = visitor.known_name(s)
+        text = (f"Adının {known} olduğunu bildiğin yabancı yine buralarda" if known else
+                "Daha önce kasabada hiç görmediğin bir yabancı buralarda dolaşıyor")
+        _sight(s, text, now, _sector_now(reverie, persona))
+
+
+# -- phone: a message from an unknown number, read when the resident can --------------
+def _phone_check(desk, cmd):
+    roster = desk.roster()
+    name = cmd.get("name")
+    if not isinstance(name, str) or name not in roster:
+        return Reply(False, "Böyle bir sakin yok.")
+    text = cmd.get("text")
+    text = text.strip() if isinstance(text, str) else ""
+    if not 1 <= len(text) <= SAY_MAX or any(unicodedata.category(c) == "Cc" for c in text):
+        return Reply(False, f"Mesaj 1-{SAY_MAX} karakter olmalı, satır sonu ya da kontrol karakteri içermemeli.")
+    unread = len(getattr(roster[name].scratch, "phone_inbox", None) or []) + desk.queued("phone", name)
+    if unread >= PHONE_MAX:
+        return Reply(False, f"{name} önceki mesajlarını henüz okumadı; biraz bekle.", 409)
+    return Reply(True, "Mesaj gönderildi.")
+
+
+def _phone_apply(desk, reverie, cmd):
+    persona = reverie.personas.get(cmd["name"])
+    if persona is None:
+        return
+    s = persona.scratch
+    now = getattr(s, "curr_time", None) or reverie.curr_time
+    s.phone_inbox = list(getattr(s, "phone_inbox", None) or []) + [
+        {"text": cmd["text"].strip(), "at": now.isoformat() if now else None}]
+    desk.feed_add({"type": "phone", "name": cmd["name"], "text": cmd["text"].strip()})
+
+
+def _on_shift(s, now):
+    try:
+        return any(a <= now <= b for a, b, _ in heart.shifts_today(s))
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _deliver_phone(desk, reverie):
+    """Every step start: an unread message is read when the resident is awake, no other line
+    waits for them, and (on shift) it has waited PHONE_BUSY_MIN. Read, it waits in the inbox
+    for the next step call like a spoken line; the page sees "görüldü" (phone_seen)."""
+    now = getattr(reverie, "curr_time", None)
+    for name, persona in reverie.personas.items():
+        s = persona.scratch
+        unread = getattr(s, "phone_inbox", None) or []
+        if not unread or not now or needs.is_asleep(s) or s.player_inbox or desk.heard(name):
+            continue
+        try:
+            sent = datetime.datetime.fromisoformat(unread[0].get("at") or "")
+        except (TypeError, ValueError):
+            sent = now
+        if _on_shift(s, now) and now - sent < datetime.timedelta(minutes=PHONE_BUSY_MIN):
+            continue
+        s.phone_inbox, s.player_channel = [], visitor.PHONE
+        s.player_inbox = [[desk.visitor["name"], m.get("text", "")] for m in unread][-INBOX_MAX:]
+        for m in unread:
+            visitor.learn(s, m.get("text", ""))
+            _take_word(persona, reverie, m.get("text", ""))
+        desk.feed_add({"type": "phone_seen", "name": name, "count": len(unread)})
+
+
 # type -> (check at submit, apply under the step lock)
 HANDLERS = {
     "say": (_say_check, _say_apply),
@@ -1151,6 +1407,10 @@ HANDLERS = {
     "undo": (_undo_check, _undo_apply),
     "clear": (_clear_check, _clear_apply),
     "power": (_power_check, _power_apply),
+    "enter": (_enter_check, _enter_apply),
+    "walk": (_walk_check, _walk_apply),
+    "leave": (_leave_check, _leave_apply),
+    "phone": (_phone_check, _phone_apply),
 }
 
 
@@ -1158,7 +1418,11 @@ class Desk:
     def __init__(self, run_dir, reverie=None):
         self.run_dir = str(run_dir)
         self.reverie = reverie
-        self.visitor = {"name": "Ziyaretçi", "place": None, "near": None, "money": START_MONEY}
+        # tile: the owner's body on the map (None: not in town); near: who hears it now
+        self.visitor = {"name": visitor.VISITOR, "place": None, "near": [], "money": START_MONEY,
+                        "tile": None}
+        self.visitor_seen = set()  # residents who saw the body this visit (not saved)
+        self.entry = None  # the tile the owner comes in by (_entry_tile)
         self.events = []  # open events: {id, text, place, at, start, woken, kind, notice, reach, woke}
         self.last_talk = None  # the resident the owner spoke to last
         # the owner's world: weather (None: the almanac's), walls {(x, y)}, things {(x, y): name},
@@ -1203,6 +1467,10 @@ class Desk:
                 open_events.pop(item.get("id"), None)
             elif kind in ("weather", "block", "prop", "break", "shift", "power"):
                 self._rebuild_world(item)
+            elif kind in ("enter", "walk"):
+                self.visitor["tile"] = [item.get("x"), item.get("y")]
+            elif kind == "leave":
+                self.visitor["tile"] = None
             if kind in UNDOABLE:
                 self.remember(item)
         self.visitor["money"] = START_MONEY - spent
@@ -1406,4 +1674,5 @@ class Desk:
                 traceback.print_exc()
         if reverie is not None and getattr(reverie, "curr_time", None):
             with self._lock:
+                _deliver_phone(self, reverie)
                 _refresh_news(self, reverie)

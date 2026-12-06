@@ -61,7 +61,7 @@ class BeliefFunctionsTest(unittest.TestCase):
         self.assertEqual(belief.label("Hasan Yılmaz", 0.6), "Hasan'dan duydun, doğru olabilir")
         self.assertEqual(belief.label("Hasan Yılmaz", 0.45), "Hasan'dan duydun, doğru olabilir")
         self.assertEqual(belief.label("Kemal", 0.44), "Kemal'den duydun, pek emin değilsin")
-        self.assertEqual(belief.label("Ziyaretçi", 0.5), "Ziyaretçi'den duydun, doğru olabilir")
+        self.assertEqual(belief.label("Ziyaretçi", 0.5), "Tanımadığın birinden duydun, doğru olabilir")
         self.assertEqual(belief.label("Halit", 0.9), "Halit'ten duydun, inanıyorsun")
 
 

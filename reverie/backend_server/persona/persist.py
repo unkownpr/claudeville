@@ -36,6 +36,8 @@ STATE_KEYS = (
     "servings", "served_by",
     # new: a day plan still owed, the visitor channel, the diary
     "day_plan_pending", "player_talk", "player_tries", "player_inbox", "diary_pending",
+    # the visitor's channel, phone messages not read yet, what the resident learned of them
+    "player_channel", "phone_inbox", "visitor_name", "visitor_name_from", "voice_count",
     # what the visitor showed, waiting to be taken in (outside.py show, claude_structure)
     "sightings",
     # illness and the body (persona/health.py)

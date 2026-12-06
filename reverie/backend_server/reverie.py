@@ -41,7 +41,7 @@ from utils import (
 )
 from utils.file_utils import atomic_write_json
 
-from persona import almanac, belief, emotions, goals, health, heart, money, needs, persist, places, turkce
+from persona import almanac, belief, emotions, goals, health, heart, money, needs, persist, places, turkce, visitor
 from persona.cognitive_modules import perceive
 from persona.persona import CONVERSATION_INIT_RANGE, LINE_KEEPS_TALK, Persona
 
@@ -1319,7 +1319,9 @@ class ReverieServer:
         persona = self.personas[name]
         reply, persona.scratch.player_reply = persona.scratch.player_reply, None
         if reply and getattr(self, "sim_code", None):
-            self._get_desk().feed_add({"type": "reply", "name": name, "text": reply})
+            self._get_desk().feed_add({"type": "reply", "name": name, "text": reply,
+                                       "channel": getattr(persona.scratch, "player_reply_channel",
+                                                          None) or visitor.VOICE})
         return reply
 
     def _process_step(self, data):
@@ -2836,6 +2838,8 @@ class ReverieServer:
             persona._away_talk = (partner, chat_lines, members)
             return
         self._remember_talk(persona, partner, chat_lines, reason, members=members)
+        # The owner's name, said in the talk by one who knows it, is gossip the others now know
+        visitor.hear_name(persona.scratch, chat_lines, self.personas)
         # A scene that ends is felt by each side once, with its lines (run 15: Klaus
         # felt nothing for an hour of games and a toast); the step reply's feelings
         emotions.scene_ended(persona, chat_lines, started=group.started_at if group else None)

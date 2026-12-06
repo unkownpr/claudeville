@@ -28,6 +28,7 @@ os.chdir(BACKEND)
 sys.path.insert(0, BACKEND)
 
 import reverie  # noqa: E402  (reads the env above at import)
+from persona import visitor  # noqa: E402
 from persona.prompt_template import llm_openai  # noqa: E402
 
 _real_http = llm_openai._http
@@ -48,7 +49,7 @@ class FakeTown(TownRun):
         self._index(server)
 
     def _override(self, prompt, kind, schema, name):
-        if kind != "step" or "=== ZİYARETÇİ ===" in prompt:
+        if kind != "step" or visitor.in_prompt(prompt):
             return None
         data = json.loads(self.scripted(prompt, kind, name))
         props = schema.get("properties", {})

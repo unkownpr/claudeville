@@ -104,8 +104,24 @@ def seed_gift(persona, amount):
     if not places.active().sectors or not persona.scratch.curr_time:
         return False
     return seed(persona, f"gift@{persona.scratch.curr_time:%H%M}",
-                _item("kindness", f"Bir ziyaretçi sana {amount} TL verdi", 0.6, 0.5,
+                _item("kindness", f"Tanımadığın biri sana {amount} TL verdi", 0.6, 0.5,
                       agency="other"))
+
+
+# A voice with nobody to be seen, felt by the temper toward the unknown (persona/soul.py)
+_VOICE_FEEL = {"ürkek": ("fear", -0.5, 0.55), "meraklı": ("curiosity", 0.15, 0.45),
+               "şüpheci": ("confusion", -0.2, 0.4), "kaderci": ("awe", 0.1, 0.4)}
+
+
+def seed_voice(persona, temper, count):
+    """An unseen voice spoke to the resident: felt by temper, stronger each time it comes back
+    (count: the voices heard so far, this one included)."""
+    if not places.active().sectors or not persona.scratch.curr_time:
+        return False
+    event, valence, intensity = _VOICE_FEEL.get(temper, ("surprise", -0.25, 0.45))
+    intensity = min(0.9, intensity + 0.1 * (max(int(count or 1), 1) - 1))
+    text = "Kaynağını göremediğin bir ses duydun" + (f"; bu {count}. kez" if count and count > 1 else "")
+    return seed(persona, f"voice@{persona.scratch.curr_time:%H%M}", _item(event, text, valence, intensity))
 
 
 def seed_moved(persona, where):

@@ -70,7 +70,9 @@ def label(source, certainty):
         c = 0.5
     how = "inanıyorsun" if c >= BELIEVE_AT else "doğru olabilir" if c >= MAYBE_AT \
         else "pek emin değilsin"
-    return f"{_ablative(str(source))} duydun, {how}"
+    # nobody knows the owner: a stranger, never "the visitor"
+    who = "Tanımadığın birinden" if source == VISITOR else _ablative(str(source))
+    return f"{who} duydun, {how}"
 
 
 def relation_phrase(affection, trust, resentment):

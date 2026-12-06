@@ -90,5 +90,21 @@
     ],
     "wage_per_hour": 50
   },
-  "money": 700
+  "money": 700,
+  "soul_parts": {
+    "gecmis": "Hamburg'da babas\u0131n\u0131n f\u0131r\u0131n\u0131n\u0131n \u00fcst\u00fcndeki k\u00fc\u00e7\u00fck dairede do\u011fdu; sabah d\u00f6rtte ekmek kokusuyla uyan\u0131rd\u0131. Sosyoloji okumak i\u00e7in Oak Hill College'a geldi.",
+    "degerler": "Toplumsal adalet, d\u00fcr\u00fcstl\u00fck, farkl\u0131 bak\u0131\u015f a\u00e7\u0131lar\u0131.",
+    "korkular": "Yoksulluk hakk\u0131nda rahat bir yurt odas\u0131ndan konu\u015fan bir sahtek\u00e2r olmak.",
+    "arzular": "Bir notu de\u011fil, bir hayat\u0131 de\u011fi\u015ftiren bir \u015fey yazmak; b\u00fcy\u00fcklerce ciddiye al\u0131nmak.",
+    "konusma": "H\u0131zl\u0131, tart\u0131\u015fmac\u0131, kendinden \u015f\u00fcphe eden. 'Ama \u015f\u00f6yle bakarsak', 'Haks\u0131z m\u0131y\u0131m?' der.",
+    "aliskanliklar": "Y\u00fcr\u00fcrken kendi kendine konu\u015fup hi\u00e7 kullanmayaca\u011f\u0131 tart\u0131\u015fmalar\u0131 prova eder; \u00e7ok kahve i\u00e7er.",
+    "sirlar": "Ge\u00e7en y\u0131l bir dersten kald\u0131 ve ailesine hi\u00e7 s\u00f6ylemedi.",
+    "inanc": "\u0130nan\u00e7s\u0131zd\u0131r ama annesinin hem\u015firelik hik\u00e2yelerinden kalma bir 'her \u015feyin bir sebebi var' sezgisi ta\u015f\u0131r.",
+    "insanlar": {
+      "Maria Lopez": "Okul arkada\u015f\u0131; esprilerinden ho\u015flan\u0131r.",
+      "Isabella Rodriguez": "Kafesinde ders \u00e7al\u0131\u015ft\u0131\u011f\u0131, ona iyi davranan kafeci.",
+      "Eddy Lin": "M\u00fczisyen arkada\u015f\u0131."
+    },
+    "bilinmeyene": "\u015f\u00fcpheci"
+  }
 }

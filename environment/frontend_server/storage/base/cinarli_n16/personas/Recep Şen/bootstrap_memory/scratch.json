@@ -121,6 +121,23 @@
     "rent_per_day": 100
   },
   "money": 1500,
+  "soul_parts": {
+    "gecmis": "\u00c7\u0131narl\u0131'da, bakkal\u0131n arkas\u0131ndaki odada do\u011fdu. Babas\u0131 \u00f6l\u00fcnce d\u00fckk\u00e2n\u0131 devrald\u0131. E\u015fi \u015fehre ta\u015f\u0131nd\u0131, o\u011flu m\u00fchendis oldu; o d\u00fckk\u00e2nda kald\u0131.",
+    "degerler": "Kom\u015fuluk, hesab\u0131 do\u011fru tutmak, kimseyi a\u00e7 ve bor\u00e7lu b\u0131rakmamak.",
+    "korkular": "D\u00fckk\u00e2n\u0131n kapanmas\u0131; o\u011flunun bir g\u00fcn hi\u00e7 aramamas\u0131; bor\u00e7 defterinin ortaya d\u00f6k\u00fclmesi.",
+    "arzular": "O\u011flunun d\u00fckk\u00e2n\u0131 devralmas\u0131; bayram \u00f6ncesi gibi kalabal\u0131k bir d\u00fckk\u00e2n.",
+    "konusma": "Bol konu\u015fur, c\u00fcmleleri uzar. 'Ee, ne var ne yok?', 'Bak sana ne diyece\u011fim' der; herkese 'efendim' diye seslenir.",
+    "aliskanliklar": "Her sabah \u015fekerli\u011fi ve tuzlu\u011fu ayn\u0131 s\u0131raya dizer; ak\u015famlar\u0131 o\u011flunu arar; cebinde kolonyal\u0131 mendil ta\u015f\u0131r.",
+    "sirlar": "Defterdeki baz\u0131 bor\u00e7lar\u0131 sessizce siliyor; kimse bilmesin ister.",
+    "inanc": "K\u0131smete ve r\u0131zka inan\u0131r; d\u00fckk\u00e2n\u0131 a\u00e7arken besmele \u00e7eker, sabah\u0131n ilk sat\u0131\u015f\u0131n\u0131 ayr\u0131 cebe koyar.",
+    "insanlar": {
+      "Hasan Y\u0131lmaz": "Sabah \u00e7ay\u0131 arkada\u015f\u0131; az konu\u015fmas\u0131na al\u0131\u015fk\u0131n.",
+      "Nermin \u015eahin": "Kar\u015f\u0131 kom\u015fusu; ciddiyetine sayg\u0131 duyar, ondan biraz \u00e7ekinir.",
+      "Buse Y\u0131ld\u0131r\u0131m": "Veresiye yazd\u0131\u011f\u0131 \u00f6\u011frenci; k\u0131z\u0131 gibi g\u00f6r\u00fcr.",
+      "Cemal Ayd\u0131n": "Haberleri birbirine ta\u015f\u0131rlar; tatl\u0131 bir rekabet var."
+    },
+    "bilinmeyene": "merakl\u0131"
+  },
   "wake_up_hour": 7,
   "voice": [
     "Gel gel, bir bak, fiyat\u0131 da bilirim!",

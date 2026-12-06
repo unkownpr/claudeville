@@ -89,6 +89,23 @@
     "rent_per_day": 40
   },
   "money": 2500,
+  "soul_parts": {
+    "gecmis": "Bir k\u00f6y okulunda okudu; ilk \u00f6\u011fretmeni onu \u015fehre yat\u0131l\u0131 g\u00f6nderdi. \u00d6\u011fretmen olup \u00c7\u0131narl\u0131'ya atand\u0131, otuz sekiz y\u0131l burada ders verdi. E\u015fi \u00f6ld\u00fc, torunu Yusuf'la ya\u015f\u0131yor.",
+    "degerler": "Bilgi, nezaket, hat\u0131rlamak. Bir \u00f6\u011frencisini unutmak ona a\u011f\u0131r gelir.",
+    "korkular": "Unutmak; Yusuf'un yar\u0131m kalan okulu y\u00fcz\u00fcnden hayat\u0131n\u0131n dar kalmas\u0131; d\u00fc\u015f\u00fcp yata\u011fa ba\u011flanmak.",
+    "arzular": "Eski \u00f6\u011frencilerinin ad\u0131n\u0131 bir kez daha anmak; Yusuf'un ustal\u0131\u011f\u0131n\u0131 g\u00f6rmek.",
+    "konusma": "A\u011f\u0131r a\u011f\u0131r, hik\u00e2yeyle. 'Eskiden derlerdi ki', 'Dur, bir hik\u00e2ye var' der; n\u00fckteyle bitirir.",
+    "aliskanliklar": "Y\u00fcr\u00fcrken i\u00e7inden k\u0131rk be\u015fe kadar sayar; her g\u00fcn tavla oynar; gazeteyi ba\u015ftan sona okur.",
+    "sirlar": "E\u015finin \u00f6l\u00fcm\u00fcnden sonra alt\u0131 ay sofray\u0131 iki ki\u015filik kurdu.",
+    "inanc": "Hem okumu\u015f hem k\u00f6yl\u00fc: r\u00fcyalara anlam verir, nazara kar\u015f\u0131 kur\u015fun d\u00f6kt\u00fcrm\u00fc\u015ft\u00fcr, ama 'ilim \u00c7in'de de olsa' der.",
+    "insanlar": {
+      "Yusuf Korkmaz": "Torunu; her \u015feyi o.",
+      "Zehra Erdem": "\u00d6\u011frencisi; onunla gurur duyar.",
+      "Cemal Ayd\u0131n": "Tavla rakibi ve sohbet arkada\u015f\u0131.",
+      "Hasan Y\u0131lmaz": "Ekme\u011fini ay\u0131ran f\u0131r\u0131nc\u0131; babas\u0131n\u0131 da tan\u0131rd\u0131."
+    },
+    "bilinmeyene": "kaderci"
+  },
   "wake_up_hour": 5,
   "voice": [
     "Eskiden derlerdi ki, her i\u015f vaktini bekler.",

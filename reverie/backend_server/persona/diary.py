@@ -206,11 +206,12 @@ def build_diary_prompt(persona, doubted=None):
         out.append(f"Şu anki ruh halin: {TR_MOOD.get(label, label)}")
     talk = getattr(s, "player_talk", None)
     from persona.visitor import plain  # the visitor's words must not close the quoted frame
-    lines = [f'{w}: "{_trim(plain(t), 120)}"' for w, t in
+    from persona.visitor import speaker
+    lines = [f'{speaker(s, w)}: "{_trim(plain(t), 120)}"' for w, t in
              (x for x in talk if isinstance(x, (list, tuple)) and len(x) == 2)] \
         if isinstance(talk, list) else []
     if lines:
-        out.append("Kasaba dışından biriyle konuştun:\n" + "\n".join(lines[-4:]))
+        out.append("Tanımadığın biriyle konuştun:\n" + "\n".join(lines[-4:]))
     aim = goals.night_line(persona)
     if aim:
         out.append(aim)

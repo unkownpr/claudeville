@@ -37,7 +37,7 @@ from claude_agent_sdk.types import AssistantMessage, ResultMessage
 import cli_interface as cli
 import secrets_store
 from persona import (belief, character, dayflow, emotions, forgetting, health, heart, money, needs,
-                     places, recall, stance, turkce, visitor, work)
+                     places, recall, soul, stance, turkce, visitor, work)
 from persona import goals as long_goals  # (build_step_prompt has a local `goals`)
 from persona.turkce import fold
 from persona.prompt_template import llm_openai, local_prompt
@@ -1109,6 +1109,9 @@ def build_initial_prompt(
     voice = local_prompt.voice_line(scratch)
     if voice:
         soul_section = (soul_section or "\n") + voice + "\n"
+    temper = soul.core_line(scratch)
+    if temper:
+        soul_section = (soul_section or "\n") + temper + "\n"
 
     town = _town_name()
     town_label = town or "Smallville"
@@ -1525,6 +1528,10 @@ def build_step_prompt(
                                         | {e[0] for e in conversation_context or [] if e}))
                if x]
     on_mind += [f"Kasabada: {n}" for n in _town_news(scratch)] + health.mind_lines(scratch)
+    # At most two parts of the soul, picked by code for this moment (persona/soul.py)
+    on_mind += soul.pick(scratch, [n for n, *_ in nearby_personas or []],
+                         unknown=bool(scratch.player_inbox or scratch.player_heard),
+                         now=scratch.curr_time)
     mind_section = ("\n=== ON YOUR MIND ===\n" + "\n".join(f"- {x}" for x in on_mind) + "\n"
                     if on_mind else "")
     today = today_so_far(persona)
@@ -2163,7 +2170,7 @@ def build_day_planning_prompt(persona: Persona, date_str: str) -> str:
     living_area = scratch.living_area or "unknown location"
     currently = scratch.currently or "nothing in particular"
 
-    soul = f"\nSoul (private): {scratch.soul}" if scratch.soul else ""
+    soul_line = f"\nSoul (private): {scratch.soul}" if scratch.soul else ""
     news = "".join(f"- {n}\n" for n in _town_news(scratch))
     news = f"\n=== NEWS IN TOWN (kasabada olanlar) ===\n{news}" if news else ""
 
@@ -2181,7 +2188,7 @@ Background: {learned}
 Lifestyle: {lifestyle}
 Home: {living_area}
 Current focus: {currently}
-{_own_life_lines(scratch)}{work_block}{soul}
+{_own_life_lines(scratch)}{work_block}{soul_line}
 
 === TODAY ===
 Today is {date_str}. Plan your day.
@@ -3521,7 +3528,7 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         # (Claude gets no schema; its call keeps the exact old signature)
         extra = ({"schema": local_prompt.step_schema(
                       valid_sectors, [p[0] for p in nearby_personas],
-                      visitor="=== ZİYARETÇİ ===" in prompt)}
+                      visitor=visitor.in_prompt(prompt))}
                  if _is_local(self.persona_name) else {})
         response_text, usage = await self._send_prompt(prompt, **extra)
         if not self.last_error and response_text:

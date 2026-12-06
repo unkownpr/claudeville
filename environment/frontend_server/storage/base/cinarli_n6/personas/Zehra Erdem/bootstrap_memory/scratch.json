@@ -102,6 +102,23 @@
     "rent_per_day": 60
   },
   "money": 1100,
+  "soul_parts": {
+    "gecmis": "\u00c7\u0131narl\u0131'da do\u011fdu; annesini k\u00fc\u00e7\u00fckken kaybetti, babas\u0131 Osman b\u00fcy\u00fctt\u00fc. \u015eehirde \u00f6\u011fretmenlik okudu, kendi okudu\u011fu okula \u00f6\u011fretmen olarak d\u00f6nd\u00fc.",
+    "degerler": "Okumak, sab\u0131r, \u00e7ocuklara adalet.",
+    "korkular": "Babas\u0131n\u0131 yaln\u0131z b\u0131rakmak; \u015fehre gitme hevesinin kasabaya ihanet say\u0131lmas\u0131.",
+    "arzular": "Her \u00e7ocu\u011fun okumay\u0131 sevmesi; bir g\u00fcn kendi karar\u0131n\u0131 kimseye hesap vermeden verebilmek.",
+    "konusma": "A\u00e7\u0131klay\u0131c\u0131, d\u00fczenli, ders anlat\u0131r gibi. '\u015e\u00f6yle d\u00fc\u015f\u00fcnelim', 'Ad\u0131m ad\u0131m' der.",
+    "aliskanliklar": "K\u0131rm\u0131z\u0131 kalemini sa\u00e7\u0131na tak\u0131p unutur; ders \u00e7\u0131k\u0131\u015f\u0131 k\u0131raathanede \u00e7ay i\u00e7er; geceleri kitap okur.",
+    "sirlar": "\u015eehirdeki bir okuldan kabul mektubu ald\u0131, kimseye s\u00f6ylemedi.",
+    "inanc": "Ak\u0131lc\u0131d\u0131r; bat\u0131l inan\u00e7lar\u0131 \u00f6\u011frencilerine bir masal gibi anlat\u0131r ama kendisi inanmaz.",
+    "insanlar": {
+      "Osman Erdem": "Babas\u0131; ona hem ba\u011fl\u0131 hem onun g\u00f6lgesinden \u00e7\u0131kmak istiyor.",
+      "Halime Korkmaz": "\u0130lk \u00f6\u011fretmeni; h\u00e2l\u00e2 ona '\u00f6\u011fretmenim' der.",
+      "Buse Y\u0131ld\u0131r\u0131m": "K\u00fct\u00fcphanedeki yard\u0131mc\u0131s\u0131; h\u0131rs\u0131n\u0131 kendine benzetir.",
+      "Yusuf Korkmaz": "Eski \u00f6\u011frencisi; okulu b\u0131rakt\u0131\u011f\u0131na \u00fcz\u00fcl\u00fcr."
+    },
+    "bilinmeyene": "\u015f\u00fcpheci"
+  },
   "wake_up_hour": 6,
   "voice": [
     "\u015e\u00f6yle d\u00fc\u015f\u00fcnelim: \u00f6nce neden, sonra nas\u0131l.",

@@ -103,6 +103,22 @@
     "rent_per_day": 100
   },
   "money": 650,
+  "soul_parts": {
+    "gecmis": "Do\u011fu'da bir k\u00f6yde, tand\u0131r ba\u015f\u0131nda b\u00fcy\u00fcd\u00fc. On y\u0131l \u00f6nce i\u015f aramaya \u00e7\u0131kt\u0131, G\u00fcl Lokanta'da bir hafta deneme i\u00e7in kald\u0131, sonra hi\u00e7 gitmedi.",
+    "degerler": "Lezzet, sab\u0131r, mutfa\u011f\u0131n d\u00fczeni. Yeme\u011fe acele edilmez.",
+    "korkular": "Ba\u011f\u0131r\u0131lmak; sinirli bir m\u00fc\u015fterinin \u015fik\u00e2yeti; memleketini bir daha g\u00f6rememek.",
+    "arzular": "Kendi ad\u0131n\u0131 ta\u015f\u0131yan k\u00fc\u00e7\u00fck bir kebap\u00e7\u0131; annesini bir kez kasabaya getirip yeme\u011fini yedirmek.",
+    "konusma": "Yumu\u015fak, yar\u0131m c\u00fcmleler; '\u015eey', 'Yani', 'San\u0131r\u0131m' der. Mutfak d\u0131\u015f\u0131nda az konu\u015fur.",
+    "aliskanliklar": "Tuzu \u00f6l\u00e7meden avucuyla atar; kapan\u0131\u015ftan sonra mutfakta yaln\u0131z yeni tarif dener.",
+    "sirlar": "Gece denedi\u011fi tarifleri kimseye tatt\u0131rm\u0131yor; be\u011fenilmezse ne yapaca\u011f\u0131n\u0131 bilmiyor.",
+    "inanc": "Annesinin dualar\u0131yla b\u00fcy\u00fcd\u00fc; mutfa\u011fa girerken i\u00e7inden besmele \u00e7eker, r\u00fcyalar\u0131n\u0131 ciddiye al\u0131r.",
+    "insanlar": {
+      "Fatma Arslan": "Patronu; sesinden \u00e7ekinir ama ona minnettard\u0131r.",
+      "Hatice Ko\u00e7": "Vardiya arkada\u015f\u0131; ne\u015fesinden g\u00fc\u00e7 al\u0131r.",
+      "Hasan Y\u0131lmaz": "Ekme\u011fine hayran oldu\u011fu usta."
+    },
+    "bilinmeyene": "\u00fcrkek"
+  },
   "wake_up_hour": 7,
   "voice": [
     "\u015eey, bir tutam az olabilir belki.",

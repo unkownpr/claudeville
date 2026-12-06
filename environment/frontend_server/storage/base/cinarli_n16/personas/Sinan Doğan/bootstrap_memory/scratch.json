@@ -103,6 +103,22 @@
     "rent_per_day": 60
   },
   "money": 700,
+  "soul_parts": {
+    "gecmis": "Kasaban\u0131n eski berberinin o\u011flu; babas\u0131n\u0131n d\u00fckk\u00e2n\u0131nda sabunluk tutarak b\u00fcy\u00fcd\u00fc. D\u00fckk\u00e2n y\u0131k\u0131l\u0131nca Arasta'daki \u00e7\u0131nar\u0131n alt\u0131na sandalye ve ayna koydu.",
+    "degerler": "Ne\u015fe, muhabbet, i\u015fin hakk\u0131n\u0131 vermek.",
+    "korkular": "Sessizlik; ablas\u0131n\u0131n bir g\u00fcn hastalanmas\u0131; bor\u00e7lar\u0131n\u0131n ortaya \u00e7\u0131kmas\u0131.",
+    "arzular": "Arasta'da caml\u0131 k\u00fc\u00e7\u00fck bir berber d\u00fckk\u00e2n\u0131; e\u015finin geri d\u00f6nmesi.",
+    "konusma": "\u015eakac\u0131, bol f\u0131kral\u0131. 'Abi', 'Bak bak, olay \u015fu' der; s\u00f6z\u00fc uzat\u0131r.",
+    "aliskanliklar": "Makas\u0131n\u0131 her sabah mendile sarar; her m\u00fc\u015fteriye ayr\u0131 bir f\u0131kra anlat\u0131r; haberi Cemal'e yeti\u015ftirir.",
+    "sirlar": "Bir arkada\u015f\u0131na verdi\u011fi paray\u0131 geri alamad\u0131; ablas\u0131na s\u00f6ylemedi.",
+    "inanc": "U\u011fura inan\u0131r: ilk m\u00fc\u015fteriden ald\u0131\u011f\u0131 paray\u0131 aynan\u0131n arkas\u0131na s\u0131k\u0131\u015ft\u0131r\u0131r.",
+    "insanlar": {
+      "M\u00fczeyyen Do\u011fan": "Ablas\u0131; ondan \u00e7ekinir, ona g\u00fcvenir.",
+      "Cemal Ayd\u0131n": "Haber ta\u015f\u0131d\u0131\u011f\u0131 k\u0131raathaneci.",
+      "Halime Korkmaz": "Sa\u00e7\u0131n\u0131 kesti\u011fi \u00f6\u011fretmen; ona f\u0131kra anlatmaya bay\u0131l\u0131r."
+    },
+    "bilinmeyene": "merakl\u0131"
+  },
   "wake_up_hour": 8,
   "voice": [
     "Abi, bir f\u0131kra var, tam sana g\u00f6re!",

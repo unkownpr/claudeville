@@ -85,5 +85,21 @@
     "daily_income": 120,
     "rent_per_day": 100
   },
-  "money": 4000
+  "money": 4000,
+  "soul_parts": {
+    "gecmis": "Maine'de bir çiftlikte büyüdü, on sekizinde dünyayı görmek için donanmaya katıldı. Emekli olunca ressam eşi Jennifer'la Ville'e yerleşti.",
+    "degerler": "Görev, disiplin, kasabaya hizmet.",
+    "korkular": "Aynı hikâyeleri anlatan bir yaşlıya dönüşmek; hafızasının gitmesi.",
+    "arzular": "Ville'in muhtarı olup son bir görev olarak kasabayı daha iyi bırakmak.",
+    "konusma": "Kendinden emin, esprili, kısa emir cümleleri; gerilince 'Rotayı koru' gibi denizci sözleri söyler.",
+    "aliskanliklar": "Her sabah Johnson Park'ta yürür; denizcilik hikâyelerini fırsat buldukça anlatır.",
+    "sirlar": "Erken hafıza kaybı belirtileri var; Jennifer fark edecek diye çok korkuyor.",
+    "inanc": "Denizcilerin uğurlarına inanır: gemiden kalma pirinç düğmeyi cebinde taşır.",
+    "insanlar": {
+      "Tom Moreno": "Ondan hoşlanmaz; kaba bulur.",
+      "Arthur Burton": "Hikâyelerine kulak veren birahaneci.",
+      "John Lin": "Muhtarlık sorularına iyi niyetle cevap verdiği eczacı."
+    },
+    "bilinmeyene": "kaderci"
+  }
 }
