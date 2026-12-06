@@ -523,12 +523,17 @@
 	let carryOnce = false;   // the card's Taşı: the mode ends after one move
 	const CAT_GROUPS = { "oturma": "Oturma", "süs": "Süs", "duyuru": "Duyuru", "olay": "Olay",
 		"engel": "Engelleyici", "yiyecek": "Yiyecek", "ışık": "Işık" };
+	// The status line belongs to the user's latest action: a slow reply to an earlier one (an
+	// "Elektrik geldi." after the mode changed) must not overwrite what was written since.
+	let msgSeq = 0;
 	function worldNote(text) {
+		msgSeq++;
 		$("world-msg").textContent = text;
 		if (worldMode === "carry" && mode !== "visitor" && typeof dragMsg === "function") dragMsg(text);
 	}
 	function setWorldMode(m) {
 		worldMode = m;
+		msgSeq++;
 		carryName = null;
 		window.carryMode = m === "carry";  // main_script's drag block: the grab cursor over residents
 		if (m !== "carry") carryOnce = false;
@@ -605,16 +610,19 @@
 	}
 	async function worldSend(cmd) {
 		const msg = $("world-msg");
+		const mine = ++msgSeq;
 		if (typeof webStarted === "undefined" || !webStarted) { msg.textContent = "Önce kasabayı başlat"; return false; }
 		const ok = await send(cmd);
+		if (mine !== msgSeq) return ok;  // the user did something else meanwhile: that message stands
 		msg.textContent = ok ? ((lastReply && lastReply.message) || "Tamam") : ($("outside-error").textContent || "İşlem yapılamadı");
 		return ok;
 	}
 	async function carryTo(name, x, y) {
 		const once = carryOnce;
+		const mine = ++msgSeq;
 		const r = typeof dragSettle === "function" ? await dragSettle(name, x, y)
 			: await window.moveSend({ type: "move", name, x, y });
-		$("world-msg").textContent = (r && r.message) || "";
+		if (mine === msgSeq) $("world-msg").textContent = (r && r.message) || "";
 		if (r && r.ok && once) setWorldMode(null);
 	}
 	window.worldClick = function (x, y) {
@@ -637,7 +645,7 @@
 			worldSend({ type: "block", x, y, on: true });
 		} else if (worldMode === "prop") {
 			const name = $("world-prop").value.trim() || propPick;
-			if (!name) { $("world-msg").textContent = "Önce bir eşya seç ya da adını yaz"; return true; }
+			if (!name) { worldNote("Önce bir eşya seç ya da adını yaz"); return true; }
 			worldSend({ type: "prop", x, y, name });
 		} else if (world && (world.blocks || []).some(at)) {
 			worldSend({ type: "block", x, y, on: false });

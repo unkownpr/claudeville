@@ -4,7 +4,7 @@
 {% block content %}
 <main class="ayarlar">
   <header class="ay-head">
-    <a class="pp-btn" href="{% url 'home' %}">← Kasabaya dön</a>
+    <a class="pp-btn small ay-back" href="{% url 'home' %}">← Kasabaya dön</a>
     <h1>Ayarlar</h1>
   </header>
 
@@ -26,12 +26,12 @@
     <h3>Profiller</h3>
     <ul id="ay-profile-list" class="ay-list"></ul>
     <div class="ay-form">
-      <input id="ay-pf-name" type="text" maxlength="40" placeholder="Ad (ör. opencode)" aria-label="Profil adı" autocomplete="off" spellcheck="false">
-      <select id="ay-pf-kind" aria-label="Profil türü"><option value="openai" selected>OpenAI uyumlu</option><option value="claude">Claude</option></select>
-      <input id="ay-pf-base-url" type="text" maxlength="200" placeholder="Adres (https://…/v1)" aria-label="Sunucu adresi" autocomplete="off" spellcheck="false">
-      <input id="ay-pf-model" type="text" maxlength="120" placeholder="Model adı" aria-label="Model adı" autocomplete="off" spellcheck="false">
-      <input id="ay-pf-key-env" type="text" maxlength="64" placeholder="Anahtar adı (ör. OPENCODE_API_KEY)" aria-label="Anahtar adı" autocomplete="off" spellcheck="false">
-      <button id="ay-pf-add" type="button" class="pp-btn">Profil ekle</button>
+      <label class="ay-field" for="ay-pf-name"><span>Ad</span><input id="ay-pf-name" type="text" maxlength="40" placeholder="ör. opencode" autocomplete="off" spellcheck="false"></label>
+      <label class="ay-field" for="ay-pf-kind"><span>Tür</span><select id="ay-pf-kind"><option value="openai" selected>OpenAI uyumlu</option><option value="claude">Claude</option></select></label>
+      <label class="ay-field" for="ay-pf-base-url"><span>Sunucu adresi</span><input id="ay-pf-base-url" type="text" maxlength="200" placeholder="https://…/v1" autocomplete="off" spellcheck="false"></label>
+      <label class="ay-field" for="ay-pf-model"><span>Model adı</span><input id="ay-pf-model" type="text" maxlength="120" placeholder="ör. glm-5.3" autocomplete="off" spellcheck="false"></label>
+      <label class="ay-field" for="ay-pf-key-env"><span>Anahtar adı</span><input id="ay-pf-key-env" type="text" maxlength="64" placeholder="ör. OPENCODE_API_KEY" autocomplete="off" spellcheck="false"></label>
+      <button id="ay-pf-add" type="button" class="pp-btn primary ay-submit">Profil ekle</button>
     </div>
     <p id="ay-pf-msg" class="ay-msg" role="status"></p>
     <h3>Sakin başına model</h3>
@@ -40,12 +40,13 @@
 
   <section id="ay-voice" class="ay-sec" aria-labelledby="ay-voice-h">
     <h2 id="ay-voice-h">Ses</h2>
+    <p class="ay-hint">Sakinler haritaya yaklaşınca ElevenLabs ile konuşur; anahtar aşağıdaki Anahtarlar bölümünde girilir.</p>
     <p id="ay-voice-state" class="ay-msg" role="status">Yükleniyor…</p>
     <label class="ay-row" for="ay-voice-on"><span>Sakinlerin sesi</span><input id="ay-voice-on" type="checkbox"></label>
     <label class="ay-row" for="ay-voice-budget"><span>Karakter bütçesi (koşu başına)</span><input id="ay-voice-budget" type="number" min="0" max="500000" step="1000" value="20000"></label>
     <h3>Sakin başına ses</h3>
     <div id="ay-voice-list" class="ay-list"></div>
-    <button id="ay-voice-save" type="button" class="pp-btn">Ses ayarlarını kaydet</button>
+    <button id="ay-voice-save" type="button" class="pp-btn primary ay-submit">Ses ayarlarını kaydet</button>
     <p id="ay-voice-msg" class="ay-msg" role="status"></p>
   </section>
 
@@ -54,9 +55,9 @@
     <p class="ay-hint">Değer yalnız bu makinedeki yerel bir dosyaya yazılır; ekranda ve kayıtlarda yalnız son 4 karakteri görünür. Makineyi paylaşıyorsan ortam değişkeni kullan.</p>
     <ul id="ay-key-list" class="ay-list"></ul>
     <form id="ay-key-form" class="ay-form" autocomplete="off">
-      <input id="ay-key-name" type="text" maxlength="64" placeholder="Ad (ör. ELEVENLABS_API_KEY)" aria-label="Anahtar adı" autocomplete="off" spellcheck="false">
-      <input id="ay-key-value" type="password" maxlength="512" placeholder="Değer" aria-label="Anahtar değeri" autocomplete="new-password" spellcheck="false">
-      <button id="ay-key-save" type="submit" class="pp-btn primary">Kaydet</button>
+      <label class="ay-field" for="ay-key-name"><span>Ad</span><input id="ay-key-name" type="text" maxlength="64" placeholder="ör. ELEVENLABS_API_KEY" autocomplete="off" spellcheck="false"></label>
+      <label class="ay-field" for="ay-key-value"><span>Değer</span><input id="ay-key-value" type="password" maxlength="512" placeholder="yalnız bu makineye yazılır" autocomplete="new-password" spellcheck="false"></label>
+      <button id="ay-key-save" type="submit" class="pp-btn primary ay-submit">Kaydet</button>
     </form>
     <p id="ay-key-msg" class="ay-msg" role="status"></p>
   </section>
@@ -67,6 +68,7 @@
 	const AY_STATUS_URL = "{% url 'api_status' %}", AY_SECRETS_URL = "{% url 'api_secrets' %}";
 	const AY_VOICES_URL = "{% url 'api_voice_voices' %}", AY_VOICE_SETTINGS_URL = "{% url 'api_voice_settings' %}";
 	const AY_LLM_KEY = "claudeville.llm", AY_PROFILES_KEY = "claudeville.llm.profiles";
+	const AY_VOICE_ONLY = ["ELEVENLABS_API_KEY"];
 	const AY_VOICE_KEY = "claudeville.voice", AY_VOICE_ON_KEY = "claudeville.voice.on";
 	const ayEl = id => document.getElementById(id);
 	const ayJson = key => { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch (err) { return null; } };
@@ -74,6 +76,12 @@
 	function ayPost(url, method, body) {
 		return fetch(url, { method: method, headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
 			body: JSON.stringify(body) });
+	}
+	// a visible result line: data-state "ok" (green) or "err" (red)
+	function ayNote(id, text, ok) {
+		const el = ayEl(id);
+		el.textContent = text;
+		el.setAttribute("data-state", !text ? "" : ok ? "ok" : "err");
 	}
 	function ayRow(parent, text, ...buttons) {
 		const li = document.createElement("li");
@@ -86,7 +94,7 @@
 	}
 	function ayButton(label, onClick) {
 		const b = document.createElement("button");
-		b.type = "button"; b.className = "pp-btn"; b.textContent = label;
+		b.type = "button"; b.className = "pp-btn small ay-btn"; b.textContent = label;
 		b.addEventListener("click", onClick);
 		return b;
 	}
@@ -110,10 +118,10 @@
 		try {
 			const r = await ayPost(AY_SECRETS_URL, method, body);
 			const data = await r.json();
-			msg.textContent = r.ok ? okText : (data.message || "Kaydedilemedi.");
+			ayNote("ay-key-msg", r.ok ? okText : (data.message || "Kaydedilemedi."), r.ok);
 			if (r.ok) keysRender(data.keys || []);
 		} catch (err) {
-			msg.textContent = "Sunucuya ulaşılamadı.";
+			ayNote("ay-key-msg", "Sunucuya ulaşılamadı.", false);
 		}
 		return msg.textContent === okText;
 	}
@@ -174,7 +182,7 @@
 			const r = await ayPost(AY_VOICE_SETTINGS_URL, "POST", cfg);
 			if (!r.ok) text = (await r.json()).message || "Sunucu ayarı kabul etmedi.";
 		} catch (err) { text = "Kaydedildi; sunucuya ulaşılamadı, kasabaya dönünce uygulanır."; }
-		ayEl("ay-voice-msg").textContent = text;
+		ayNote("ay-voice-msg", text, text === "Kaydedildi.");
 	}
 	ayEl("ay-voice-save").addEventListener("click", voiceSave);
 	// ---- end voice
@@ -232,16 +240,20 @@
 		modelsRender(residents);
 		ayEl("ay-pf-add").onclick = () => {
 			const name = ayEl("ay-pf-name").value.trim(), model = ayEl("ay-pf-model").value.trim();
-			if (!name || name.toLowerCase() === "genel" || !model) { ayEl("ay-pf-msg").textContent = "Profil için ad (genel olmayan) ve model adı gerekli."; return; }
+			if (!name || name.toLowerCase() === "genel" || !model) { ayNote("ay-pf-msg", "Profil için ad (genel olmayan) ve model adı gerekli.", false); return; }
 			const p = { name: name, kind: ayEl("ay-pf-kind").value, model: model };
 			if (p.kind === "openai") {
 				p.base_url = ayEl("ay-pf-base-url").value.trim();
 				const env = ayEl("ay-pf-key-env").value.trim();
+				if (AY_VOICE_ONLY.includes(env)) {  // the server refuses it too (reverie.check_profile)
+					ayNote("ay-pf-msg", env + " yalnız ses için ayrılmış; profile başka bir anahtar adı ver (ör. OPENCODE_API_KEY).", false);
+					return;
+				}
 				if (env) p.key_env = env;
 			}
 			const i = ayProfiles.findIndex(q => q.name === name);
 			if (i >= 0) ayProfiles[i] = p; else ayProfiles.push(p);
-			ayEl("ay-pf-msg").textContent = "";
+			ayNote("ay-pf-msg", "Profil kaydedildi: " + name, true);
 			modelsSaveProfiles(); modelsRender(residents);
 		};
 	}

@@ -40,6 +40,8 @@ BACKOFF = 1.0
 CONCURRENCY = 2
 LINES_KEPT = 2000
 VOICES_TTL = 600.0
+VOICES_FAIL_TTL = 300.0  # a failed voice list is not asked for again for this long
+STRIPES = 16
 # Doc-verified premade voices (Rachel, George): used when the voice list cannot be fetched
 FALLBACK = {"female": "21m00Tcm4TlvDq8ikWAM", "male": "JBFqnCBsd6RMkjVDRZzb"}
 VOICE_ID_RE = re.compile(r"[A-Za-z0-9]{10,40}")
@@ -106,6 +108,9 @@ class Voice:
     def __init__(self):
         self.lock = threading.Lock()
         self.sem = threading.BoundedSemaphore(CONCURRENCY)
+        # one production per cache file at a time: a second request for the same line waits and then
+        # finds the file (ponytail: 16 stripes by hash; two different lines may share one, they only wait)
+        self.stripes = [threading.Lock() for _ in range(STRIPES)]
         # the owner's choices outlive a run: the page sets them, a new run keeps them
         self.budget = _budget_default()
         self.choice: dict[str, str] = {}  # resident -> voice id picked on the page
@@ -119,6 +124,7 @@ class Voice:
             self.seen: dict[str, str] = {}      # resident -> newest thought node already voiced
             self.spent = 0
             self.voices_cache: tuple[float, list[dict]] | None = None
+            self.voices_failed_at: float | None = None
             if self.dir:
                 try:
                     self.spent = max(0, int(json.loads((self.dir / "ledger.json").read_text("utf-8"))["spent"]))
@@ -225,11 +231,22 @@ class Voice:
         with self.lock:
             if self.voices_cache and time.monotonic() - self.voices_cache[0] < VOICES_TTL:
                 return self.voices_cache[1]
+            if self.voices_failed_at is not None and time.monotonic() - self.voices_failed_at < VOICES_FAIL_TTL:
+                return []
+        if not self.sem.acquire(timeout=TIMEOUT):  # the list call counts against the concurrency limit too
+            return []  # busy, not a failure: no negative cache
+        failed = False
         try:
             status, raw = self._call("GET", "/v1/voices", None, key)
             items = json.loads(raw.decode("utf-8", "replace")).get("voices", []) if status == 200 else []
+            failed = status != 200
         except (OSError, ValueError, AttributeError):
-            items = []
+            items, failed = [], True
+        finally:
+            self.sem.release()
+        if failed:
+            with self.lock:
+                self.voices_failed_at = time.monotonic()
         out = []
         for v in items if isinstance(items, list) else []:
             if not isinstance(v, dict) or not VOICE_ID_RE.fullmatch(str(v.get("voice_id", ""))):
@@ -241,6 +258,7 @@ class Voice:
         if out:
             with self.lock:
                 self.voices_cache = (time.monotonic(), out)
+                self.voices_failed_at = None
         return out
 
     def voice_for(self, name: str) -> str:
@@ -272,6 +290,12 @@ class Voice:
         text = rec[1]
         voice_id, model = self.voice_for(speaker), _model()
         cache = run / (hashlib.sha256(f"{voice_id}|{model}|{text}".encode()).hexdigest()[:32] + ".mp3")
+        with self.stripes[int(cache.name[:4], 16) % STRIPES]:
+            return self._produce(cache, text, voice_id, model, key)
+
+    def _produce(self, cache: Path, text: str, voice_id: str, model: str, key: str) -> tuple[int, bytes | dict]:
+        """Cache hit, or one paid call; the caller holds the line's stripe, so a parallel request
+        for the same line finds the file here instead of paying twice."""
         try:
             return 200, cache.read_bytes()
         except OSError:

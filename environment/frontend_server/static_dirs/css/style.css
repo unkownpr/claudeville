@@ -1741,7 +1741,7 @@ body.video-mode .start-hero {
 
 .pp-cat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
 }
 
@@ -1758,6 +1758,60 @@ body.video-mode .start-hero {
 .pp-cat-icon {
   flex: none;
   font-size: 1.25em;
+}
+
+#pane-world .pp-cat-item > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* the picked thing stands out: white ring and a tick, not only a colour */
+#pane-world .pp-cat-item[aria-pressed="true"] {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+  font-weight: 700;
+}
+
+#pane-world .pp-cat-item[aria-pressed="true"]::after {
+  content: "\2713";
+  margin-left: auto;
+}
+
+/* Dünya tab: the card takes most of the screen height (between the bar and the strip), a wider
+   body for a 3-column catalog; only the catalog scrolls, the mode and action buttons stay in
+   view. :has() needs no script: the card is "Dünya" while its pane is shown. */
+.side-card:has(#pane-world:not([hidden])) {
+  width: min(420px, calc(100vw - 2 * var(--ui-gap)));
+  max-height: calc(100vh - var(--bar-h) - var(--strip-h) - 2 * var(--ui-gap) - 16px);
+  max-height: calc(100dvh - var(--bar-h) - var(--strip-h) - 2 * var(--ui-gap) - 16px);
+}
+
+#world-catalog {
+  flex: 0 1 auto;
+  min-height: 120px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Hava and Sıcaklık side by side, the apply button under both: saves a row on a phone */
+#pane-world .pp-weather {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+#pane-world .pp-weather > .pp-btn {
+  grid-column: 1 / -1;
+}
+
+#world-catalog[hidden] {
+  display: none;
+}
+
+#pane-world .pp-acts .pp-btn {
+  flex: 1 1 0;
 }
 
 /* the person card's Taşı: carry the selected resident */
@@ -1795,13 +1849,48 @@ body.video-mode .start-hero {
   margin-left: 6px;
 }
 
-/* ---- Ayarlar page (/ayarlar): models, voice, keys ---- */
-.ayarlar { max-width: 720px; margin: 0 auto; padding: 16px; color: #eee; overflow-y: auto; height: 100vh; box-sizing: border-box; }
+/* ---- Ayarlar page (/ayarlar): models, voice, keys. Dark like the town page; labelled fields on a
+   grid, small buttons at the row's right, a visible result line, one column on a phone ---- */
+.ayarlar { max-width: 720px; margin: 0 auto; padding: 16px; color: #eee; overflow-y: auto; height: 100vh; box-sizing: border-box; line-height: 1.45; }
+.ayarlar *, .ayarlar *::before, .ayarlar *::after { box-sizing: border-box; }
 .ayarlar .ay-head { display: flex; align-items: center; gap: 16px; }
-.ayarlar .ay-sec { background: rgba(255, 255, 255, 0.06); border-radius: 8px; padding: 12px 16px; margin: 16px 0; }
-.ayarlar h2, .ayarlar h3 { margin: 8px 0; }
-.ayarlar .ay-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 6px 0; }
+.ayarlar h1 { margin: 0; font-size: 1.6em; }
+.ayarlar .ay-back { flex: none; background: rgba(255, 255, 255, 0.1); text-decoration: none; padding: 6px 12px; }
+.ayarlar .ay-sec { background: rgba(255, 255, 255, 0.06); border-radius: 10px; padding: 14px 18px 16px; margin: 16px 0; }
+.ayarlar h2 { margin: 0 0 6px; font-size: 1.25em; }
+.ayarlar h3 { margin: 18px 0 6px; font-size: 1em; opacity: 0.9; }
+.ayarlar input:not([type=checkbox]), .ayarlar select {
+  width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px;
+  background: #1a1a30; color: #eee; font: inherit; color-scheme: dark;
+}
+.ayarlar input::placeholder { color: rgba(255, 255, 255, 0.4); }
+.ayarlar input[type=checkbox] { width: 20px; height: 20px; accent-color: #4CAF50; }
+.ayarlar input:focus-visible, .ayarlar select:focus-visible, .ayarlar input[type=checkbox]:focus-visible,
+.ayarlar .pp-btn:focus-visible { outline: 2px solid #7dd87d; outline-offset: 2px; }
+.ayarlar .ay-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 260px); align-items: center; gap: 12px; margin: 8px 0; }
+.ayarlar .ay-row:has(input[type=checkbox]) { grid-template-columns: minmax(0, 1fr) auto; }
+.ayarlar .ay-row[hidden], .ayarlar [hidden] { display: none; }
 .ayarlar .ay-list { list-style: none; padding: 0; margin: 6px 0; }
-.ayarlar .ay-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0; }
-.ayarlar .ay-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
-.ayarlar .ay-hint, .ayarlar .ay-msg { opacity: 0.75; font-size: 0.9em; }
+.ayarlar .ay-list li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 260px); align-items: center; gap: 12px; margin: 0; padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.ayarlar #ay-key-list li, .ayarlar #ay-profile-list li { display: flex; justify-content: space-between; }
+.ayarlar #ay-key-list li > span, .ayarlar #ay-profile-list li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ayarlar .ay-btn { flex: none; width: auto; min-height: 30px; margin-left: 6px; padding: 4px 12px; }
+.ayarlar .ay-btn:first-of-type { margin-left: 0; }
+.ayarlar .ay-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin: 10px 0; }
+.ayarlar .ay-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; }
+.ayarlar .ay-field > span { opacity: 0.8; }
+.ayarlar .ay-submit { grid-column: 1 / -1; width: auto; justify-self: end; min-width: 140px; }
+.ayarlar #ay-voice-save { margin-top: 10px; }
+.ayarlar .ay-hint { opacity: 0.75; font-size: 0.9em; margin: 4px 0 8px; }
+.ayarlar .ay-msg { opacity: 0.85; font-size: 0.9em; min-height: 1.4em; margin: 6px 0 0; }
+.ayarlar .ay-msg[data-state="ok"] { color: #8be28b; opacity: 1; }
+.ayarlar .ay-msg[data-state="err"] { color: #ff9b94; opacity: 1; }
+@media (max-width: 600px) {
+  .ayarlar { padding: 10px; }
+  .ayarlar .ay-sec { padding: 12px; }
+  .ayarlar .ay-row, .ayarlar .ay-list li, .ayarlar .ay-form { grid-template-columns: 1fr; }
+  .ayarlar .ay-row:has(input[type=checkbox]) { grid-template-columns: minmax(0, 1fr) auto; }
+  .ayarlar #ay-key-list li, .ayarlar #ay-profile-list li { flex-wrap: wrap; }
+  .ayarlar .ay-submit { justify-self: stretch; }
+  .ayarlar .ay-btn { min-height: 40px; }
+}

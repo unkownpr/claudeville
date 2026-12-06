@@ -374,6 +374,9 @@ def check_profile(raw) -> tuple[dict, str | None]:
     elif type(key_env) is not str or not KEY_ENV_RE.fullmatch(key_env):
         return {}, (f"{name}: anahtar değişkeni bir ortam değişkeni ADI olmalı (ör. OPENCODE_API_KEY, "
                     "_API_KEY/_KEY/_TOKEN ile biter); anahtarın kendisi buraya yazılmaz.")
+    if key_env in secrets_store.VOICE_ONLY:
+        return {}, (f"{name}: {key_env} yalnız ses için ayrılmış; bir model profiline başka bir anahtar adı ver "
+                    "(ör. OPENCODE_API_KEY).")
     if kind == "claude" and key_env:
         return {}, f"{name}: Claude profilinde anahtar değişkeni olmaz."
     return {"name": name, "kind": kind, "model": model, "base_url": base_url if kind == "openai" else None,

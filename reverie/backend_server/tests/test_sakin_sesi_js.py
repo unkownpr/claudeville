@@ -387,6 +387,12 @@ const dom = () => JSON.stringify(Object.values(els).map(e => e.textContent + "|"
   els["ay-pf-key-env"].value = "OPENCODE_API_KEY";
   els["ay-pf-add"].onclick();
   out.profiles = JSON.parse(store.get("claudeville.llm.profiles"));
+  out.pf_ok = [els["ay-pf-msg"].textContent, els["ay-pf-msg"].attrs["data-state"]];
+  // the voice key must not become a model profile's key variable
+  els["ay-pf-name"].value = "tuzak"; els["ay-pf-key-env"].value = "ELEVENLABS_API_KEY";
+  els["ay-pf-add"].onclick();
+  out.pf_refused = [els["ay-pf-msg"].textContent, els["ay-pf-msg"].attrs["data-state"],
+    JSON.parse(store.get("claudeville.llm.profiles")).profiles.map(p => p.name)];
   console.log(JSON.stringify(out));
 })();
 """
@@ -415,6 +421,9 @@ class AyarlarScriptRunTest(unittest.TestCase):
         self.assertFalse(got["secret_in_storage"])
         self.assertEqual(got["post"], [{"name": "ELEVENLABS_API_KEY", "sent_value": True, "csrf": "TOKEN"}])
         self.assertTrue(got["field_type_is_password"])
+        self.assertEqual(got["pf_ok"], ["Profil kaydedildi: opencode", "ok"])
+        self.assertIn("yalnız ses için ayrılmış", got["pf_refused"][0])
+        self.assertEqual(got["pf_refused"][1:], ["err", ["opencode"]])
         self.assertEqual(got["bad_msg"], "Anahtar adı BÜYÜK_HARF olmalı.")
         self.assertEqual(got["bad_field"], "")
         self.assertFalse(got["secret_in_dom2"])
