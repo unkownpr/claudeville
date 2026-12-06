@@ -379,6 +379,7 @@ class El {
   appendChild(c) { this.children.push(c); return c; }
   replaceChildren() { this.children = []; }
   getAttribute(k) { return this.attrs[k]; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
 }
 function env(saved, status) {
   const els = {};
@@ -423,7 +424,7 @@ const opts = s => s.children.map(o => o.value);
   out.afterGenel = e.sandbox.llmProfilesBody().assignments;
   // a bad add (no model) is refused with a message
   e.els["pf-name"].value = "x"; e.els["pf-add"].fire("click");
-  out.refused = { n: e.sandbox.llmProfilesBody().profiles.length, msgs: e.sandbox.msgs.length };
+  out.refused = { n: e.sandbox.llmProfilesBody().profiles.length, msgs: e.sandbox.msgs.filter(Boolean).length };  // a good add clears ("")
   // the reserved name is refused too
   e.els["pf-name"].value = "genel"; e.els["pf-model"].value = "m"; e.els["pf-add"].fire("click");
   out.reserved = e.sandbox.llmProfilesBody().profiles.length;
@@ -475,7 +476,7 @@ const opts = s => s.children.map(o => o.value);
         self.assertEqual((got["list"], got["options"], got["formCleared"]), (1, ["genel", "opencode"], ""))
         self.assertEqual(got["body"]["assignments"], {"Aylin Demir": "opencode"})
         self.assertEqual(got["saved"]["assignments"], {"Aylin Demir": "opencode"})
-        self.assertEqual((got["label"], got["labelDefault"]), ("opencode · glm-5.3", "genel"))
+        self.assertEqual((got["label"], got["labelDefault"]), ("Model: opencode · glm-5.3", "Model: genel"))
         self.assertEqual(got["afterGenel"], {})
         self.assertEqual(got["refused"], {"n": 1, "msgs": 1})
         self.assertEqual(got["reserved"], 1)

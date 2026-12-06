@@ -284,6 +284,7 @@ instead of the web start gate. Type `run N` to simulate N steps.
 `make replay` plays back a recorded run through the same UI without calling Claude, at
 http://127.0.0.1:8765/simulator_home (stop with `docker rm -f <project>-replay`, where `<project>` is the checkout directory name).
 It needs a recorded run in `environment/frontend_server/storage/runs`; see the `REPLAY_*` variables in the `Makefile`.
+`make sahte` runs a live town on a scripted fake model inside the container (`reverie/dev_fake_llm.py`, no Claude or network) at http://127.0.0.1:8790/simulator_home (stop with `docker rm -f <project>-sahte`).
 
 ## Development
 

@@ -275,7 +275,7 @@ out.e = [api.startFailText(403, {}), api.startFailText(403, { message: "x" }), a
 
     def test_goal_bar_now_and_next(self):
         g = self.got
-        self.assertEqual(g["a_goal"], [False, "40%", "40%"])
+        self.assertEqual(g["a_goal"], [False, "40%", "%40"])  # the bar width, then the Turkish label
         self.assertEqual(g["a_now"], "Şimdi: Çay demliyor")
         self.assertEqual(g["a_next"], [False, "Sırada: 14:00 · Kütüphane"])
         self.assertEqual(g["a_empty"][:2], [True, True])  # no goal, no next: both hidden

@@ -107,16 +107,16 @@
           <span class="sp-label">Modeller</span>
           <ul id="llm-profile-list" class="pf-list"></ul>
           <div id="llm-profile-form" class="pf-form">
-            <input id="pf-name" type="text" maxlength="40" placeholder="Ad (ör. opencode)" autocomplete="off" spellcheck="false">
-            <select id="pf-kind">
+            <input id="pf-name" type="text" maxlength="40" placeholder="Ad (ör. opencode)" aria-label="Profil adı" autocomplete="off" spellcheck="false">
+            <select id="pf-kind" aria-label="Profil türü">
               <option value="openai" selected>OpenAI uyumlu</option>
               <option value="claude">Claude</option>
             </select>
-            <input id="pf-base-url" type="text" maxlength="200" placeholder="Adres (https://…/v1)" autocomplete="off" spellcheck="false">
-            <input id="pf-model" type="text" maxlength="120" placeholder="Model adı" autocomplete="off" spellcheck="false">
-            <input id="pf-ctx" type="number" min="2048" max="262144" step="1024" placeholder="Bağlam (token)">
-            <input id="pf-concurrency" type="number" min="1" max="16" step="1" placeholder="Eşzamanlı çağrı">
-            <input id="pf-key-env" type="text" maxlength="64" placeholder="Anahtar değişkeni adı (ör. OPENCODE_API_KEY)" autocomplete="off" spellcheck="false">
+            <input id="pf-base-url" type="text" maxlength="200" placeholder="Adres (https://…/v1)" aria-label="Sunucu adresi" autocomplete="off" spellcheck="false">
+            <input id="pf-model" type="text" maxlength="120" placeholder="Model adı" aria-label="Model adı" autocomplete="off" spellcheck="false">
+            <input id="pf-ctx" type="number" min="2048" max="262144" step="1024" placeholder="Bağlam (token)" aria-label="Bağlam (token)">
+            <input id="pf-concurrency" type="number" min="1" max="16" step="1" placeholder="Eşzamanlı çağrı" aria-label="Eşzamanlı çağrı">
+            <input id="pf-key-env" type="text" maxlength="64" placeholder="Anahtar değişkeni adı (ör. OPENCODE_API_KEY)" aria-label="Anahtar değişkeni adı" autocomplete="off" spellcheck="false">
             <div class="sp-row">
               <button id="pf-add" type="button" class="pp-btn">Ekle</button>
               <button id="pf-opencode" type="button" class="pp-btn">OpenCode şablonu</button>
@@ -145,7 +145,7 @@
   </div>
   <div id="start-message" class="pp-msg-line"></div>
   <label class="sp-check" for="balloons-on"><input id="balloons-on" type="checkbox" checked> Balonlar</label>
-  <div class="sp-line"><span>Yakınlık</span><span id="zoom-indicator">100%</span></div>
+  <div class="sp-line"><span>Yakınlık</span><span id="zoom-indicator">%100</span></div>
   <button id="video_button" type="button" class="pp-btn video-toggle" title="Video modu (V)"
           aria-label="Video modu" aria-pressed="false">🎬 Video modu <kbd>V</kbd></button>
 </div>
