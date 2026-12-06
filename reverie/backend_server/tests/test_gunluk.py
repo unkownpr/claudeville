@@ -227,8 +227,8 @@ class EntriesTest(unittest.TestCase):
 
 class PersistenceTest(DiaryTestCase):
     def folder(self, with_diary=None):
-        src = BASE / "personas" / "Burak Yıldırım"
-        dst = Path(self.tmp) / "Burak Yıldırım"
+        src = BASE / "personas" / "Buse Yıldırım"
+        dst = Path(self.tmp) / "Buse Yıldırım"
         shutil.copytree(src, dst)
         (dst / "bootstrap_memory" / "diary.json").unlink(missing_ok=True)
         if with_diary is not None:
@@ -236,7 +236,7 @@ class PersistenceTest(DiaryTestCase):
         return str(dst)
 
     def test_save_then_load_keeps_the_entries(self):
-        p = Persona("Burak Yıldırım", self.folder())
+        p = Persona("Buse Yıldırım", self.folder())
         diary.add(p.diary_entries, "2023-02-13", at(22, 0), ENTRY)
         out = Path(self.tmp) / "saved"
         (out / "associative_memory").mkdir(parents=True)
@@ -244,11 +244,11 @@ class PersistenceTest(DiaryTestCase):
         self.assertEqual(json.loads((out / "diary.json").read_text()),
                          [{"date": "2023-02-13", "time": "22:00", "text": ENTRY}])
         shutil.copytree(out, Path(self.tmp) / "again" / "bootstrap_memory")
-        q = Persona("Burak Yıldırım", str(Path(self.tmp) / "again"))
+        q = Persona("Buse Yıldırım", str(Path(self.tmp) / "again"))
         self.assertEqual(q.diary_entries, p.diary_entries)
 
     def test_an_old_save_without_diary_json_loads_an_empty_diary(self):
-        p = Persona("Burak Yıldırım", self.folder())
+        p = Persona("Buse Yıldırım", self.folder())
         self.assertEqual(p.diary_entries, [])
         self.assertEqual(p.scratch.diary_yesterday, "")
 
@@ -261,7 +261,7 @@ class PersistenceTest(DiaryTestCase):
 
     def test_loading_derives_yesterday_from_the_saved_clock(self):
         entries = [{"date": "2023-02-12", "time": "22:00", "text": "dün"}]
-        p = Persona("Burak Yıldırım", self.folder(entries))
+        p = Persona("Buse Yıldırım", self.folder(entries))
         p.scratch.curr_time = at(9, 0)  # 2023-02-13
         self.assertEqual(diary.yesterday_text(p.diary_entries, p.scratch.curr_time), "dün")
 

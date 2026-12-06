@@ -183,7 +183,7 @@ class FallbackDay(Town):
     def test_errand_is_in_the_plan_at_its_shop(self):
         expect = {
             "Recep Şen": "Has Fırın", "Fatma Arslan": "Has Fırın",
-            "Burak Yıldırım": "Şen Bakkal", "Hatice Koç": "Ak Eczane",
+            "Buse Yıldırım": "Şen Bakkal", "Hatice Koç": "Ak Eczane",
             "Nermin Şahin": "Gül Lokanta", "Kadir Öztürk": "Çınaraltı Kıraathane",
             "Müzeyyen Doğan": "Öz Nalbur", "Sinan Doğan": "Has Fırın",
         }
@@ -202,7 +202,7 @@ class FallbackDay(Town):
         self.assertTrue(any("uğray" in t and "Şen Bakkal" in t for t, _ in schedule))
 
     def test_retired_resident_has_a_day(self):
-        _, schedule = self.plan("Halil Korkmaz", WEDNESDAY)
+        _, schedule = self.plan("Halime Korkmaz", WEDNESDAY)
         self.assertTrue(any("Has Fırın" in t for t, _ in schedule))
 
     def test_fallback_is_what_a_failed_plan_sets(self):

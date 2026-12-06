@@ -126,7 +126,7 @@ class HealthFeelingTest(World):
             heart.tick(p)
         self.assertIn("sick@Kemal Aydın", friend._heart["done"])
         self.assertIn("sick@Kemal Aydın", household._heart["done"])
-        self.assertLess(self.mood(friend), before["Burak Yıldırım"])
+        self.assertLess(self.mood(friend), before["Buse Yıldırım"])
         self.assertLess(self.mood(household), before["Zehra Erdem"])
         self.assertNotIn("sick@Kemal Aydın", stranger._heart["done"])
         self.assertEqual(self.mood(stranger), before["Selin Aksoy"])
@@ -137,10 +137,10 @@ class HealthFeelingTest(World):
         ill(sick.scratch, day=sick.scratch.curr_time.date())
         other.scratch.health = None
         for p in (sick, other):
-            p._in_room, p._in_sight = {"Kemal Aydın", "Burak Yıldırım"}, set()
+            p._in_room, p._in_sight = {"Kemal Aydın", "Buse Yıldırım"}, set()
             p.scratch.sightings = []
         reverie = N(curr_time=sick.scratch.curr_time, sim_code="w8e",
-                    personas={"Kemal Aydın": sick, "Burak Yıldırım": other})
+                    personas={"Kemal Aydın": sick, "Buse Yıldırım": other})
         with mock.patch.object(health, "day_roll"):
             health.refresh(reverie)
         self.assertEqual(other.scratch.health_sick_seen, [["Kemal Aydın", True]])
@@ -290,7 +290,7 @@ class HeartBookTest(World):
         self.advance(p, minutes=20)
         heart.tick(p)
         book = persist.dump_state(p.scratch)["heart_book"]
-        q = make_persona("Burak Yıldırım")
+        q = make_persona("Buse Yıldırım")
         persist.load_state(q.scratch, json.loads(json.dumps({"heart_book": book})))
         self.assertEqual(q.scratch.heart_book["day"], p._heart["day"])
         self.assertEqual(q.scratch.heart_book["done"], p._heart["done"])

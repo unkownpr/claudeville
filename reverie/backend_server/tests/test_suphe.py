@@ -19,7 +19,7 @@ from tests.test_persona import make_persona
 
 A, B, C = "Hasan Yılmaz", "Recep Şen", "Zehra Erdem"
 KEMAL = "Cemal Aydın"  # the one gossiped about
-OTHER = "Halil Korkmaz"
+OTHER = "Halime Korkmaz"
 
 
 class FreshMinds(unittest.TestCase):
@@ -93,7 +93,7 @@ class MentionsTest(unittest.TestCase):
         self.assertEqual(m("Cemal'in dükkânı satılıkmış", self.NAMES), [KEMAL])
         self.assertEqual(m("Cemal'e borcu varmış", self.NAMES), [KEMAL])
         self.assertEqual(m("cemale uğradım", self.NAMES), [KEMAL])
-        self.assertEqual(m("CEMAL ile Halil gelmiş", self.NAMES), [KEMAL, OTHER])
+        self.assertEqual(m("CEMAL ile Halime gelmiş", self.NAMES), [KEMAL, OTHER])
         self.assertEqual(m("Ziyaretçiyi gördüm", self.NAMES), ["Ziyaretçi"])
 
     def test_other_words_are_not_names(self):
@@ -171,7 +171,7 @@ class GossipTest(Town):
 
     def test_at_most_two_nodes_per_talk(self):
         lines = [[A, "Cemal dükkânı satıyormuş"], [B, "Hadi canım"],
-                 [A, "Halil'in oğlu gitmiş"], [B, "Eee"],
+                 [A, "Halime'nin oğlu gitmiş"], [B, "Eee"],
                  [A, "Zehra'nın kapısı açıkmış"], [B, "Hmm"]]
         self.server._remember_talk(self.p[B], A, lines)
         self.assertEqual(len(self.heard(B)), 2)

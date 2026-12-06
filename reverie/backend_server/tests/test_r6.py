@@ -38,10 +38,10 @@ FORMS = {
     "Cemal": ("Cemal'e", "Cemal'i", "Cemal'in", "Cemal'de", "Cemal'den"),
     "Zehra": ("Zehra'ya", "Zehra'yı", "Zehra'nın", "Zehra'da", "Zehra'dan"),
     "Osman": ("Osman'a", "Osman'ı", "Osman'ın", "Osman'da", "Osman'dan"),
-    "Halil": ("Halil'e", "Halil'i", "Halil'in", "Halil'de", "Halil'den"),
+    "Halime": ("Halime'ye", "Halime'yi", "Halime'nin", "Halime'de", "Halime'den"),
     "Sinan": ("Sinan'a", "Sinan'ı", "Sinan'ın", "Sinan'da", "Sinan'dan"),
     "Müzeyyen": ("Müzeyyen'e", "Müzeyyen'i", "Müzeyyen'in", "Müzeyyen'de", "Müzeyyen'den"),
-    "Burak": ("Burak'a", "Burak'ı", "Burak'ın", "Burak'ta", "Burak'tan"),
+    "Buse": ("Buse'ye", "Buse'yi", "Buse'nin", "Buse'de", "Buse'den"),
     "Selin": ("Selin'e", "Selin'i", "Selin'in", "Selin'de", "Selin'den"),
 }
 
@@ -254,7 +254,7 @@ class ClosedPlaceTest(Town):
         money.set_tills({"Çınaraltı Kıraathane": "Cemal", "Şen Bakkal": "Recep"})
 
     def guest(self, when, act="tezgâhtan bir kahve alıp içiyor"):
-        g = body("Burak", {}, HOUSE, when, act)
+        g = body("Buse", {}, HOUSE, when, act)
         g.money_time = when - datetime.timedelta(minutes=5)
         return g
 
@@ -273,7 +273,7 @@ class ClosedPlaceTest(Town):
 
     def test_the_door_of_a_shut_coffee_house_stays_shut(self):
         self.see(body("Cemal", HOURS, HOUSE, at(9)))
-        home = body("Burak", {}, HOME, at(15), "evde")
+        home = body("Buse", {}, HOME, at(15), "evde")
         address, text = work.closed_door(home, HOUSE, "Kıraathane'ye gidiyor")
         self.assertEqual(address, HOME)
         self.assertIn("şu an kapalı", text)
@@ -338,7 +338,7 @@ class OneShiftLogicTest(unittest.TestCase):
 # -- 9. no illness without a town ---------------------------------------------------------------
 class NoTownNoIllnessTest(World):
     def refresh(self):
-        a, b = self.person("Burak Yıldırım", shifts=False), self.person("Selin Aksoy", shifts=False)
+        a, b = self.person("Buse Yıldırım", shifts=False), self.person("Selin Aksoy", shifts=False)
         for p in (a, b):
             p._in_room, p._in_sight = set(), set()
             p.scratch.sightings = []
@@ -361,11 +361,11 @@ class SickNeighbourOnceTest(World):
         ill(sick.scratch, day=sick.scratch.curr_time.date())
         other.scratch.health = None
         for p in (sick, other):
-            p._in_room, p._in_sight = {"Kemal Aydın", "Burak Yıldırım"}, set()
+            p._in_room, p._in_sight = {"Kemal Aydın", "Buse Yıldırım"}, set()
             p.scratch.sightings = []
         with mock.patch.object(health, "day_roll"):
             health.refresh(N(curr_time=sick.scratch.curr_time, sim_code="r6",
-                             personas={"Kemal Aydın": sick, "Burak Yıldırım": other}))
+                             personas={"Kemal Aydın": sick, "Buse Yıldırım": other}))
         self.assertEqual(len(other.scratch.sightings), 1)
         self.assertFalse(cs.sight_waiting(other.scratch))
         self.assertEqual(cs._sight_block(other), "")

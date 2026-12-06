@@ -4,15 +4,15 @@
   "retention": 8,
   "curr_time": null,
   "curr_tile": null,
-  "daily_plan_req": "Halil Korkmaz sabah erkenden y\u00fcr\u00fcy\u00fc\u015fe \u00e7\u0131kar, ekme\u011fini al\u0131r, k\u0131raathanede tavla oynar, \u00f6\u011fleden sonra evde okur ve ak\u015fam erken yatar. Bug\u00fcnk\u00fc i\u015f: sabah f\u0131r\u0131ndan ekmek al.",
-  "name": "Halil Korkmaz",
-  "first_name": "Halil",
+  "daily_plan_req": "Halime Korkmaz sabah erkenden y\u00fcr\u00fcy\u00fc\u015fe \u00e7\u0131kar, ekme\u011fini al\u0131r, k\u0131raathanede tavla oynar, \u00f6\u011fleden sonra evde okur ve ak\u015fam erken yatar. Bug\u00fcnk\u00fc i\u015f: sabah f\u0131r\u0131ndan ekmek al.",
+  "name": "Halime Korkmaz",
+  "first_name": "Halime",
   "last_name": "Korkmaz",
   "age": 72,
   "innate": "bilge, a\u011f\u0131rba\u015fl\u0131, n\u00fckteli, nazik",
-  "learned": "Halil Korkmaz, emekli ilkokul \u00f6\u011fretmenidir; otuz sekiz y\u0131l \u00c7\u0131narl\u0131 Okulu'nda ders verdi. Zehra Erdem'in ilk \u00f6\u011fretmenidir. Her sabah Hasan Y\u0131lmaz'\u0131n f\u0131r\u0131n\u0131ndan ekme\u011fini al\u0131r, Cemal Ayd\u0131n'\u0131n k\u0131raathanesinde her g\u00fcn tavla oynar. \u00d6\u011frenci Burak Y\u0131ld\u0131r\u0131m'a kasaban\u0131n tarihini anlat\u0131r, Recep \u015een'den gazete al\u0131r. Torunu Yusuf Korkmaz'la ayn\u0131 evde ya\u015far; \u015feker ila\u00e7lar\u0131n\u0131 eczac\u0131 Nermin \u015eahin'den al\u0131r. Muhtar Osman Erdem eski dostudur.",
-  "currently": "Halil Korkmaz kasaban\u0131n eski foto\u011fraflar\u0131n\u0131 bir alb\u00fcmde topluyor ve her ak\u015fam hat\u0131rlad\u0131\u011f\u0131 isimleri defterine yaz\u0131yor.",
-  "lifestyle": "Halil Korkmaz gece 9.30'da yatar, sabah 5.30'da kalkar, \u00f6\u011fle yeme\u011fini evde yer, ak\u015fam yeme\u011fini 6'da yer.",
+  "learned": "Halime Korkmaz, emekli ilkokul \u00f6\u011fretmenidir; otuz sekiz y\u0131l \u00c7\u0131narl\u0131 Okulu'nda ders verdi. Zehra Erdem'in ilk \u00f6\u011fretmenidir. Her sabah Hasan Y\u0131lmaz'\u0131n f\u0131r\u0131n\u0131ndan ekme\u011fini al\u0131r, Cemal Ayd\u0131n'\u0131n k\u0131raathanesinde her g\u00fcn tavla oynar. \u00d6\u011frenci Buse Y\u0131ld\u0131r\u0131m'a kasaban\u0131n tarihini anlat\u0131r, Recep \u015een'den gazete al\u0131r.",
+  "currently": "Halime Korkmaz kasaban\u0131n eski foto\u011fraflar\u0131n\u0131 bir alb\u00fcmde topluyor ve her ak\u015fam hat\u0131rlad\u0131\u011f\u0131 isimleri defterine yaz\u0131yor.",
+  "lifestyle": "Halime Korkmaz gece 9.30'da yatar, sabah 5.30'da kalkar, \u00f6\u011fle yeme\u011fini evde yer, ak\u015fam yeme\u011fini 6'da yer.",
   "living_area": "\u00c7\u0131narl\u0131:Korkmazlar\u0131n evi:ana yatak odas\u0131",
   "concept_forget": 100,
   "daily_reflection_time": 180,
@@ -39,7 +39,7 @@
   "act_description": null,
   "act_pronunciatio": null,
   "act_event": [
-    "Halil Korkmaz",
+    "Halime Korkmaz",
     null,
     null
   ],
@@ -103,9 +103,9 @@
       "target": 5
     },
     {
-      "text": "Burak'a kasaban\u0131n eski sokak adlar\u0131n\u0131 anlat\u0131p tezine yard\u0131m etmek",
+      "text": "Buse'ye kasaban\u0131n eski sokak adlar\u0131n\u0131 anlat\u0131p tezine yard\u0131m etmek",
       "kind": "talk",
-      "who": "Burak Y\u0131ld\u0131r\u0131m",
+      "who": "Buse Y\u0131ld\u0131r\u0131m",
       "target": 6
     }
   ]

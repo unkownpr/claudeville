@@ -220,7 +220,7 @@ class EffectTest(unittest.TestCase):
 
 class FrequencyTest(unittest.TestCase):
     def count(self, start, days=60, run="f"):
-        names = [A, B, "Cemal Aydın", C, "Halil Korkmaz", "Burak Yıldırım"]
+        names = [A, B, "Cemal Aydın", C, "Halime Korkmaz", "Buse Yıldırım"]
         ages = [54, 48, 58, 34, 72, 20]
         people = [scratch(n, a) for n, a in zip(names, ages)]
         starts = 0

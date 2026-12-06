@@ -36,7 +36,7 @@ class World(FreshMinds):
         places.set_active(places.Registry({"town": "Çınarlı", "sectors": SECTORS}))
         self.addCleanup(places.set_active, saved)
 
-    def person(self, name="Burak Yıldırım", when=None, address=None, temperament=None, shifts=True):
+    def person(self, name="Buse Yıldırım", when=None, address=None, temperament=None, shifts=True):
         p = make_persona(name)
         s = p.scratch
         s.curr_time = when or at(9, 40)
@@ -210,7 +210,7 @@ class DayMixTest(World):
     the rates are assumptions; the caps and the limbic effect are the real code)."""
 
     def test_days_are_mixed_not_grey(self):
-        names = ["Hasan Yılmaz", "Recep Şen", "Burak Yıldırım", "Cemal Aydın", "Halil Korkmaz",
+        names = ["Hasan Yılmaz", "Recep Şen", "Buse Yıldırım", "Cemal Aydın", "Halime Korkmaz",
                  "Zehra Doğan"]
         bad_days = good_days = quiet_days = total = 0
         worst, kinds = {}, {}

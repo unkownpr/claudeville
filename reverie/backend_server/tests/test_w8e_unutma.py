@@ -63,7 +63,7 @@ class RateTest(unittest.TestCase):
 
     def test_the_meticulous_forget_less_and_the_scatterbrained_more(self):
         by_name = {c["name"]: c for c in TOWN["cast"]}
-        tidy, scatty = by_name["Hasan Yılmaz"], by_name["Burak Yıldırım"]  # titiz / dalgın
+        tidy, scatty = by_name["Hasan Yılmaz"], by_name["Buse Yıldırım"]  # titiz / dalgın
         self.assertLess(share(tidy), 0.17)
         self.assertGreater(share(scatty), 0.33)
 

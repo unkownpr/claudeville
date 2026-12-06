@@ -41,7 +41,7 @@ def worst_case(schema) -> int:
     return 0
 
 
-def step_social(line, wants=True, target="Halil Korkmaz"):
+def step_social(line, wants=True, target="Halime Korkmaz"):
     return SocialDecision(wants_to_talk=wants, target=target, conversation_line=line)
 
 
@@ -219,62 +219,62 @@ class TalkGateTest(unittest.TestCase):
         return Persona._speech_gate(p, social)
 
     def test_same_pair_does_not_greet_again_within_the_gap(self):
-        p = fake_resident(chats=[(NOW - datetime.timedelta(minutes=5), "Halil Korkmaz")])
-        social = step_social("Merhaba Halil!")
+        p = fake_resident(chats=[(NOW - datetime.timedelta(minutes=5), "Halime Korkmaz")])
+        social = step_social("Merhaba Halime!")
         self.assertIsNone(self.gate(p, social))
         self.assertIsNone(social.conversation_line)
         self.assertFalse(social.wants_to_talk)
 
     def test_after_the_gap_or_with_another_person_the_talk_may_start(self):
-        old = fake_resident(chats=[(NOW - datetime.timedelta(minutes=30), "Halil Korkmaz")])
-        social = step_social("Merhaba Halil!")
+        old = fake_resident(chats=[(NOW - datetime.timedelta(minutes=30), "Halime Korkmaz")])
+        social = step_social("Merhaba Halime!")
         self.gate(old, social)
-        self.assertEqual(social.conversation_line, "Merhaba Halil!")
+        self.assertEqual(social.conversation_line, "Merhaba Halime!")
         other = fake_resident(chats=[(NOW - datetime.timedelta(minutes=5), "Cemal Aydın")])
-        social = step_social("Merhaba Halil!")
+        social = step_social("Merhaba Halime!")
         self.gate(other, social)
-        self.assertEqual(social.conversation_line, "Merhaba Halil!")
+        self.assertEqual(social.conversation_line, "Merhaba Halime!")
 
     def test_a_resident_without_memory_attributes_is_not_gated(self):
         p = fake_resident()
         del p.a_mem
-        social = step_social("Merhaba Halil!")
+        social = step_social("Merhaba Halime!")
         self.assertIsNone(self.gate(p, social))
-        self.assertEqual(social.conversation_line, "Merhaba Halil!")
+        self.assertEqual(social.conversation_line, "Merhaba Halime!")
 
     def test_a_talk_under_way_is_not_a_new_greeting(self):
-        p = fake_resident(chat=[("Halil Korkmaz", "Selam")], chatting_with="Halil Korkmaz",
-                          chats=[(NOW - datetime.timedelta(minutes=5), "Halil Korkmaz")])
+        p = fake_resident(chat=[("Halime Korkmaz", "Selam")], chatting_with="Halime Korkmaz",
+                          chats=[(NOW - datetime.timedelta(minutes=5), "Halime Korkmaz")])
         social = step_social("Buyur, ne lazım?")
         self.gate(p, social)
         self.assertEqual(social.conversation_line, "Buyur, ne lazım?")
 
     def test_near_copy_of_own_last_lines_ends_the_talk(self):
         chat = [("Hasan Yılmaz", "İçine girelim, sonra öteyine geçelim"),
-                ("Halil Korkmaz", "Olur"),
+                ("Halime Korkmaz", "Olur"),
                 ("Hasan Yılmaz", "Sıcak ekmek hazır")]
-        p = fake_resident(chat=chat, chatting_with="Halil Korkmaz")
+        p = fake_resident(chat=chat, chatting_with="Halime Korkmaz")
         social = step_social("İçine girelim, sonra öteyine geçelim!")
         self.assertEqual(self.gate(p, social), "end")
         self.assertIsNone(social.conversation_line)
 
     def test_a_new_thing_is_said(self):
-        chat = [("Hasan Yılmaz", "İçine girelim"), ("Halil Korkmaz", "Olur")]
-        p = fake_resident(chat=chat, chatting_with="Halil Korkmaz")
+        chat = [("Hasan Yılmaz", "İçine girelim"), ("Halime Korkmaz", "Olur")]
+        p = fake_resident(chat=chat, chatting_with="Halime Korkmaz")
         social = step_social("Çayı ben koyayım, sen otur.")
         self.assertIsNone(self.gate(p, social))
         self.assertEqual(social.conversation_line, "Çayı ben koyayım, sen otur.")
 
     def test_no_second_line_in_a_row(self):
-        chat = [("Halil Korkmaz", "Selam"), ("Hasan Yılmaz", "Buyur")]
-        p = fake_resident(chat=chat, chatting_with="Halil Korkmaz")
+        chat = [("Halime Korkmaz", "Selam"), ("Hasan Yılmaz", "Buyur")]
+        p = fake_resident(chat=chat, chatting_with="Halime Korkmaz")
         social = step_social("Bir şey mi lazım acaba?")
         self.assertIsNone(self.gate(p, social))
         self.assertIsNone(social.conversation_line)
 
     def test_a_goodbye_is_always_let_through(self):
-        chat = [("Halil Korkmaz", "Selam"), ("Hasan Yılmaz", "Buyur")]
-        p = fake_resident(chat=chat, chatting_with="Halil Korkmaz")
+        chat = [("Halime Korkmaz", "Selam"), ("Hasan Yılmaz", "Buyur")]
+        p = fake_resident(chat=chat, chatting_with="Halime Korkmaz")
         social = step_social("Hadi görüşürüz, iyi günler.")
         self.gate(p, social)
         self.assertEqual(social.conversation_line, "Hadi görüşürüz, iyi günler.")
@@ -290,9 +290,9 @@ class ResumeTest(unittest.TestCase):
         p = mock.patch.object(reverie, "fs_storage_runs", self.tmp)
         p.start()
         self.addCleanup(p.stop)
-        rec = {"id": "201d143c", "participants": ["Halil Korkmaz", "Hasan Yılmaz"],
+        rec = {"id": "201d143c", "participants": ["Halime Korkmaz", "Hasan Yılmaz"],
                "started": "2026-12-07 07:25:50", "ended": None,
-               "lines": [{"t": "2026-12-07 07:25:50", "speaker": "Halil Korkmaz", "to": None, "text": "a"},
+               "lines": [{"t": "2026-12-07 07:25:50", "speaker": "Halime Korkmaz", "to": None, "text": "a"},
                          {"t": "2026-12-07 07:26:20", "speaker": "Hasan Yılmaz", "to": None, "text": "b"}]}
         with open(os.path.join(self.tmp, "run", "conversations.jsonl"), "w", encoding="utf-8") as f:
             f.write(json.dumps(rec) + "\n" + json.dumps({**rec, "lines": rec["lines"][:1]}) + "\n")
@@ -314,7 +314,7 @@ class ResumeTest(unittest.TestCase):
     def test_resumed_group_writes_nothing_until_a_new_line(self):
         path = os.path.join(self.tmp, "run", "conversations.jsonl")
         group = reverie.ReverieServer._open_group(self.server, "Hasan Yılmaz")
-        group.merge_lines([["Halil Korkmaz", "a"], ["Hasan Yılmaz", "b"], ["Halil Korkmaz", "c"]],
+        group.merge_lines([["Halime Korkmaz", "a"], ["Hasan Yılmaz", "b"], ["Halime Korkmaz", "c"]],
                           self.server.curr_time)
         size = os.path.getsize(path)
         reverie.ReverieServer._store_group(self.server, group)
