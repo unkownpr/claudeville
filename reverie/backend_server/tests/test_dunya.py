@@ -21,7 +21,9 @@ NOON = datetime.datetime(2026, 12, 7, 12, 0)  # a Monday
 
 
 def open_tile(maze, taken=()):
-    """A street tile with every neighbour walkable and a straight row of 7 around it."""
+    """A street tile of the town with every neighbour walkable and a straight row of 7 around
+    it. Not on the strip round the map that (0, 0) is on: no way leads from it into town."""
+    taken = set(taken) | (maze.region({(0, 0)}) if hasattr(maze, "region") else set())
     for y in range(2, maze.maze_height - 2):
         for x in range(4, maze.maze_width - 4):
             if (x, y) in taken or maze.tiles[y][x]["sector"]:

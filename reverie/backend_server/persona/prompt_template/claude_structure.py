@@ -2022,6 +2022,9 @@ Only set "continuing": false with a new action if you have a compelling reason t
     where = f"{current_sector} > {current_arena}"
     if getattr(scratch, "on_site", True) is False:
         where = f"on the way to {where} (not there yet)"
+    no_way = getattr(scratch, "no_way", None)
+    if no_way:  # _note_no_way: the walk there found no way from here
+        where += f" (buradan {no_way} yerine giden bir yol bulamadın; olduğun yerde bekliyorsun)"
 
     prompt = f"""TIME: {time_str}
 DATE: {date_str}

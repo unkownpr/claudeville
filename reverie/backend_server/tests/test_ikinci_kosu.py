@@ -1,0 +1,139 @@
+"""Run 2 on the local model (2026-12-06, base_cinarli_n6_20261206_211134): what it found.
+1. A resident carried to a tile with no way into town stood there for 700 steps "walking".
+No model call."""
+
+import unittest
+
+import outside
+from maze import Maze
+from persona import persona as persona_mod
+from persona.prompt_template import claude_structure as cs
+from tests.test_dunya import WorldCase, open_tile
+from tests.test_persona import make_persona
+
+STRIP = (18, 66)  # walkable, on the strip round the map: no way into town (run 2, Hasan)
+HASAN_BED = (20, 65)
+HOME = "Çınarlı:Yılmazların evi:ana oda"
+
+
+class TownCase(WorldCase):
+    def setUp(self):
+        super().setUp()
+        self.maze = self.server.maze = Maze("cinarli")
+        self.a, self.b = self.server.personas["A"], self.server.personas["B"]
+        for p in (self.a, self.b):
+            p.scratch.living_area = HOME
+            p.scratch.conversation_group_id = None
+            p.end_talk_action = lambda: None
+            p.scratch.add_new_action = lambda *a: None
+        town = outside._town(self.server)
+        self.here = open_tile(self.maze)
+        self.assertIn(self.here, town)
+        self.server.personas_tile = {"A": self.here, "B": HASAN_BED}
+
+
+class UnreachableTileTest(TownCase):
+    def test_the_strip_is_walkable_but_not_town(self):
+        self.assertTrue(self.maze.walkable(STRIP))
+        self.assertNotIn(STRIP, outside._town(self.server))
+        self.assertIn(HASAN_BED, outside._town(self.server))
+
+    def test_a_resident_is_not_put_down_where_no_way_leads_to_town(self):
+        reply = self.desk.submit({"type": "move", "name": "A", "x": STRIP[0], "y": STRIP[1]})
+        self.assertEqual((reply[0], reply.status, reply[1]), (False, 400, outside.NO_WAY))
+        self.assertEqual(self.server.personas_tile["A"], self.here)
+
+    def test_a_tile_in_town_still_takes_them(self):
+        to = open_tile(self.maze, {self.here})
+        self.assertTrue(self.do(type="move", name="A", x=to[0], y=to[1])[0])
+        self.assertEqual(self.server.personas_tile["A"], to)
+
+    def test_the_town_is_cached_and_renewed_when_a_wall_changes(self):
+        first = outside._town(self.server)
+        self.assertIs(outside._town(self.server), first)
+        self.maze.set_block(self.here, True)
+        self.assertNotIn(self.here, outside._town(self.server))
+        self.maze.set_block(self.here, False)
+        self.assertIn(self.here, outside._town(self.server))
+
+    def test_the_owner_comes_in_on_a_town_tile_with_a_resident_on_the_strip(self):
+        self.server.personas_tile["B"] = STRIP  # stranded before this fix
+        self.assertTrue(self.do(type="enter")[0])
+        self.assertIn(tuple(self.desk.visitor["tile"]), outside._town(self.server))
+
+    def test_a_wall_put_back_that_strands_a_resident_is_refused(self):
+        # a map wall between town and the strip, knocked down: the strip joins the town
+        gate = next((x, y) for y in range(1, self.maze.maze_height - 1)
+                    for x in range(1, self.maze.maze_width - 1)
+                    if not self.maze.walkable((x, y)) and not self.maze.access_tile((x, y))["game_object"]
+                    and any(self.maze.walkable(n) and n in outside._town(self.server)
+                            for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)))
+                    and any(self.maze.walkable(n) and n not in outside._town(self.server)
+                            for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1))))
+        self.assertTrue(self.do(type="break", x=gate[0], y=gate[1])[0])
+        self.assertIn(STRIP, outside._town(self.server))
+        self.assertTrue(self.do(type="move", name="A", x=STRIP[0], y=STRIP[1])[0])
+        reply = self.desk.submit({"type": "break", "x": gate[0], "y": gate[1], "on": False})
+        self.assertEqual((reply[0], reply.status), (False, 400))
+        self.assertIn("kasabadan kopar", reply[1])
+        # nobody out there: the wall goes back
+        self.assertTrue(self.do(type="move", name="A", x=self.here[0], y=self.here[1])[0])
+        self.assertTrue(self.do(type="break", x=gate[0], y=gate[1], on=False)[0])
+        self.assertNotIn(STRIP, outside._town(self.server))
+
+
+class NoWayTest(unittest.TestCase):
+    """1c: on the strip, Hasan's action stayed "koridorda yürüyor @ Çınarlı Okulu:koridor"."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.maze = Maze("cinarli")
+
+    def hasan(self):
+        p = make_persona("Hasan", tile=STRIP)
+        s = p.scratch
+        s.act_address, s.act_description = "Çınarlı:Çınarlı Okulu:koridor:duvar", "koridorda yürüyor"
+        s.act_duration, s.on_site, s.planned_path = 30, False, []
+        return p
+
+    def steps(self, p, n):
+        for _ in range(n):
+            p.scratch.on_site = False  # what _note_place says off the action's room
+            p._note_no_way(self.maze)
+
+    def test_no_way_for_a_minute_is_waiting_here_said_as_it_is(self):
+        p = self.hasan()
+        self.steps(p, persona_mod.NO_WAY_STEPS - 1)
+        self.assertEqual(p.scratch.act_description, "koridorda yürüyor")
+        self.steps(p, 1)
+        s = p.scratch
+        self.assertEqual(s.act_description, "yol bulamıyor, olduğu yerde bekliyor")
+        self.assertEqual(s.act_address, "Çınarlı:sokak")  # where he stands, not the school
+        self.assertEqual((s.act_duration, s.no_way, s.on_site), (persona_mod.NO_WAY_WAIT_MIN, "koridor", True))
+        self.steps(p, persona_mod.NO_WAY_STEPS * 2)  # waiting here is not asked again
+        self.assertEqual(s.act_duration, persona_mod.NO_WAY_WAIT_MIN)
+        self.assertEqual(s.act_address, "Çınarlı:sokak")
+
+    def test_a_walk_on_its_way_is_not_counted(self):
+        p = self.hasan()
+        p.scratch.planned_path = [(19, 66)]
+        self.steps(p, persona_mod.NO_WAY_STEPS * 2)
+        self.assertEqual(p.scratch.act_description, "koridorda yürüyor")
+
+    def test_the_next_decision_is_told_and_the_note_goes_once_he_moves(self):
+        p = self.hasan()
+        self.steps(p, persona_mod.NO_WAY_STEPS)
+        prompt = cs.build_step_prompt(p, [], [], {})
+        self.assertIn("koridor yerine giden bir yol bulamadın; olduğun yerde bekliyorsun", prompt)
+        self.assertIn("CURRENT LOCATION: sokak", prompt)
+        p.scratch.curr_tile = HASAN_BED
+        p._note_no_way(self.maze)
+        self.assertIsNone(p.scratch.no_way)
+
+    def test_a_street_tile_has_the_street_as_its_address(self):
+        self.assertEqual(self.maze.place_address(STRIP), "Çınarlı:sokak")
+        self.assertEqual(self.maze.place_address(HASAN_BED), "Çınarlı:Yılmazların evi:ana oda")
+
+
+if __name__ == "__main__":
+    unittest.main()
