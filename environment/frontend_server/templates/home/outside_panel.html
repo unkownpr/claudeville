@@ -1,5 +1,5 @@
 <!-- The one card (bottom right, above the strip). Two modes, never both:
-     person  = the selected resident: Konuş / Ver / Günlük
+     person  = the selected resident: Konuş / Ver / Günlük / İlişkiler
      visitor = the owner's own actions: Sipariş / Olay / Akış
      The tabs Konuş, Ver, Sipariş, Olay drive the hidden #outside-action select (it keeps the
      values the page posts). Styles: style.css (.side-card). Script: outside_script.html. -->
@@ -14,10 +14,23 @@
   <div class="sc-meta" data-for="person">
     <span id="sel-mood"></span><span class="sep" aria-hidden="true">·</span><span id="sel-money"></span><span id="sel-place" class="sc-place"></span><span id="sel-goal" class="sc-place"></span>
   </div>
+  <div id="sel-vitals" class="sc-vitals" data-for="person">
+    <div id="sel-goal-bar" class="sc-need sc-goalbar" hidden>
+      <span class="sc-need-label">Hedef</span>
+      <span class="sc-bar"><i id="sel-goal-fill" class="sc-fill"></i></span>
+      <span id="sel-goal-pct" class="sc-need-pct"></span>
+    </div>
+    <div id="sel-now" class="sc-line"></div>
+    <div id="sel-next" class="sc-line sc-next" hidden></div>
+    <div id="need-hunger" class="sc-need"><span class="sc-need-label">Açlık</span><span class="sc-bar"><i id="need-hunger-fill" class="sc-fill"></i></span></div>
+    <div id="need-fatigue" class="sc-need"><span class="sc-need-label">Yorgunluk</span><span class="sc-bar"><i id="need-fatigue-fill" class="sc-fill"></i></span></div>
+    <div id="need-bladder" class="sc-need"><span class="sc-need-label">Tuvalet</span><span class="sc-bar"><i id="need-bladder-fill" class="sc-fill"></i></span></div>
+  </div>
   <div id="card-tabs" class="sc-tabs" role="tablist" aria-label="Eylem">
     <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="say" aria-selected="false" tabindex="-1">Konuş</button>
     <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="give" aria-selected="false" tabindex="-1">Ver</button>
     <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="diary" aria-selected="false" tabindex="-1">Günlük</button>
+    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="rel" aria-selected="false" tabindex="-1">İlişkiler</button>
     <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="order" aria-selected="false" tabindex="-1">Sipariş</button>
     <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="event" aria-selected="false" tabindex="-1">Olay</button>
     <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="feed" aria-selected="false" tabindex="-1">Akış</button>
@@ -99,6 +112,10 @@
       <div id="outside-error" role="alert"></div>
       <div id="outside-events" class="pp-events"></div>
     </form>
+    <div id="pane-rel" class="sc-pane" hidden>
+      <div id="rel-list" class="sc-rels"></div>
+      <div id="rel-empty" class="pp-note">Henüz kimseyle arası belli değil</div>
+    </div>
     <div id="pane-diary" class="sc-pane" hidden>
       <div id="diary-msg" class="pp-note"></div>
       <div id="diary-log" class="pp-scroll" aria-live="polite"></div>

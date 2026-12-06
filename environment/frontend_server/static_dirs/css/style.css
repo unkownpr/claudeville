@@ -1389,3 +1389,188 @@ body.video-mode .start-hero {
   position: sticky;
   bottom: 0;
 }
+
+/* ===== SIMSUI: needs, goal, now / next, relations, mood colours ===== */
+/* A resident's card is taller than a visitor's: the bars and lines need room, the pane scrolls */
+.side-card[data-mode="person"] {
+  max-height: min(460px, calc(100vh - 190px));
+}
+
+.sc-vitals {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 14px 0;
+  flex: none;
+  font-size: 12px;
+}
+
+.sc-line {
+  color: rgba(255, 255, 255, 0.85);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-next {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.sc-line:empty {
+  display: none;
+}
+
+.sc-need {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 14px;
+}
+
+.sc-need[hidden] {
+  display: none;
+}
+
+.sc-need-label {
+  flex: none;
+  width: 66px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.sc-need-pct {
+  flex: none;
+  width: 32px;
+  text-align: right;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.sc-bar,
+.sc-rel-track {
+  position: relative;
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.sc-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 4px;
+  background: #4caf50;
+  transition: width var(--ui-slide) ease, background var(--ui-fast) ease;
+}
+
+.sc-goalbar .sc-fill {
+  background: #5b9bd5;
+}
+
+/* Below the critical level the bar turns red (a need of 85 or more: 15 % left) */
+.sc-need.low .sc-fill {
+  background: var(--danger);
+}
+
+.sc-need.low .sc-need-label {
+  color: var(--danger);
+}
+
+/* İlişkiler */
+.sc-rels {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.sc-rel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 16px;
+}
+
+.sc-rel-name {
+  flex: none;
+  width: 96px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-rel-track::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.sc-rel-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.sc-rel-fill.warm {
+  background: #e08a4c;
+}
+
+.sc-rel-fill.cool {
+  background: #5b9bd5;
+}
+
+.sc-rel-label {
+  flex: none;
+  width: 54px;
+  text-align: right;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 12px;
+}
+
+#rel-empty {
+  text-align: center;
+  padding: 10px 0;
+}
+
+#rel-empty[hidden] {
+  display: none;
+}
+
+/* Strip chip: the border carries the mood, a dot says a need is critical */
+.chip.mood-good {
+  border-color: rgba(76, 175, 80, 0.75);
+}
+
+.chip.mood-neutral {
+  border-color: rgba(230, 195, 74, 0.6);
+}
+
+.chip.mood-bad {
+  border-color: rgba(229, 83, 75, 0.85);
+}
+
+.persona-chip:not(.has-data) {
+  border-color: transparent;
+}
+
+.chip.chip-warn::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--danger);
+  border: 1px solid rgba(20, 20, 30, 0.9);
+}
+
+.chip.selected.mood-good,
+.chip.selected.mood-neutral,
+.chip.selected.mood-bad {
+  border-color: #4CAF50;
+}
