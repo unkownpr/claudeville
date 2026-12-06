@@ -332,7 +332,9 @@ class CardPageTest(unittest.TestCase):
 
     def test_both_step_paths_of_the_server_send_the_goal(self):
         src = (Path(__file__).resolve().parents[1] / "reverie.py").read_text(encoding="utf-8")
-        self.assertEqual(src.count('"goal": goals.card(self.personas[name]),'), 2)
+        # one entry builder (_move_entry) for a fresh answer, a late one and a thinking resident
+        self.assertEqual(src.count('"goal": goals.card(persona),'), 1)
+        self.assertEqual(src.count("self._move_entry("), 2)
 
 
 class TownRunTest(unittest.TestCase):

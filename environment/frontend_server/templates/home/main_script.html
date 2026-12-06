@@ -226,11 +226,26 @@
 	let isSkipping = false;
 	let playbackSpeed = 5;
 
-	// ms per tile: speed 1 = 2400, default 5 = 480, 50 = 48. With no step
-	// buffered the walk slows a little so the next step has time to arrive.
+	// ---- playback tempo
+	// The player holds about TEMPO_BUFFER steps ahead: with fewer it plays slower, with more a
+	// little faster, eased over TEMPO_EASE_MS so the walk never jumps between speeds. A model
+	// call that keeps the backend busy shows as a slower walk, not as a freeze and a jump.
+	const TEMPO_BUFFER = 4;
+	const TEMPO_MIN = 0.25, TEMPO_MAX = 1.3;
+	const TEMPO_EASE_MS = 1500;
+	const THINKING_AFTER_MS = 300;  // nothing to play this long: the "düşünüyor…" mark shows
+	function tempoTarget(buffered) {
+		return Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, TEMPO_MIN + (1 - TEMPO_MIN) * buffered / TEMPO_BUFFER));
+	}
+	function easeTempo(tempo, buffered, ms) {
+		return tempo + (tempoTarget(buffered) - tempo) * Math.min(1, ms / TEMPO_EASE_MS);
+	}
+	// ---- end playback tempo
+	let tempo = 1;
+
+	// ms per tile: speed 1 = 2400, default 5 = 480, 50 = 48, stretched by the tempo
 	function tileDuration() {
-		const base = 2400 / playbackSpeed;
-		return movementQueue.length === 0 ? base * 1.25 : base;
+		return 2400 / playbackSpeed / tempo;
 	}
 
 	// ==========================================================================
@@ -2717,6 +2732,7 @@
 	  if (isPaused || isMenuOpen()) {
 	    // Nobody walks in place while paused
 	    idleAll(false);
+	    setThinking(false);
 	    // Animation stops, but the simulation keeps buffering steps ahead
 	    // (nothing is polled, so queuedMovements stays the backend's count).
 	    const now = Date.now();
@@ -2742,6 +2758,7 @@
 
 	  // Walk; time left over when a step ends carries into the next one
 	  let ms = Math.min(elapsed, 250);  // a backgrounded tab returns a huge gap
+	  tempo = easeTempo(tempo, movementQueue.length + queuedMovements, ms);
 	  tickBubbles(ms);
 	  while (ms > 0) {
 	    if (!segment) {
@@ -2751,8 +2768,16 @@
 	    }
 	    ms = advanceSegment(ms);
 	  }
-	  // Out of buffered steps: stand still with the idle frame
+	  // Out of buffered steps: stand still with the idle frame; a moment later the bar says why
 	  if (!segment) idleAll();
+	  starvedMs = segment || !webStarted || !simulationActive ? 0 : starvedMs + Math.min(elapsed, 250);
+	  setThinking(starvedMs >= THINKING_AFTER_MS);
+	}
+
+	let starvedMs = 0;  // ms the player has had no step to play while the run is on
+	function setThinking(on) {
+		const el = document.getElementById("thinking-note");
+		if (el && el.hidden === on) el.hidden = !on;
 	}
 
 	function isMenuOpen() {

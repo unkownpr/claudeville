@@ -782,6 +782,9 @@ def _shutdown_loop():
 def _run_async(coro):
     """Run an async coroutine from sync code using the persistent event loop."""
     loop = _get_or_start_loop()
+    if threading.current_thread() is _loop_thread:
+        coro.close()
+        raise RuntimeError("_run_async called on the loop's own thread (it would wait forever)")
     future = asyncio.run_coroutine_threadsafe(coro, loop)
     return future.result()
 
@@ -2058,12 +2061,31 @@ def _slim(prompt: str, sector: str, arena: str) -> str:
             "durations; a feeling only if this moment moved you.\n\nRespond with JSON only.")
 
 
+# Step prompt parts that stay the same from one call of a resident to the next (the day's
+# places and schedule, the town and job line): the local prompt puts them first
+_STABLE_HEADS = ("=== ACCESSIBLE LOCATIONS ===", "=== YOUR SCHEDULE FOR TODAY ===")
+_WORK_HEAD = "KASABA VE İŞİN: "
+
+
 def _local_slim(prompt: str) -> str:
     """The step prompt of the stateless local provider without the static REALITY CONSTRAINTS and
     FEELINGS notes: local_prompt's step rules carry them, before the memory that changes every
-    call, so the server's prefix cache holds them (hiz)."""
+    call, so the server's prefix cache holds them (hiz). The parts that stay the same between
+    two calls (_STABLE_HEADS, the town and job line) come before "TIME:", so the cache holds
+    them too; local_prompt.build_messages puts the moment's memory between the two."""
     head, cut, _ = prompt.rpartition("\n=== REALITY CONSTRAINTS ===\n")
-    return f"{head.rstrip()}\n\nRespond with JSON only." if cut else prompt
+    if not cut:
+        return prompt
+    blocks = re.split(r"\n\n(?==== )", head.strip())
+    stable = [b for b in blocks if b.startswith(_STABLE_HEADS)]
+    rest = [b for b in blocks if not b.startswith(_STABLE_HEADS)]
+    lines = rest[0].split("\n") if rest else []
+    work = [line for line in lines if line.startswith(_WORK_HEAD)]
+    if rest and rest[0].startswith("TIME: "):
+        rest[0] = "\n".join(line for line in lines if not line.startswith(_WORK_HEAD))
+    else:  # not the shape this expects: only the constraints go
+        work, stable, rest = [], [], [head.rstrip()]
+    return "\n\n".join(work + stable + rest) + "\n\nRespond with JSON only."
 
 
 def build_retry_prompt(original_prompt: str, errors: list[str]) -> str:

@@ -9,6 +9,7 @@ wires these into the call path.
 from __future__ import annotations
 
 import datetime
+import re
 from typing import Any
 
 from persona import belief, diary, emotions, needs, recall, soul, stance
@@ -301,8 +302,30 @@ def build_messages(persona, kind: str, user_prompt: str, ctx_tokens: int, max_to
     room = window - fixed - len(sep)
     memory = memory_block(persona, min(MEMORY_MAX_CHARS, room), diary_line,
                           now_section=kind != "step") if room > 0 else ""
-    system = sep.join(p for p in (rules, identity, memory) if p)
+    stable, at, now = user_prompt.partition("\n\nTIME: ")
+    if at and memory:
+        # The server's prefix cache: what stays the same from call to call first (yesterday,
+        # earlier days, the step's places and schedule), what changes (the moment's memories,
+        # the clock) last. Same text, other order.
+        keep, moment = _by_change(memory)
+        system = sep.join(p for p in (rules, identity, keep) if p)
+        user_prompt = sep.join(p for p in (stable, moment) if p) + at + now
+    else:
+        system = sep.join(p for p in (rules, identity, memory) if p)
     return [{"role": "system", "content": system}, {"role": "user", "content": user_prompt}]
+
+
+# Memory sections that change from one call to the next (newest moments, talks, recalled ones)
+_MOMENT_HEADS = ("SON ANLAR\n", "SON KONUŞMALAR\n", "ESKİ ANILAR\n")
+
+
+def _by_change(memory: str) -> tuple[str, str]:
+    """memory_block's text split into (sections that hold for the day, the moment's sections)."""
+    sections = re.split(r"\n\n(?=(?:ŞU AN|DÜNKÜ GÜNLÜĞÜN|SON ANLAR|SON KONUŞMALAR|Önceki günler"
+                        r"|ESKİ ANILAR)\n)", memory)
+    keep = [x for x in sections if not x.startswith(_MOMENT_HEADS)]
+    moment = [x for x in sections if x.startswith(_MOMENT_HEADS)]
+    return "\n\n".join(keep), "\n\n".join(moment)
 
 
 def _enum(base: dict, values) -> dict:

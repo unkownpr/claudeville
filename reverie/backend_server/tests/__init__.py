@@ -1,6 +1,12 @@
 """Test package guard: nothing under tests may reach the real network."""
 
-from persona.prompt_template import llm_openai
+import os
+
+# Steps wait for every model call (no resident left thinking across steps): the step tests
+# see each answer in the step that asked. The thinking path is tested with an explicit wait.
+os.environ.setdefault("CLAUDEVILLE_STEP_WAIT", "all")
+
+from persona.prompt_template import llm_openai  # noqa: E402
 
 
 class NetworkInTests(BaseException):
