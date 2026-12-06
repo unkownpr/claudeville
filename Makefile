@@ -47,8 +47,11 @@ replay:
 # no Claude/MLX/network) in a detached container. Stop: docker rm -f $(SAHTE_NAME)
 SAHTE_NAME ?= $(REPLAY_PROJECT)-sahte
 SAHTE_PORT ?= 8790
+# Model latency like the measured local model (one call at a time):
+# SAHTE_ENV="-e FAKE_LLM_DELAY_MEDIAN=9 -e FAKE_LLM_DELAY_P90=15 -e CLAUDEVILLE_LLM_CONCURRENCY=1"
+SAHTE_ENV ?=
 sahte:
-	@docker compose -p $(REPLAY_PROJECT) run --rm -d --no-deps --name $(SAHTE_NAME) \
+	@docker compose -p $(REPLAY_PROJECT) run --rm -d --no-deps --name $(SAHTE_NAME) $(SAHTE_ENV) \
 	  --publish 127.0.0.1:$(SAHTE_PORT):8000 claudeville sh -c 'cd environment/frontend_server && \
 	  python manage.py migrate --run-syncdb >/dev/null 2>&1; \
 	  python manage.py runserver 0.0.0.0:8000 >/tmp/django.log 2>&1 & \
