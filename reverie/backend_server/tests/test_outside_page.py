@@ -104,8 +104,10 @@ class PanelTest(unittest.TestCase):
             ("person", "state", "Durum"), ("person", "say", "Konuş"), ("person", "rel", "İlişkiler"),
             ("person", "diary", "Günlük"), ("visitor", "order", "Sipariş"), ("visitor", "event", "Olay"),
         ])
-        ways = re.findall(r'data-talk="(\w+)"[^>]*>[\s\S]*?</span> ([^<]+)</button>', html)
-        self.assertEqual(ways, [("say", "Sesle"), ("phone", "Telefon"), ("give", "Para ver")])
+        # each way: an icon over its word; Sesle names where the voice comes from (outside_script:
+        # renderSayMode makes it "Yanında" when the owner's body stands beside the resident)
+        ways = re.findall(r'data-talk="(\w+)"[^>]*><span[^>]*class="ch-icon"[^>]*>[^<]+</span><span[^>]*>([^<]+)</span></button>', html)
+        self.assertEqual(ways, [("say", "Görünmeyen ses"), ("phone", "Telefon"), ("give", "Para ver")])
         self.assertNotIn('data-tab="event_cancel"', html)  # cancel = button in the open-events list
         js = render("outside_script.html")
         self.assertIn('const SEGMENT_ACTIONS = ["say", "give", "order", "event"];', js)

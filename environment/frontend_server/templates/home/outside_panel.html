@@ -26,12 +26,16 @@
        owner's body stands beside them, else a voice with no visible source; Telefon = a message
        from an unknown number; Para ver = money in hand -->
   <div id="talk-channel" class="pp-seg sc-channel" data-for="person" role="group" aria-label="Nasıl ulaşırsın" hidden>
-    <button type="button" class="pp-btn small" data-talk="say" aria-pressed="true"><span aria-hidden="true">🗣</span> Sesle</button>
-    <button type="button" class="pp-btn small" data-talk="phone" aria-pressed="false"><span aria-hidden="true">📱</span> Telefon</button>
-    <button type="button" class="pp-btn small" data-talk="give" aria-pressed="false"><span aria-hidden="true">💸</span> Para ver</button>
+    <button type="button" class="pp-btn small" data-talk="say" aria-pressed="true" title="Sesle: yanındaysan yüz yüze, değilsen görünmeyen bir ses"><span id="talk-say-icon" class="ch-icon" aria-hidden="true">👻</span><span id="talk-say-label">Görünmeyen ses</span></button>
+    <button type="button" class="pp-btn small" data-talk="phone" aria-pressed="false" title="Bilinmeyen bir numaradan mesaj"><span class="ch-icon" aria-hidden="true">📱</span><span>Telefon</span></button>
+    <button type="button" class="pp-btn small" data-talk="give" aria-pressed="false"><span class="ch-icon" aria-hidden="true">💸</span><span>Para ver</span></button>
   </div>
+  <!-- Durum: mood with its reason, money and place, the goal, now and next, the needs, the
+       three closest people and the last thing said. The card is as tall as this, no taller -->
   <div id="sel-meta" class="sc-meta" data-for="person">
-    <span id="sel-mood"></span><span class="sep" aria-hidden="true">·</span><span id="sel-money"></span><span id="sel-place" class="sc-place"></span><span id="sel-goal" class="sc-place"></span>
+    <div class="sc-feel"><span id="sel-mood"></span><span id="sel-why" class="sc-why"></span></div>
+    <div class="sc-facts"><span id="sel-money" class="sc-money"></span><span id="sel-place" class="sc-place"></span></div>
+    <span id="sel-goal" class="sc-place"></span>
   </div>
   <div id="sel-vitals" class="sc-vitals" data-for="person">
     <div id="sel-goal-bar" class="sc-need sc-goalbar" hidden>
@@ -39,11 +43,19 @@
       <span class="sc-bar"><i id="sel-goal-fill" class="sc-fill"></i></span>
       <span id="sel-goal-pct" class="sc-need-pct"></span>
     </div>
-    <div id="sel-now" class="sc-line"></div>
+    <div id="sel-now" class="sc-line sc-now"></div>
     <div id="sel-next" class="sc-line sc-next" hidden></div>
-    <div id="need-hunger" class="sc-need"><span class="sc-need-label">Tokluk</span><span class="sc-bar"><i id="need-hunger-fill" class="sc-fill"></i></span></div>
-    <div id="need-fatigue" class="sc-need"><span class="sc-need-label">Dinçlik</span><span class="sc-bar"><i id="need-fatigue-fill" class="sc-fill"></i></span></div>
-    <div id="need-bladder" class="sc-need"><span class="sc-need-label">Rahatlık</span><span class="sc-bar"><i id="need-bladder-fill" class="sc-fill"></i></span></div>
+    <div id="sel-needs" class="sc-needs" role="group" aria-label="İhtiyaçlar">
+      <div id="need-hunger" class="sc-need"><span class="sc-need-label">Tokluk</span><span class="sc-bar"><i id="need-hunger-fill" class="sc-fill"></i></span><span id="need-hunger-pct" class="sc-need-pct"></span></div>
+      <div id="need-fatigue" class="sc-need"><span class="sc-need-label">Dinçlik</span><span class="sc-bar"><i id="need-fatigue-fill" class="sc-fill"></i></span><span id="need-fatigue-pct" class="sc-need-pct"></span></div>
+      <div id="need-bladder" class="sc-need"><span class="sc-need-label">Rahatlık</span><span class="sc-bar"><i id="need-bladder-fill" class="sc-fill"></i></span><span id="need-bladder-pct" class="sc-need-pct"></span></div>
+    </div>
+    <div id="sel-close" class="sc-close-rels" hidden>
+      <span class="sc-sub">Yakınları</span>
+      <div id="sel-close-list" class="sc-close-list"></div>
+    </div>
+    <div id="sel-said" class="sc-said" hidden></div>
+    <div id="sel-empty" class="pp-note pp-empty" hidden>Kasaba başlayınca ruh hâli, ihtiyaçları ve yakınları burada görünür.</div>
   </div>
   <div class="sc-body">
     <form id="outside-form" class="sc-pane" data-action="say">
@@ -125,14 +137,14 @@
     </form>
     <!-- Mesaj: the owner's phone messages to the selected resident (an unknown number to them) -->
     <div id="pane-phone" class="sc-pane" hidden>
-      <div class="pp-note">Bilinmeyen bir numaradan yazıyorsun; seni tanımıyor.</div>
-      <div id="phone-log" class="sc-talk" aria-live="polite"></div>
-      <div class="pp-field">
-        <label class="pp-label" for="phone-text">Mesaj</label>
-        <input id="phone-text" maxlength="200" placeholder="Ne yazmak istersin?" autocomplete="off">
-      </div>
-      <button id="phone-send" type="button" class="pp-btn primary">Mesaj at</button>
+      <div class="pp-note sc-phone-note">📱 Bilinmeyen bir numaradan yazıyorsun; seni tanımıyor.</div>
+      <div id="phone-log" class="sc-talk sc-phone-log" aria-live="polite"></div>
       <div id="phone-msg" class="pp-note" role="status"></div>
+      <div class="sc-compose">
+        <label class="pp-label sr-only" for="phone-text">Mesaj</label>
+        <input id="phone-text" maxlength="200" placeholder="Mesaj yaz…" autocomplete="off">
+        <button id="phone-send" type="button" class="pp-btn primary">Mesaj at</button>
+      </div>
     </div>
     <div id="pane-rel" class="sc-pane" hidden>
       <div id="rel-list" class="sc-rels"></div>
@@ -153,6 +165,7 @@
   </button>
   <div id="feed-toast" class="feed-toast" role="status" aria-live="polite" hidden></div>
   <div id="pane-feed" class="feed-body" hidden>
+    <button id="feed-older" type="button" class="feed-older" hidden>Daha eski</button>
     <div id="player-log" class="pp-scroll" aria-live="polite"></div>
   </div>
 </div>

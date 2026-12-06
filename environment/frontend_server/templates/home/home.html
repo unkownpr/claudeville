@@ -61,6 +61,7 @@
   <div class="cb-mid">
     <!-- Yaşam: one portrait per resident (avatar, first name, mood emoji, one line of action) -->
     <div id="bottom-strip" class="bottom-strip cb-tray" data-tray="life" role="group" aria-label="Sakinler">
+      <button type="button" class="strip-arrow" data-strip="-1" aria-label="Önceki sakinler" title="Önceki sakinler" hidden>‹</button>
       <div id="chip-list" class="chip-list">
         {% for p_name, p_name_os in persona_names %}
         <div class="chip persona-chip" id="chip__{{ p_name_os }}" data-persona-name="{{ p_name }}"
@@ -68,6 +69,7 @@
           <span class="chip-avatar">
             <img src="{% static 'assets/characters/' %}{{ p_name_os }}.png"
                  onerror="this.src='{% static 'img/atlas.png' %}';" alt="">
+            <span class="chip-state" id="state__{{ p_name_os }}"></span>
           </span>
           <span class="chip-text">
             <span class="chip-head">
@@ -80,31 +82,34 @@
         </div>
         {% endfor %}
       </div>
+      <button type="button" class="strip-arrow" data-strip="1" aria-label="Sonraki sakinler" title="Sonraki sakinler" hidden>›</button>
     </div>
-    <!-- İnşa: tools, then the prop tray (category tabs + one row of things); Ortam opens above -->
+    <!-- İnşa: four tools and three actions in the bar; above the bar a tray with the status line
+         and, for Eşya koy, the catalog (category tabs + a grid of things) and "Kendi eşyan".
+         Ortam opens above the bar's right end -->
     <div id="pane-world" class="cb-tray build-tray" data-tray="build" role="group" aria-label="İnşa">
-      <div class="bt-row">
-        <div id="world-mode" class="pp-seg pp-modes" role="group" aria-label="Haritaya tıklayınca">
-          <button type="button" class="pp-btn small" data-world-mode="prop" aria-pressed="false"><span aria-hidden="true">🪑</span> Eşya koy</button>
-          <button type="button" class="pp-btn small" data-world-mode="block" aria-pressed="false"><span aria-hidden="true">🚧</span> Engel koy</button>
-          <button type="button" class="pp-btn small" data-world-mode="remove" aria-pressed="false" title="Senin koyduğunu kaldırır, haritanın duvarını yıkar; yıkık duvara tıklamak onu geri koyar"><span aria-hidden="true">⛏</span> Kaldır / Duvar yık</button>
-          <button type="button" class="pp-btn small" data-world-mode="carry" aria-pressed="false"><span aria-hidden="true">✋</span> Sakini taşı</button>
-        </div>
+      <div id="world-mode" class="pp-seg pp-modes bt-tools" role="group" aria-label="Haritaya tıklayınca">
+        <button type="button" class="bt-btn" data-world-mode="prop" aria-pressed="false"><span class="bt-icon" aria-hidden="true">🪑</span><span class="bt-label">Eşya koy</span></button>
+        <button type="button" class="bt-btn" data-world-mode="block" aria-pressed="false"><span class="bt-icon" aria-hidden="true">🚧</span><span class="bt-label">Engel koy</span></button>
+        <button type="button" class="bt-btn" data-world-mode="remove" aria-pressed="false" title="Senin koyduğunu kaldırır, haritanın duvarını yıkar; yıkık duvara tıklamak onu geri koyar"><span class="bt-icon" aria-hidden="true">⛏</span><span class="bt-label">Kaldır / Duvar yık</span></button>
+        <button type="button" class="bt-btn" data-world-mode="carry" aria-pressed="false"><span class="bt-icon" aria-hidden="true">✋</span><span class="bt-label">Sakini taşı</span></button>
+      </div>
+      <div class="pp-seg pp-acts bt-acts" role="group" aria-label="Düzen">
+        <button id="world-undo" type="button" class="bt-btn" title="Son değişikliği geri al"><span class="bt-icon" aria-hidden="true">↶</span><span class="bt-label">Geri al</span></button>
+        <button id="world-clear" type="button" class="bt-btn" title="Koyduğun her şeyi kaldır, yıktığın duvarları geri koy"><span class="bt-icon" aria-hidden="true">🧹</span><span class="bt-label">Hepsini temizle</span></button>
+        <button id="world-env-toggle" type="button" class="bt-btn" aria-expanded="false" aria-controls="world-env"><span class="bt-icon" aria-hidden="true">🌦</span><span class="bt-label">Ortam</span></button>
+      </div>
+      <div class="bt-pop">
         <div class="bt-status">
           <div id="world-hint" class="pp-note">Bir araç seç, sonra haritaya tıkla. Sakini, eşyanı ya da engelini sürükleyip taşıyabilirsin.</div>
           <div id="world-msg" class="pp-note" role="status"></div>
         </div>
-        <div class="pp-seg pp-modes pp-acts">
-          <button id="world-undo" type="button" class="pp-btn small" title="Son değişikliği geri al"><span aria-hidden="true">↶</span> Geri al</button>
-          <button id="world-clear" type="button" class="pp-btn small">Hepsini temizle</button>
-          <button id="world-env-toggle" type="button" class="pp-btn small" aria-expanded="false" aria-controls="world-env"><span aria-hidden="true">🌦</span> Ortam</button>
-        </div>
-      </div>
-      <div class="bt-row bt-tray">
-        <div id="world-catalog" class="pp-cat" role="group" aria-label="Eşya kataloğu" hidden></div>
-        <div id="world-own" class="pp-field" hidden>
-          <label class="pp-label sr-only" for="world-prop">Kendi eşyan</label>
-          <input id="world-prop" maxlength="60" placeholder="Kendi eşyan: ör. bisiklet" autocomplete="off">
+        <div class="bt-tray">
+          <div id="world-catalog" class="pp-cat" role="group" aria-label="Eşya kataloğu" hidden></div>
+          <div id="world-own" class="pp-field" hidden>
+            <label class="pp-label" for="world-prop">Kendi eşyan</label>
+            <input id="world-prop" maxlength="60" placeholder="ör. bisiklet" autocomplete="off">
+          </div>
         </div>
       </div>
       <!-- Ortam: weather, temperature, power (a small panel above the bar) -->
@@ -169,6 +174,9 @@
     </button>
   </div>
 </div>
+
+<!-- Yaşam with nobody picked: where to start (CSS shows it only then) -->
+<div id="life-hint" class="life-hint" aria-hidden="true">Bir sakine tıkla: ruh hâli, ihtiyaçları, yakınları ve konuşmaları burada açılır.</div>
 
 <!-- Model stopped / unreachable / waiting: one line at the top (filled by renderSimStatus) -->
 <div id="status-strip" class="ui-overlay status-strip" role="status" hidden></div>

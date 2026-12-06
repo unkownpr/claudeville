@@ -97,9 +97,14 @@
 	let showMode = "all";   // Olay tab: "all" = Herkese duyur, "some" = Yalnız seçtiklerim görsün
 	let lastReply = {};     // the body of the last accepted POST (show reads "seen" from it)
 
-	// Conversation lines are chat bubbles (visitor right, resident left); money,
-	// orders and events are small centred system lines.
-	const BUBBLE_SIDE = { say: "mine", reply: "theirs", phone: "mine" };
+	// Akış rows: an icon per kind of line (talk, news, weather, the owner's own doing) and the
+	// game time it happened; Konuş and Telefon keep chat bubbles (bubbleEl)
+	const FEED_KIND = { say: "talk", reply: "talk", phone: "talk", phone_seen: "talk", event: "news",
+		event_cancel: "news", show: "news", weather: "weather", power: "weather" };
+	const KIND_ICON = { talk: "💬", news: "📣", weather: "🌦", owner: "🧑" };
+	const feedKind = type => FEED_KIND[type] || "owner";
+	// "2026-02-13T06:25:00" -> "06:25" (the feed's t is the game time; none for an old line)
+	const feedTime = t => (typeof t === "string" && /T\d\d:\d\d/.test(t) ? t.split("T")[1].slice(0, 5) : "");
 	const SHOW_NAMES_MAX = 6;  // as many residents as the server takes in one show
 	const TALK_SHOWN = 4;   // Konuş shows the last four lines
 	const TALK_KEEP = 20;
@@ -122,23 +127,45 @@
 	// Akış: every feed line, newest last. name: the resident the line is about (a click selects
 	// them); folded, the newest line shows as a toast for FEED_TOAST_MS
 	const FEED_TOAST_MS = 5000;
+	const FEED_SHOWN = 30;   // the newest rows; "Daha eski" opens the rest
+	const FEED_KEEP = 200;   // older rows leave the page
 	const PERSON_LINES = ["say", "reply", "phone", "phone_seen", "give"];  // item.name is a resident
 	let feedOpen = false;
 	let feedPrimed = false;  // the first /feed answer is history: no toast for it
 	let feedUnread = 0;
+	let feedAll = false;     // "Daha eski" pressed: every kept row shows
 	let toastTimer = null;
-	function line(whoSays, text, side, name) {
-		let el;
-		if (side) {
-			el = bubbleEl(whoSays, text, side);
-		} else {
-			el = document.createElement("div");
-			el.className = "pp-sys";
-			const b = document.createElement("b");
-			b.textContent = whoSays + ": ";
-			el.appendChild(b);
-			el.appendChild(document.createTextNode(text));
+	function trimFeed() {
+		while (log.children.length > FEED_KEEP) log.removeChild(log.children[0]);
+		const rows = log.children, n = rows.length;
+		for (let i = 0; i < n; i++) rows[i].hidden = !feedAll && i < n - FEED_SHOWN;
+		const older = feedAll ? 0 : Math.max(0, n - FEED_SHOWN);
+		$("feed-older").hidden = older === 0;
+		$("feed-older").textContent = "Daha eski (" + older + ")";
+	}
+	$("feed-older").addEventListener("click", function () { feedAll = true; trimFeed(); });
+	function line(whoSays, text, kind, time, name) {
+		const el = document.createElement("div");
+		el.className = "pp-feed";
+		el.dataset.kind = kind;
+		const icon = document.createElement("span");
+		icon.className = "pp-feed-icon";
+		icon.setAttribute("aria-hidden", "true");
+		icon.textContent = KIND_ICON[kind];
+		const body = document.createElement("span");
+		body.className = "pp-feed-text";
+		const b = document.createElement("b");
+		b.textContent = whoSays + ": ";
+		body.appendChild(b);
+		body.appendChild(document.createTextNode(text));
+		el.appendChild(icon);
+		if (time) {
+			const tm = document.createElement("span");
+			tm.className = "pp-feed-time";
+			tm.textContent = time;
+			el.appendChild(tm);
 		}
+		el.appendChild(body);
 		if (name) {
 			el.dataset.name = name;
 			el.classList.add("pp-goto");
@@ -146,8 +173,9 @@
 			el.addEventListener("click", function () { gotoResident(this.dataset.name); });
 		}
 		log.appendChild(el);
+		trimFeed();
 		log.scrollTop = log.scrollHeight;
-		if (!feedOpen && feedPrimed) feedToast(whoSays, text, name);
+		if (!feedOpen && feedPrimed) feedToast(KIND_ICON[kind] + " " + whoSays, text, name);
 	}
 	function gotoResident(name) {
 		if (!name || typeof selectPersona !== "function") return;
@@ -208,8 +236,14 @@
 		box.scrollTop = box.scrollHeight;
 	}
 
+	const lastSaid = {};  // name -> the last line that resident said (Durum shows it)
+	window.lastSaidBy = name => lastSaid[name] || "";
 	function addTalk(name, whoSays, text, side) {
 		if (!name || !text) return;
+		if (side === "theirs" && whoSays === name) {
+			lastSaid[name] = text;
+			if (mode === "person" && who === name && tab === "state" && typeof renderCard === "function") renderCard();
+		}
 		const list = talkLines[name] || (talkLines[name] = []);
 		const last = list[list.length - 1];
 		if (last && last.who === whoSays && last.text === text) return;  // the same line twice in a row
@@ -251,7 +285,7 @@
 			const row = bubbleEl(m.mine ? "Sen" : first(who), m.text, m.mine ? "mine" : "theirs");
 			if (m.mine) {
 				const st = document.createElement("span");
-				st.className = "pp-status";
+				st.className = m.seen ? "pp-status seen" : "pp-status";
 				st.textContent = m.seen ? "✓✓ görüldü" : "✓ gönderildi";
 				row.appendChild(st);
 			}
@@ -261,6 +295,10 @@
 	}
 	// Konuş: which way the line will go, said before it is sent
 	function renderSayMode() {
+		// Sesle's own face: beside them = a voice they see, else a voice with no visible source
+		const near = !!who && nearNames.includes(who);
+		$("talk-say-icon").textContent = near ? "🗣" : "👻";
+		$("talk-say-label").textContent = near ? "Yanında" : "Görünmeyen ses";
 		const el = $("say-mode");
 		if (!who) { el.textContent = ""; return; }
 		el.textContent = nearNames.includes(who)
@@ -307,6 +345,9 @@
 		msg.textContent = ok ? "Gönderildi" : ($("outside-error").textContent || "Gönderilemedi");
 		if (ok) $("phone-text").value = "";
 	});
+	$("phone-text").addEventListener("keydown", function (e) {
+		if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("phone-send").click(); }
+	});
 	// Ok tuşları: one tile in the Ziyaretçi mode (the server keeps the body off walls)
 	const ARROWS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
 	if (document.addEventListener) {
@@ -344,7 +385,7 @@
 		const byPhone = item.channel === "phone";
 		if (!byPhone && item.type === "reply" && pending && pending.name === item.name) clearPending();
 		const parts = f(item);
-		line(parts[0], parts[1], BUBBLE_SIDE[item.type], PERSON_LINES.includes(item.type) ? item.name : null);
+		line(parts[0], parts[1], feedKind(item.type), feedTime(item.t), PERSON_LINES.includes(item.type) ? item.name : null);
 		if (item.type === "say") addTalk(item.name, "Sen · " + (SAY_HOW[item.channel] || "Görünmeyen ses").toLowerCase(), item.text, "mine");
 		if (item.type === "phone") addPhone(item.name, { mine: true, text: item.text, seen: false });
 		if (item.type === "phone_seen") markSeen(item.name);
@@ -431,6 +472,7 @@
 	function setTab(t, focus) {
 		if (t === "say" && TALK.includes(talkPick) && !TALK.includes(tab)) t = talkPick;  // Konuş reopens the last way
 		tab = t;
+		$("side-card").dataset.tab = t;  // the CSS drops the empty body under Durum
 		if (TALK.includes(t)) talkPick = t;
 		$("outside-error").textContent = "";  // an error belongs to the tab it was made on
 		for (const b of document.querySelectorAll("#card-tabs .sc-tab")) {
@@ -545,8 +587,11 @@
 						// Another run (new town, broken save): its feed starts over
 						after = 0;
 						log.textContent = "";
+						feedAll = false;
+						trimFeed();
 						for (const k of Object.keys(talkLines)) delete talkLines[k];
 						for (const k of Object.keys(phoneLines)) delete phoneLines[k];
+						for (const k of Object.keys(lastSaid)) delete lastSaid[k];
 						clearPending();
 						polling = false;
 						return poll();
@@ -940,6 +985,7 @@
 		$("body-msg").textContent = "";
 		renderBody();
 		if (typeof closeCard === "function") closeCard();
+		if (m === "life") syncArrows();  // the strip had no width while it was hidden
 	}
 	window.setUiMode = setUiMode;
 	for (const b of document.querySelectorAll("#mode-switch [data-ui-mode]")) {
@@ -983,6 +1029,27 @@
 			}
 		});
 	}
+	// Yaşam strip: ‹ › when the portraits do not fit (no scrollbar line); each moves most of a view
+	const chipList = $("chip-list");
+	const stripArrows = [...document.querySelectorAll("#bottom-strip [data-strip]")];
+	function syncArrows() {
+		if (!chipList) return;
+		const max = chipList.scrollWidth - chipList.clientWidth;
+		for (const b of stripArrows) {
+			b.hidden = !(max > 1);
+			b.disabled = Number(b.dataset.strip) < 0 ? chipList.scrollLeft <= 0 : chipList.scrollLeft >= max - 1;
+		}
+	}
+	for (const b of stripArrows) {
+		b.addEventListener("click", function () {
+			chipList.scrollLeft += Number(this.dataset.strip) * Math.max(120, chipList.clientWidth * 0.8);
+			syncArrows();
+		});
+	}
+	if (chipList) chipList.addEventListener("scroll", syncArrows);
+	if (window.addEventListener) window.addEventListener("resize", syncArrows);
+	window.syncStripArrows = syncArrows;
+	syncArrows();
 	// ---- end modes
 
 	for (const b of document.querySelectorAll("#card-tabs .sc-tab")) {
