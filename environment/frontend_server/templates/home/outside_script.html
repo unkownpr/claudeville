@@ -1,9 +1,10 @@
 <script type="text/javascript">
 (function () {
-	// Outside desk, inside the one card (outside_panel.html): the selected resident's
-	// Konuş / Ver / Günlük and the visitor's Sipariş / Olay / Akış. One form for every
-	// action; wallet, open events, model status and the town feed. Text is set with
-	// textContent only. main_script owns the selection and calls syncCard().
+	// Outside desk: the one panel (outside_panel.html) with the selected resident's Durum /
+	// Konuş / İlişkiler / Günlük and the visitor's Sipariş / Olay; the command bar's modes
+	// (Yaşam · İnşa · Ziyaretçi, home.html) with the build and visitor trays; the town feed
+	// (Akış, top right). One form for every action; wallet, open events, model status. Text is
+	// set with textContent only. main_script owns the selection and calls syncCard().
 	const $ = id => document.getElementById(id);
 	const log = $("player-log");      // Akış: the whole town feed
 	const feedUrl = "{% url 'api_feed' %}";
@@ -16,7 +17,15 @@
 	let mode = null;   // "person" | "visitor" | null (card closed), set by syncCard
 	let tab = null;    // the open tab (data-tab)
 	let who = null;    // the selected resident in person mode
-	const TABS = { person: ["say", "phone", "give", "diary", "rel"], visitor: ["body", "order", "event", "world", "feed"] };
+	const TABS = { person: ["state", "say", "rel", "diary"], visitor: ["order", "event"] };
+	// Konuş holds three ways to reach the resident; each is a tab of its own inside it
+	const TALK = ["say", "phone", "give"];
+	const tabButton = t => (TALK.includes(t) ? "say" : t);
+	let talkPick = "say";   // the last way chosen in Konuş (the Konuş tab reopens it)
+	// The command bar's mode: what its middle shows and what a map click means
+	const UI_MODES = ["life", "build", "visit"];
+	let uiMode = "life";
+	window.uiMode = uiMode;
 	// How a spoken line reached the resident (persona/visitor.py CHANNELS); nobody knows the owner
 	const SAY_HOW = { body: "Yüz yüze", voice: "Görünmeyen ses" };
 
@@ -110,8 +119,15 @@
 		return el;
 	}
 
-	// Akış: every feed line, newest last
-	function line(whoSays, text, side) {
+	// Akış: every feed line, newest last. name: the resident the line is about (a click selects
+	// them); folded, the newest line shows as a toast for FEED_TOAST_MS
+	const FEED_TOAST_MS = 5000;
+	const PERSON_LINES = ["say", "reply", "phone", "phone_seen", "give"];  // item.name is a resident
+	let feedOpen = false;
+	let feedPrimed = false;  // the first /feed answer is history: no toast for it
+	let feedUnread = 0;
+	let toastTimer = null;
+	function line(whoSays, text, side, name) {
 		let el;
 		if (side) {
 			el = bubbleEl(whoSays, text, side);
@@ -123,9 +139,53 @@
 			el.appendChild(b);
 			el.appendChild(document.createTextNode(text));
 		}
+		if (name) {
+			el.dataset.name = name;
+			el.classList.add("pp-goto");
+			el.title = first(name) + " seç";
+			el.addEventListener("click", function () { gotoResident(this.dataset.name); });
+		}
 		log.appendChild(el);
 		log.scrollTop = log.scrollHeight;
+		if (!feedOpen && feedPrimed) feedToast(whoSays, text, name);
 	}
+	function gotoResident(name) {
+		if (!name || typeof selectPersona !== "function") return;
+		if (uiMode === "build") setUiMode("life");  // a resident's card belongs to Yaşam / Ziyaretçi
+		selectPersona(name);
+	}
+	function feedToast(whoSays, text, name) {
+		const t = $("feed-toast");
+		t.textContent = whoSays + ": " + text;
+		t.dataset.name = name || "";
+		t.hidden = false;
+		feedUnread++;
+		$("feed-new").textContent = String(feedUnread);
+		$("feed-new").hidden = false;
+		clearTimeout(toastTimer);
+		toastTimer = setTimeout(function () { t.hidden = true; }, FEED_TOAST_MS);
+	}
+	function setFeedOpen(on) {
+		feedOpen = on;
+		$("pane-feed").hidden = !on;
+		$("feed-toggle").setAttribute("aria-expanded", String(on));
+		if (on) {
+			$("feed-toast").hidden = true;
+			feedUnread = 0;
+			$("feed-new").hidden = true;
+			log.scrollTop = log.scrollHeight;
+		}
+	}
+	$("feed-toggle").addEventListener("click", function () { setFeedOpen(!feedOpen); });
+	$("feed-toast").addEventListener("click", function () {
+		if (this.dataset.name) gotoResident(this.dataset.name); else setFeedOpen(true);
+	});
+	// main_script's Esc: true = the feed was open and is folded now
+	window.closeFeed = function () {
+		if (!feedOpen) return false;
+		setFeedOpen(false);
+		return true;
+	};
 
 	// Konuş: the selected resident's last lines (the owner's, the replies, and what the
 	// resident said to other residents, which main_script passes in through addTalkLine)
@@ -206,8 +266,8 @@
 		el.textContent = nearNames.includes(who)
 			? "Yanındasın: yüz yüze konuşursun, çevredekiler de duyar."
 			: (bodyTile
-				? "Uzaktasın: sözün ona kaynağı görünmeyen bir ses olarak ulaşır. Yanına yürü ya da Mesaj at."
-				: "Kasabada değilsin: sözün ona kaynağı görünmeyen bir ses olarak ulaşır. Yüz yüze için Kasaba sekmesinden gir, yazmak için Mesaj.");
+				? "Uzaktasın: sözün ona kaynağı görünmeyen bir ses olarak ulaşır. Yanına yürü ya da Telefon'dan yaz."
+				: "Kasabada değilsin: sözün ona kaynağı görünmeyen bir ses olarak ulaşır. Yüz yüze için Ziyaretçi kipinden kasabaya gir, yazmak için Telefon.");
 	}
 	function renderBody() {
 		$("body-toggle").textContent = bodyTile ? "Kasabadan çık" : "Kasabaya gir";
@@ -218,7 +278,7 @@
 		bodyTile = Array.isArray(tile) ? tile : null;
 		nearNames = Array.isArray(near) ? near : [];
 		if (typeof setVisitorBody === "function") setVisitorBody(bodyTile);  // main_script draws it
-		if (mode === "visitor" && tab === "body") renderBody();
+		renderBody();
 		if (mode === "person" && tab === "say") renderSayMode();
 	}
 	async function walkTo(x, y) {
@@ -247,12 +307,12 @@
 		msg.textContent = ok ? "Gönderildi" : ($("outside-error").textContent || "Gönderilemedi");
 		if (ok) $("phone-text").value = "";
 	});
-	// Ok tuşları: one tile on the Kasaba tab (the server keeps the body off walls)
+	// Ok tuşları: one tile in the Ziyaretçi mode (the server keeps the body off walls)
 	const ARROWS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
 	if (document.addEventListener) {
 		document.addEventListener("keydown", function (e) {
 			const step = ARROWS[e.key];
-			if (!step || !bodyTile || mode !== "visitor" || tab !== "body") return;
+			if (!step || !bodyTile || uiMode !== "visit") return;
 			const t = e.target || {};
 			if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return;
 			if (t.closest && t.closest("#card-tabs")) return;  // the tab row uses the arrows itself
@@ -284,7 +344,7 @@
 		const byPhone = item.channel === "phone";
 		if (!byPhone && item.type === "reply" && pending && pending.name === item.name) clearPending();
 		const parts = f(item);
-		line(...parts, BUBBLE_SIDE[item.type]);
+		line(parts[0], parts[1], BUBBLE_SIDE[item.type], PERSON_LINES.includes(item.type) ? item.name : null);
 		if (item.type === "say") addTalk(item.name, "Sen · " + (SAY_HOW[item.channel] || "Görünmeyen ses").toLowerCase(), item.text, "mine");
 		if (item.type === "phone") addPhone(item.name, { mine: true, text: item.text, seen: false });
 		if (item.type === "phone_seen") markSeen(item.name);
@@ -340,6 +400,7 @@
 		$("outside-place").dataset.kind = action;
 		$("outside-form").dataset.action = action;  // the CSS lays the fields out per action
 		$("talk-log").hidden = action !== "say";
+		$("say-mode").hidden = action !== "say";  // the way a spoken line goes: Konuş only
 		$("outside-events").hidden = action !== "event";
 		// Olay tab: Herkese duyur | Yalnız seçtiklerim görsün; "some" swaps the announce fields
 		// (and Gönder) for the show form (Göster), so two submit buttons are never up together
@@ -365,45 +426,54 @@
 		}
 	}
 
-	// Open a tab of the current mode: form tabs set the action, Günlük and Akış are panes
+	// Open a tab of the current mode: form tabs set the action, Durum, Telefon, İlişkiler and
+	// Günlük are panes. Konuş's three ways (say / phone / give) light the one Konuş tab.
 	function setTab(t, focus) {
+		if (t === "say" && TALK.includes(talkPick) && !TALK.includes(tab)) t = talkPick;  // Konuş reopens the last way
 		tab = t;
+		if (TALK.includes(t)) talkPick = t;
 		$("outside-error").textContent = "";  // an error belongs to the tab it was made on
 		for (const b of document.querySelectorAll("#card-tabs .sc-tab")) {
-			const on = b.dataset.tab === t;
+			const on = b.dataset.tab === tabButton(t);
 			b.setAttribute("aria-selected", String(on));
 			b.tabIndex = on ? 0 : -1;
 			if (on && focus) b.focus();
 		}
+		for (const b of document.querySelectorAll("#talk-channel [data-talk]")) {
+			b.setAttribute("aria-pressed", String(b.dataset.talk === t));
+		}
+		$("talk-channel").hidden = !TALK.includes(t);
+		$("sel-meta").hidden = t !== "state";
+		$("sel-vitals").hidden = t !== "state";
 		const isForm = SEGMENT_ACTIONS.includes(t);
 		$("outside-form").hidden = !isForm;
 		$("pane-diary").hidden = t !== "diary";
 		$("pane-rel").hidden = t !== "rel";
-		$("pane-feed").hidden = t !== "feed";
-		$("pane-world").hidden = t !== "world";
 		$("pane-phone").hidden = t !== "phone";
-		$("pane-body").hidden = t !== "body";
 		if (t === "phone") renderPhone();
-		if (t === "body") renderBody();
-		if (t !== "world") setWorldMode(null);  // a map click selects residents again
 		if (isForm) { pickAction(t, false); updateFields(); }
 		if (t === "say") { renderTalk(); renderSayMode(); }
 		if (t === "diary") loadDiary();
 		if (t === "rel" && typeof renderCard === "function") renderCard();  // main_script fills İlişkiler
-		if (t === "feed") log.scrollTop = log.scrollHeight;
 		if (t === "say" && who && typeof markChipNew === "function") markChipNew(who, false);
 	}
 
-	// main_script: the selection changed (mode null = card closed)
-	window.syncCard = function (newMode, name) {
+	// main_script: the selection changed (mode null = card closed). want: the tab to open
+	// (the visitor tray's Sipariş / Olay); a resident picked in the Ziyaretçi mode opens on Konuş
+	window.syncCard = function (newMode, name, want) {
 		const changed = newMode !== mode;
 		mode = newMode;
 		who = newMode === "person" ? name : null;
 		if (!mode) return;
 		if (who) $("outside-name").value = who;
 		const tabs = TABS[mode];
-		setTab(changed || !tabs.includes(tab) ? tabs[0] : tab);
+		if (!want && changed && mode === "person" && uiMode === "visit") want = "say";
+		setTab(want && tabs.includes(tabButton(want)) ? want
+			: (changed || !tabs.includes(tabButton(tab)) ? tabs[0] : tab));
 	};
+	for (const b of document.querySelectorAll("#talk-channel [data-talk]")) {
+		b.addEventListener("click", function () { setTab(this.dataset.talk, false); });
+	}
 
 	// Gönder works only once the town is started (Başlat); main_script calls this from setStarted
 	let sending = false;
@@ -483,6 +553,7 @@
 					}
 				}
 				for (const item of data.items || []) show(item);
+				feedPrimed = true;
 				if (typeof data.last === "number") after = data.last;
 				const visitor = data.visitor || {};
 				setBody(visitor.tile, visitor.near);
@@ -649,7 +720,7 @@
 	function worldNote(text) {
 		msgSeq++;
 		$("world-msg").textContent = text;
-		if (worldMode === "carry" && mode !== "visitor" && typeof dragMsg === "function") dragMsg(text);
+		if (worldMode === "carry" && uiMode !== "build" && typeof dragMsg === "function") dragMsg(text);
 	}
 	function setWorldMode(m) {
 		worldMode = m;
@@ -662,6 +733,7 @@
 		}
 		$("world-catalog").hidden = m !== "prop";
 		$("world-own").hidden = m !== "prop";
+		$("world-hint").hidden = !!m;
 		$("world-msg").textContent = m === "carry" ? "Bir sakine, sonra gideceği kareye tıkla"
 			: m === "prop" ? "Bir eşya seç, sonra haritada bir kareye tıkla"
 			: m === "remove" ? "Senin koyduğunu kaldırır, haritanın duvarını yıkar; yıkık duvara tıklarsan geri konur"
@@ -672,24 +744,36 @@
 			setWorldMode(worldMode === this.dataset.worldMode ? null : this.dataset.worldMode);
 		});
 	}
-	// Eşya koy: the catalog as a grid of buttons (icon + name), grouped; textContent only
+	// Eşya koy: the catalog as category tabs over one row of buttons (icon + name); textContent only
 	let catalogKey = "";
+	let catGroup = null;   // the open category (null = the first)
 	function renderCatalog(list) {
 		const key = JSON.stringify(list || []);
 		if (key === catalogKey) return;
 		catalogKey = key;
 		const box = $("world-catalog");
 		box.textContent = "";
+		const tabsEl = document.createElement("div");
+		tabsEl.className = "pp-cat-tabs";
+		tabsEl.setAttribute("role", "tablist");
+		tabsEl.setAttribute("aria-label", "Kategori");
+		box.appendChild(tabsEl);
 		let group = null, grid = null;
 		for (const it of list || []) {
 			if (it.group !== group) {
 				group = it.group;
-				const title = document.createElement("div");
-				title.className = "pp-cat-title";
-				title.textContent = CAT_GROUPS[group] || group;
-				box.appendChild(title);
+				if (catGroup === null) catGroup = group;
+				const t = document.createElement("button");
+				t.type = "button";
+				t.className = "pp-cat-tab";
+				t.setAttribute("role", "tab");
+				t.dataset.group = group;
+				t.textContent = CAT_GROUPS[group] || group;
+				t.addEventListener("click", function () { pickGroup(this.dataset.group); });
+				tabsEl.appendChild(t);
 				grid = document.createElement("div");
 				grid.className = "pp-cat-grid";
+				grid.dataset.group = group;
 				box.appendChild(grid);
 			}
 			const b = document.createElement("button");
@@ -708,6 +792,17 @@
 			b.appendChild(label);
 			b.addEventListener("click", function () { pickProp(this.dataset.prop); });
 			grid.appendChild(b);
+		}
+		pickGroup(catGroup);
+	}
+	// one category's row at a time
+	function pickGroup(g) {
+		catGroup = g;
+		for (const el of $("world-catalog").children) {
+			if (el.dataset && el.dataset.group !== undefined) el.hidden = el.dataset.group !== g;
+			for (const t of el.children || []) {
+				if (t.dataset && t.dataset.group !== undefined && !t.dataset.prop) t.setAttribute("aria-selected", String(t.dataset.group === g));
+			}
 		}
 	}
 	function pickProp(name) {
@@ -759,9 +854,17 @@
 			}
 			return true;
 		}
-		// Kasaba tab with the body in town: the click is where the owner walks to
-		if (mode === "visitor" && tab === "body" && bodyTile) { walkTo(x, y); return true; }
-		if (!worldMode || mode !== "visitor" || tab !== "world") return false;
+		// Ziyaretçi: a resident under the click opens their card on Konuş (main_script); any
+		// other tile is where the owner's body walks to
+		if (uiMode === "visit") {
+			if (typeof pressedResident === "function" && pressedResident()) return false;
+			if (bodyTile) { walkTo(x, y); return true; }
+			$("body-msg").textContent = "Önce kasabaya gir; sonra haritaya tıklayınca oraya yürürsün";
+			return true;
+		}
+		// Yaşam: a click selects a resident (main_script); İnşa: the tool works on the tile
+		if (uiMode !== "build") return false;
+		if (!worldMode) { worldNote("Önce aşağıdan bir araç seç: Eşya koy, Engel koy, Kaldır ya da Sakini taşı"); return true; }
 		const at = t => t[0] === x && t[1] === y;
 		if (worldMode === "block") {
 			worldSend({ type: "block", x, y, on: true });
@@ -815,6 +918,72 @@
 		if (typeof confirm === "function" && !confirm("Koyduğun bütün engel ve eşyalar kalkacak, yıktığın duvarlar geri konacak. Emin misin?")) return;
 		worldSend({ type: "clear" });
 	});
+
+	// Ortam (İnşa): weather, temperature, power in a small panel above the bar
+	function setEnvOpen(on) {
+		$("world-env").hidden = !on;
+		$("world-env-toggle").setAttribute("aria-expanded", String(on));
+	}
+	$("world-env-toggle").addEventListener("click", function () { setEnvOpen($("world-env").hidden); });
+
+	// ---- modes: Yaşam · İnşa · Ziyaretçi. The bar's middle follows the mode (CSS reads
+	// data-ui-mode) and so does a map click (worldClick). Changing the mode closes the panel.
+	function setUiMode(m) {
+		if (!UI_MODES.includes(m) || m === uiMode) return;
+		uiMode = m;
+		window.uiMode = m;  // main_script's drag block: residents and things are dragged in İnşa only
+		$("control-bar").dataset.uiMode = m;
+		for (const b of document.querySelectorAll("#mode-switch [data-ui-mode]")) {
+			b.setAttribute("aria-pressed", String(b.dataset.uiMode === m));
+		}
+		if (m !== "build") { setWorldMode(null); setEnvOpen(false); }
+		$("body-msg").textContent = "";
+		renderBody();
+		if (typeof closeCard === "function") closeCard();
+	}
+	window.setUiMode = setUiMode;
+	for (const b of document.querySelectorAll("#mode-switch [data-ui-mode]")) {
+		b.addEventListener("click", function () { setUiMode(this.dataset.uiMode); });
+	}
+	// Ziyaretçi tray: Sipariş / Olay open the panel on that form (main_script owns the panel)
+	for (const b of document.querySelectorAll("#visit-tray [data-visit-tab]")) {
+		b.addEventListener("click", function () {
+			if (typeof selectVisitor === "function") selectVisitor(this.dataset.visitTab);
+		});
+	}
+	// Keys: 1 / 2 / 3 = speed, Tab = the next resident (Yaşam, with nothing focused). Never while
+	// typing in a field (main_script's Space pause has the same rule)
+	const SPEED_KEYS = { Digit1: 5, Digit2: 15, Digit3: 40 };
+	function typingIn(t) {
+		if (!t) return false;
+		if (t.isContentEditable) return true;
+		return t.tagName === "TEXTAREA" || t.tagName === "SELECT" || (t.tagName === "INPUT" && t.type !== "range");
+	}
+	function nextResident(back) {
+		const names = [...document.querySelectorAll(".persona-chip")].map(c => c.getAttribute("data-persona-name"));
+		if (!names.length || typeof selectPersona !== "function") return;
+		const i = names.indexOf(who);
+		selectPersona(names[i < 0 ? (back ? names.length - 1 : 0) : (i + (back ? -1 : 1) + names.length) % names.length]);
+	}
+	if (document.addEventListener) {
+		document.addEventListener("keydown", function (e) {
+			if (e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target)) return;
+			if (SPEED_KEYS[e.code] && !e.repeat) {
+				const slider = $("speed_slider");
+				slider.value = String(SPEED_KEYS[e.code]);
+				slider.dispatchEvent(new Event("input"));  // main_script's slider handler sets the speed
+				e.preventDefault();
+				return;
+			}
+			// Tab keeps moving the focus between controls; only from the map it walks the residents
+			const onPage = !e.target || e.target === document.body || e.target.tagName === "CANVAS";
+			if (e.key === "Tab" && uiMode === "life" && onPage) {
+				e.preventDefault();
+				nextResident(e.shiftKey);
+			}
+		});
+	}
+	// ---- end modes
 
 	for (const b of document.querySelectorAll("#card-tabs .sc-tab")) {
 		b.addEventListener("click", function () { setTab(this.dataset.tab, false); });

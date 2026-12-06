@@ -43,11 +43,12 @@ def _night_curve():
 
 class PanelTest(unittest.TestCase):
     def test_the_world_pane_has_the_new_controls(self):
-        html = render("outside_panel.html")
+        # the İnşa tray lives in the command bar (home.html); Taşı stays on the resident's card
+        html = render("outside_panel.html") + (TEMPLATES / "home.html").read_text(encoding="utf-8")
         for ident in ("world-catalog", "world-own", "world-hint", "world-power", "world-undo",
                       "world-clear", "sel-carry"):
             self.assertIn(f'id="{ident}"', html)
-        for label in ('data-world-mode="carry"', "Sakini taşı", "Bir sakini tutup sürükle",
+        for label in ('data-world-mode="carry"', "Sakini taşı", "sürükleyip taşıyabilirsin",
                       "Kendi eşyan", "Elektrik kesintisi", "Geri al", "Hepsini temizle",
                       "Duvar yık", ">Taşı<"):
             self.assertIn(label, html)
@@ -74,15 +75,18 @@ const sandbox = { document: doc, confirm: q => { confirms.push(q); return confir
 ) + r"""
 const tick = () => new Promise(r => setImmediate(r));
 const click = b => b.handlers.click.forEach(f => f.call(b, {}));
-const buttons = () => byId("world-catalog").children.flatMap(g => g.children);
+const buttons = () => byId("world-catalog").children.flatMap(g => g.children).filter(b => b.dataset.prop !== undefined);
 const out = {};
 (async () => {
   await tick();
-  sandbox.window.syncCard("visitor", null);
-  click(tabs[2]);                                   // Dünya
+  sandbox.window.setUiMode("build");                // İnşa (was the Dünya tab)
   click(modes[1]);                                  // Eşya koy: the catalog opens
   out.catalog = [byId("world-catalog").hidden, byId("world-own").hidden, buttons().length,
-    byId("world-catalog").children.filter(c => c.className === "pp-cat-title").map(c => c.textContent)];
+    byId("world-catalog").children[0].children.map(c => c.textContent)];   // the category tabs
+  const grids = byId("world-catalog").children.slice(1);
+  out.one_row = grids.filter(g => !g.hidden).map(g => g.dataset.group);   // one category at a time
+  click(byId("world-catalog").children[0].children[1]);                   // Süs
+  out.row_after = grids.filter(g => !g.hidden).map(g => g.dataset.group);
   const fence = buttons().find(b => b.dataset.prop === "çit");
   out.fence = [fence.children.map(c => c.textContent), fence.title];
   click(fence);
@@ -110,7 +114,8 @@ const out = {};
   confirmAnswer = true;
   click(byId("world-clear")); await tick();
   out.confirms = confirms.length;
-  // the card's Taşı: the selected resident, the next tile, then the mode is off
+  // the card's Taşı (Yaşam): the selected resident, the next tile, then the mode is off
+  sandbox.window.setUiMode("life");
   sandbox.window.syncCard("person", "Ayşe Kaya");
   click(byId("sel-carry"));
   out.card_flag = sandbox.window.carryMode;
@@ -148,6 +153,8 @@ class WorldTabRunTest(unittest.TestCase):
         self.assertEqual(g["fence"], [["🪵", "çit"], "çit (yolu kapatır)"])
         self.assertEqual(g["picked"], ["çit"])
         self.assertEqual(g["closed"], [True, True])
+        self.assertEqual(g["one_row"], ["oturma"])
+        self.assertEqual(g["row_after"], ["süs"])
 
     def test_a_late_reply_does_not_overwrite_the_latest_users_message(self):
         self.assertEqual(self.got["race"], "Bir sakine, sonra gideceği kareye tıkla")

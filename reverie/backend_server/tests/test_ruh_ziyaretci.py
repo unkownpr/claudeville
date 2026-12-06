@@ -379,7 +379,7 @@ const tick = () => new Promise(r => setImmediate(r));
 const texts = el => el.children.map(r => (r.children.length ? r.children.map(c => c.textContent).join("|") : r.textContent));
 (async () => {
   await tick();
-  sandbox.window.syncCard("visitor", null);
+  sandbox.window.setUiMode("visit");                // Ziyaretçi (was the visitor card's Kasaba tab)
   out.first_tab = byId("body-toggle").textContent;
   feed = Object.assign({}, feed, { visitor: { money: 5, tile: [3, 4], near: ["Ayşe Demir"] } });
   click(byId("body-toggle")); await tick(); await tick();
@@ -447,14 +447,15 @@ class PageScriptRunTest(unittest.TestCase):
         self.assertNotIn("Kimsiniz?", " ".join(got["talk_log"]))  # a phone answer is not a spoken line
 
     def test_panel_has_the_kasaba_and_mesaj_parts(self):
-        html = render("outside_panel.html")
+        # Kasaba is the command bar's Ziyaretçi tray (home.html); Mesaj is Konuş's Telefon way
+        html = render("outside_panel.html") + (REPO / "environment/frontend_server/templates/home/home.html").read_text(encoding="utf-8")
         for ident in ("pane-body", "body-toggle", "body-state", "pane-phone", "phone-log",
                       "phone-text", "phone-send", "say-mode"):
             self.assertIn(f'id="{ident}"', html)
         self.assertIn(">Mesaj at<", html)
         self.assertIn(">Kasabaya gir<", html)
-        self.assertIn('data-tab="body"', html)
-        self.assertIn('data-tab="phone"', html)
+        self.assertIn('data-ui-mode="visit"', html)
+        self.assertIn('data-talk="phone"', html)
 
     def test_map_draws_and_walks_the_body(self):
         js = (REPO / "environment/frontend_server/templates/home/main_script.html").read_text(encoding="utf-8")

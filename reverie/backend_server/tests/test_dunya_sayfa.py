@@ -26,10 +26,12 @@ def tearDownModule():
 
 
 class DunyaPanelTest(unittest.TestCase):
-    def test_visitor_card_has_the_world_tab_and_pane(self):
-        html = render("outside_panel.html")
-        self.assertIn('data-tab="world"', html)
-        self.assertIn(">Dünya<", html)
+    def test_the_build_mode_holds_the_world_tray(self):
+        # the Dünya tab became the İnşa mode of the command bar (home.html)
+        html = (FRONTEND / "templates" / "home" / "home.html").read_text(encoding="utf-8")
+        self.assertIn('data-ui-mode="build"', html)
+        self.assertIn(">İnşa<", html)
+        self.assertNotIn('data-tab="world"', render("outside_panel.html"))
         for ident in ("pane-world", "world-weather", "world-feel", "world-weather-send", "world-mode",
                       "world-prop", "world-msg"):
             self.assertIn(f'id="{ident}"', html)
@@ -103,10 +105,9 @@ const out = {};
   await tick();
   out.selects = [byId("world-weather").value, byId("world-feel").value];
   out.drawn = drawn.length;
-  sandbox.window.syncCard("visitor", null);
-  click(tabs[2]);                                   // Dünya
-  out.pane = [byId("pane-world").hidden, byId("outside-form").hidden, byId("pane-feed").hidden];
-  out.free_click = sandbox.window.worldClick(1, 2);  // no mode yet: the click selects as before
+  sandbox.window.setUiMode("build");                // İnşa (was the Dünya tab)
+  out.pane = [byId("control-bar").dataset.uiMode];
+  out.free_click = [sandbox.window.worldClick(1, 2), posts.length];  // no tool yet: taken, nothing sent
   click(modes[0]);                                  // Engel koy
   out.pressed = modes.map(b => b.attrs["aria-pressed"]);
   out.block_click = sandbox.window.worldClick(5, 6); await tick(); await tick();
@@ -124,7 +125,7 @@ const out = {};
   byId("world-weather").value = "fırtınalı"; byId("world-feel").value = "serin";
   click(byId("world-weather-send")); await tick();
   byId("world-weather").value = ""; click(byId("world-weather-send")); await tick();
-  click(tabs[0]);                                   // Sipariş: the mode goes off
+  sandbox.window.setUiMode("life");                 // Yaşam: the tool goes off
   out.off = [modes.map(b => b.attrs["aria-pressed"]), sandbox.window.worldClick(5, 6)];
   out.posts = posts;
   console.log(JSON.stringify(out));
@@ -144,8 +145,8 @@ const out = {};
         got = json.loads(done.stdout.strip().splitlines()[-1])
         self.assertEqual(got["selects"], ["karlı", "ayaz"])  # the run's choice fills the form
         self.assertEqual(got["drawn"], 1)                    # main_script got the world to draw
-        self.assertEqual(got["pane"], [False, True, True])
-        self.assertFalse(got["free_click"])
+        self.assertEqual(got["pane"], ["build"])
+        self.assertEqual(got["free_click"], [True, 0])
         self.assertEqual(got["pressed"], ["true", "false", "false"])
         self.assertTrue(got["block_click"])
         self.assertEqual(got["msg"], "Engel kondu.")

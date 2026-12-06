@@ -15,46 +15,162 @@
   {% endfor %}
 </div>
 
-<!-- Top bar: one thin line. Title, clock + play/pause/skip + speed + status dot, settings -->
-<div id="control-bar" class="ui-overlay top-bar">
-  <span class="tb-title">Çınarlı</span>
-  <span class="tb-sep" aria-hidden="true"></span>
-  <div class="time-display">
-    <span id="game-time-content">--:--</span>
+<!-- The command bar (bottom, full width, one piece). Left: clock, play / pause / skip, speed, the
+     three modes. Middle: what the mode shows (Yaşam = resident portraits, İnşa = the build tray,
+     Ziyaretçi = the owner's body, wallet, order and event). Right: sound, save, settings.
+     The mode also decides what a map click means (outside_script: setUiMode / worldClick). -->
+<div id="control-bar" class="ui-overlay cmd-bar" data-ui-mode="life" role="region" aria-label="Kumanda">
+  <div class="cb-left">
+    <div class="cb-row">
+      <span class="tb-title">Çınarlı</span>
+      <div class="time-display">
+        <span id="game-time-content">--:--</span>
+      </div>
+      <!-- Simulation status: a small dot (the sentence is its tooltip); updateSimStatus() (main_script) feeds it -->
+      <div id="sim-status" class="sim-status" data-state="ready" role="status" aria-live="polite">
+        <span class="sim-dot" aria-hidden="true"></span>
+        <span id="sim-status-text" class="sr-only">Hazır</span>
+      </div>
+    </div>
+    <div class="cb-row">
+      <div class="control-buttons">
+        <button id="play_button" class="control-btn" title="Oynat" aria-label="Oynat">
+          <span class="icon">▶</span>
+        </button>
+        <button id="pause_button" class="control-btn" title="Duraklat (boşluk)" aria-label="Duraklat">
+          <span class="icon">⏸</span>
+        </button>
+        <button id="skip_button" class="control-btn" title="Sonraki eyleme geç" aria-label="Sonraki eyleme geç">
+          <span class="icon">⏭</span>
+        </button>
+      </div>
+      <div class="speed-control">
+        <input type="range" id="speed_slider" min="1" max="50" value="5" aria-label="Hız" title="Hız (1, 2, 3)">
+        <span id="speed_label">5x</span>
+      </div>
+    </div>
   </div>
-  <div class="control-buttons">
-    <button id="play_button" class="control-btn" title="Oynat" aria-label="Oynat">
-      <span class="icon">▶</span>
+  <div id="mode-switch" class="cb-modes" role="group" aria-label="Kip">
+    <button type="button" class="mode-btn" data-ui-mode="life" aria-pressed="true" title="Yaşam: sakinleri izle, birini seç">
+      <span class="mode-icon" aria-hidden="true">🏡</span><span class="mode-label">Yaşam</span></button>
+    <button type="button" class="mode-btn" data-ui-mode="build" aria-pressed="false" title="İnşa: eşya, engel, duvar, ortam">
+      <span class="mode-icon" aria-hidden="true">🔨</span><span class="mode-label">İnşa</span></button>
+    <button type="button" class="mode-btn" data-ui-mode="visit" aria-pressed="false" title="Ziyaretçi: kasabaya gir, sipariş ver, olay başlat">
+      <span class="mode-icon" aria-hidden="true">🧑</span><span class="mode-label">Ziyaretçi</span></button>
+  </div>
+  <div class="cb-mid">
+    <!-- Yaşam: one portrait per resident (avatar, first name, mood emoji, one line of action) -->
+    <div id="bottom-strip" class="bottom-strip cb-tray" data-tray="life" role="group" aria-label="Sakinler">
+      <div id="chip-list" class="chip-list">
+        {% for p_name, p_name_os in persona_names %}
+        <div class="chip persona-chip" id="chip__{{ p_name_os }}" data-persona-name="{{ p_name }}"
+             role="button" tabindex="0" aria-pressed="false" title="{{ p_name }}">
+          <span class="chip-avatar">
+            <img src="{% static 'assets/characters/' %}{{ p_name_os }}.png"
+                 onerror="this.src='{% static 'img/atlas.png' %}';" alt="">
+          </span>
+          <span class="chip-text">
+            <span class="chip-head">
+              <span class="chip-name" id="name__{{ p_name_os }}">{{ p_name.split.0 }}</span>
+              <span class="chip-mood" id="mood__{{ p_name_os }}"></span>
+              <i class="chip-new" aria-hidden="true"></i>
+            </span>
+            <span class="chip-action" id="current_action__{{ p_name_os }}"></span>
+          </span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    <!-- İnşa: tools, then the prop tray (category tabs + one row of things); Ortam opens above -->
+    <div id="pane-world" class="cb-tray build-tray" data-tray="build" role="group" aria-label="İnşa">
+      <div class="bt-row">
+        <div id="world-mode" class="pp-seg pp-modes" role="group" aria-label="Haritaya tıklayınca">
+          <button type="button" class="pp-btn small" data-world-mode="prop" aria-pressed="false"><span aria-hidden="true">🪑</span> Eşya koy</button>
+          <button type="button" class="pp-btn small" data-world-mode="block" aria-pressed="false"><span aria-hidden="true">🚧</span> Engel koy</button>
+          <button type="button" class="pp-btn small" data-world-mode="remove" aria-pressed="false" title="Senin koyduğunu kaldırır, haritanın duvarını yıkar; yıkık duvara tıklamak onu geri koyar"><span aria-hidden="true">⛏</span> Kaldır / Duvar yık</button>
+          <button type="button" class="pp-btn small" data-world-mode="carry" aria-pressed="false"><span aria-hidden="true">✋</span> Sakini taşı</button>
+        </div>
+        <div class="bt-status">
+          <div id="world-hint" class="pp-note">Bir araç seç, sonra haritaya tıkla. Sakini, eşyanı ya da engelini sürükleyip taşıyabilirsin.</div>
+          <div id="world-msg" class="pp-note" role="status"></div>
+        </div>
+        <div class="pp-seg pp-modes pp-acts">
+          <button id="world-undo" type="button" class="pp-btn small" title="Son değişikliği geri al"><span aria-hidden="true">↶</span> Geri al</button>
+          <button id="world-clear" type="button" class="pp-btn small">Hepsini temizle</button>
+          <button id="world-env-toggle" type="button" class="pp-btn small" aria-expanded="false" aria-controls="world-env"><span aria-hidden="true">🌦</span> Ortam</button>
+        </div>
+      </div>
+      <div class="bt-row bt-tray">
+        <div id="world-catalog" class="pp-cat" role="group" aria-label="Eşya kataloğu" hidden></div>
+        <div id="world-own" class="pp-field" hidden>
+          <label class="pp-label sr-only" for="world-prop">Kendi eşyan</label>
+          <input id="world-prop" maxlength="60" placeholder="Kendi eşyan: ör. bisiklet" autocomplete="off">
+        </div>
+      </div>
+      <!-- Ortam: weather, temperature, power (a small panel above the bar) -->
+      <div id="world-env" class="world-env" role="group" aria-label="Ortam" hidden>
+        <div class="pp-weather">
+          <div class="pp-field">
+            <label class="pp-label" for="world-weather">Hava</label>
+            <select id="world-weather">
+              <option value="">Takvime bırak</option>
+              <option value="açık">Açık</option>
+              <option value="bulutlu">Bulutlu</option>
+              <option value="yağmurlu">Yağmurlu</option>
+              <option value="karlı">Karlı</option>
+              <option value="sisli">Sisli</option>
+              <option value="rüzgârlı">Rüzgârlı</option>
+              <option value="fırtınalı">Fırtınalı</option>
+            </select>
+          </div>
+          <div class="pp-field">
+            <label class="pp-label" for="world-feel">Sıcaklık</label>
+            <select id="world-feel">
+              <option value="">(mevsimine göre)</option>
+              <option value="ayaz">Ayaz</option>
+              <option value="serin">Serin</option>
+              <option value="ılık">Ilık</option>
+              <option value="sıcak">Sıcak</option>
+            </select>
+          </div>
+          <button id="world-weather-send" type="button" class="pp-btn primary">Havayı uygula</button>
+        </div>
+        <button id="world-power" type="button" class="pp-btn small" aria-pressed="false">Elektrik kesintisi</button>
+      </div>
+    </div>
+    <!-- Ziyaretçi: the owner's own body on the map (residents see a stranger), wallet, order, event -->
+    <div id="visit-tray" class="cb-tray visit-tray" data-tray="visit" role="group" aria-label="Ziyaretçi">
+      <div id="pane-body" class="vt-body">
+        <button id="body-toggle" type="button" class="pp-btn primary">Kasabaya gir</button>
+        <div class="vt-text">
+          <div id="body-state" class="pp-note" role="status"></div>
+          <div id="body-msg" class="pp-note" role="status"></div>
+          <div class="pp-hint">Kasabadayken haritaya tıkla: oraya yürürsün; ok tuşları bir kare yürütür. Bir sakine tıkla: onunla konuş.</div>
+        </div>
+      </div>
+      <span class="vt-wallet" title="Cüzdan"><span aria-hidden="true">👛</span> <span id="outside-wallet">-</span></span>
+      <button id="visit-order" type="button" class="pp-btn" data-visit-tab="order"><span aria-hidden="true">🛒</span> Sipariş</button>
+      <button id="visit-event" type="button" class="pp-btn" data-visit-tab="event"><span aria-hidden="true">📣</span> Olay</button>
+    </div>
+  </div>
+  <div class="cb-right">
+    <!-- Residents' voice (ElevenLabs): off until pressed; heard only when zoomed in (main_script "voice") -->
+    <button id="voice_button" type="button" class="control-btn" title="Sakinlerin sesi: kapalı" aria-label="Sakinlerin sesi"
+            aria-pressed="false">
+      <span class="icon">🔇</span>
     </button>
-    <button id="pause_button" class="control-btn" title="Duraklat" aria-label="Duraklat">
-      <span class="icon">⏸</span>
+    <div class="speed-control"><input type="range" id="voice_volume" min="0" max="100" value="70" aria-label="Ses seviyesi" title="Ses seviyesi" hidden></div>
+    <button id="save_button" type="button" class="control-btn" title="Kayıt: kaydet ve kayıtlı oyunlar (Esc)" aria-label="Kayıt">
+      <span class="icon">💾</span>
     </button>
-    <button id="skip_button" class="control-btn" title="Sonraki eyleme geç" aria-label="Sonraki eyleme geç">
-      <span class="icon">⏭</span>
+    <button id="settings_button" type="button" class="control-btn" title="Ayarlar" aria-label="Ayarlar"
+            aria-expanded="false" aria-controls="settings-pop">
+      <span class="icon">⚙</span>
     </button>
   </div>
-  <div class="speed-control">
-    <input type="range" id="speed_slider" min="1" max="50" value="5" aria-label="Hız" title="Hız">
-    <span id="speed_label">5x</span>
-  </div>
-  <!-- Simulation status: a small dot (the sentence is its tooltip); updateSimStatus() (main_script) feeds it -->
-  <div id="sim-status" class="sim-status" data-state="ready" role="status" aria-live="polite">
-    <span class="sim-dot" aria-hidden="true"></span>
-    <span id="sim-status-text" class="sr-only">Hazır</span>
-  </div>
-  <!-- Residents' voice (ElevenLabs): off until pressed; heard only when zoomed in (main_script "voice") -->
-  <button id="voice_button" type="button" class="control-btn" title="Sakinlerin sesi: kapalı" aria-label="Sakinlerin sesi"
-          aria-pressed="false">
-    <span class="icon">🔇</span>
-  </button>
-  <div class="speed-control"><input type="range" id="voice_volume" min="0" max="100" value="70" aria-label="Ses seviyesi" title="Ses seviyesi" hidden></div>
-  <button id="settings_button" type="button" class="control-btn" title="Ayarlar" aria-label="Ayarlar"
-          aria-expanded="false" aria-controls="settings-pop">
-    <span class="icon">⚙</span>
-  </button>
 </div>
 
-<!-- Model stopped / unreachable / waiting: one line under the bar (filled by renderSimStatus) -->
+<!-- Model stopped / unreachable / waiting: one line at the top (filled by renderSimStatus) -->
 <div id="status-strip" class="ui-overlay status-strip" role="status" hidden></div>
 
 <!-- Settings popover: resident set, new town, start / stop, spend limit, zoom, video mode -->
@@ -170,35 +286,8 @@
 <div id="video-badge" class="ui-overlay video-badge" aria-hidden="true">Çınarlı · yapay zekâ kasabası <span id="video-clock"></span></div>
 <div id="video-caption" class="video-caption" role="status" aria-live="polite"></div>
 
-<!-- Bottom strip: the visitor chip first, then one chip per resident (avatar, first name, mood emoji, one line of action) -->
-<div id="bottom-strip" class="ui-overlay bottom-strip" role="group" aria-label="Sakinler">
-  <div id="visitor-chip" class="chip visitor-chip" role="button" tabindex="0" aria-pressed="false"
-       aria-controls="side-card" title="Ziyaretçi: sipariş, olay, kasaba akışı">
-    <span class="chip-avatar" aria-hidden="true">🧑</span>
-    <span class="chip-name">Ziyaretçi · <span id="outside-wallet">-</span></span>
-  </div>
-  <div id="chip-list" class="chip-list">
-    {% for p_name, p_name_os in persona_names %}
-    <div class="chip persona-chip" id="chip__{{ p_name_os }}" data-persona-name="{{ p_name }}"
-         role="button" tabindex="0" aria-pressed="false" title="{{ p_name }}">
-      <span class="chip-avatar">
-        <img src="{% static 'assets/characters/' %}{{ p_name_os }}.png"
-             onerror="this.src='{% static 'img/atlas.png' %}';" alt="">
-      </span>
-      <span class="chip-text">
-        <span class="chip-head">
-          <span class="chip-name" id="name__{{ p_name_os }}">{{ p_name.split.0 }}</span>
-          <span class="chip-mood" id="mood__{{ p_name_os }}"></span>
-          <i class="chip-new" aria-hidden="true"></i>
-        </span>
-        <span class="chip-action" id="current_action__{{ p_name_os }}"></span>
-      </span>
-    </div>
-    {% endfor %}
-  </div>
-</div>
-
-<!-- The one card: the selected resident (Konuş / Ver / Günlük) or the visitor (Sipariş / Olay / Akış) -->
+<!-- The one panel above the bar: the selected resident (Durum / Konuş / İlişkiler / Günlük) or the
+     visitor's order and event forms; the town feed (top right) -->
 {% include 'home/outside_panel.html' %}
 
 <!-- Menu Overlay (ESC to toggle) -->

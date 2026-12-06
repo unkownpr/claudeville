@@ -22,12 +22,12 @@ html, body {
   display: block;
 }
 
-/* ===== LAYOUT GRID: three surfaces float 16 px off the edges =====
-   top bar (top centre) · strip (bottom, full width) · one card (right, above the strip) */
+/* ===== LAYOUT GRID: the surfaces float 16 px off the edges =====
+   command bar (bottom, full width) · one panel (left, above the bar) · feed (top right) ·
+   status line (top centre). --cmd-h is the bar's real height (main_script: syncBarHeight) */
 :root {
   --ui-gap: 16px;
-  --bar-h: 44px;
-  --strip-h: 54px;
+  --cmd-h: 96px;
   --danger: #e5534b;
   --ui-fast: 0.18s;
   --ui-slide: 0.25s;
@@ -66,31 +66,123 @@ html, body {
   display: none !important;
 }
 
-/* ===== TOP BAR: one thin line ===== */
-.top-bar {
-  top: var(--ui-gap);
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
+/* ===== COMMAND BAR: bottom, one piece. left (clock, play, speed) · modes · middle (the mode's
+   tray) · right (sound, save, settings) ===== */
+.cmd-bar {
+  left: var(--ui-gap);
+  right: var(--ui-gap);
+  bottom: var(--ui-gap);
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "left modes mid right";
   align-items: center;
   gap: 12px;
-  box-sizing: border-box;
-  height: var(--bar-h);
-  padding: 0 6px 0 16px;
+  min-height: 76px;
+  padding: 8px 10px;
   border-radius: 14px;
+}
+
+.cb-left {
+  grid-area: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cb-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   white-space: nowrap;
-  max-width: calc(100vw - 2 * var(--ui-gap));
+}
+
+.cb-right {
+  grid-area: right;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cb-mid {
+  grid-area: mid;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+}
+
+/* buttons in the bar keep their own width (the panel's are full width) */
+.cmd-bar .pp-btn {
+  width: auto;
+  white-space: nowrap;
+}
+
+.cmd-bar .pp-hint {
+  text-align: left;
+}
+
+/* the middle shows the mode's own tray only */
+.cmd-bar .cb-tray {
+  display: none;
+}
+
+.cmd-bar[data-ui-mode="life"] [data-tray="life"],
+.cmd-bar[data-ui-mode="build"] [data-tray="build"],
+.cmd-bar[data-ui-mode="visit"] [data-tray="visit"] {
+  display: flex;
+}
+
+/* Yaşam · İnşa · Ziyaretçi: the pressed one is the mode you are in (green + a bar under it) */
+.cb-modes {
+  grid-area: modes;
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.mode-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 62px;
+  min-height: 52px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.75);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background var(--ui-fast) ease, color var(--ui-fast) ease;
+}
+
+.mode-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.mode-btn[aria-pressed="true"] {
+  background: rgba(76, 175, 80, 0.22);
+  border-color: #4CAF50;
+  color: #fff;
+  font-weight: 700;
+  box-shadow: inset 0 -3px 0 #4CAF50;
+}
+
+.mode-icon {
+  font-size: 18px;
+  line-height: 1;
 }
 
 .tb-title {
   font-weight: 700;
   letter-spacing: 0.3px;
-}
-
-.tb-sep {
-  width: 1px;
-  height: 20px;
-  background: rgba(255, 255, 255, 0.15);
 }
 
 .time-display {
@@ -151,6 +243,9 @@ html, body {
 .sc-tab:focus-visible,
 .sc-close:focus-visible,
 .pp-btn:focus-visible,
+.mode-btn:focus-visible,
+.pp-cat-tab:focus-visible,
+.feed-head:focus-visible,
 .hero-btn:focus-visible {
   outline: 2px solid #7dd87d;
   outline-offset: 2px;
@@ -238,7 +333,7 @@ html, body {
 
 /* Model down / unreachable (or spend limit hit): one line under the bar */
 .status-strip {
-  top: calc(var(--ui-gap) + var(--bar-h) + 8px);
+  top: var(--ui-gap);
   left: 50%;
   transform: translateX(-50%);
   max-width: calc(100vw - 2 * var(--ui-gap));
@@ -476,18 +571,12 @@ kbd {
   cursor: not-allowed;
 }
 
-/* ===== BOTTOM STRIP: visitor chip + one chip per resident ===== */
+/* ===== YAŞAM TRAY: one portrait chip per resident (inside the command bar) ===== */
 .bottom-strip {
-  left: var(--ui-gap);
-  right: var(--ui-gap);
-  bottom: var(--ui-gap);
-  height: var(--strip-h);
-  box-sizing: border-box;
-  display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: 8px;
-  padding: 5px 6px;
-  border-radius: 14px;
 }
 
 .chip-list {
@@ -531,11 +620,6 @@ kbd {
   flex: 1 1 150px;
   min-width: 150px;
   max-width: 260px;
-}
-
-.visitor-chip {
-  flex: none;
-  padding-right: 12px;
 }
 
 .chip-avatar {
@@ -619,12 +703,12 @@ kbd {
 
 /* ===== THE ONE CARD: selected resident or the visitor ===== */
 .side-card {
-  right: var(--ui-gap);
-  bottom: calc(var(--ui-gap) + var(--strip-h) + 8px);
-  width: 320px;
+  left: var(--ui-gap);
+  bottom: calc(var(--ui-gap) + var(--cmd-h) + 8px);
+  width: 360px;
   max-width: calc(100vw - 2 * var(--ui-gap));
-  /* the Dünya pane's map buttons must not hide under a scroll on a 720 px screen */
-  max-height: min(460px, calc(100vh - 190px));
+  /* above the bar, under the status line; the form's button stays in reach on a 720 px screen */
+  max-height: min(460px, calc(100vh - var(--cmd-h) - 72px));
   box-sizing: border-box;
   border-radius: 14px;
   display: flex;
@@ -1005,6 +1089,8 @@ kbd {
 .side-card input[type=time],
 .side-card input[type=text],
 .side-card input:not([type]),
+.cmd-bar select,
+.cmd-bar input:not([type]),
 .settings-pop select,
 .settings-pop input[type=number],
 .settings-pop input[type=text],
@@ -1021,6 +1107,7 @@ kbd {
 }
 
 .side-card select,
+.cmd-bar select,
 .settings-pop select,
 .start-hero select {
   appearance: none;
@@ -1033,6 +1120,7 @@ kbd {
 }
 
 .side-card option,
+.cmd-bar option,
 .settings-pop option,
 .start-hero option {
   background: #1e1e2e;
@@ -1040,6 +1128,7 @@ kbd {
 }
 
 .side-card input::placeholder,
+.cmd-bar input::placeholder,
 .settings-pop input::placeholder {
   color: rgba(255, 255, 255, 0.4);
 }
@@ -1050,6 +1139,8 @@ kbd {
 
 .side-card select:focus-visible,
 .side-card input:focus-visible,
+.cmd-bar select:focus-visible,
+.cmd-bar input:focus-visible,
 .settings-pop select:focus-visible,
 .settings-pop input:focus-visible,
 .start-hero select:focus-visible {
@@ -1246,8 +1337,8 @@ body.video-mode .video-caption.show {
   opacity: 1;
 }
 
-body.video-mode .top-bar,
-body.video-mode .bottom-strip,
+body.video-mode .cmd-bar,
+body.video-mode .feed-box,
 body.video-mode .side-card,
 body.video-mode .settings-pop,
 body.video-mode .status-strip,
@@ -1415,10 +1506,19 @@ body.video-mode .start-hero {
 }
 
 /* ===== RESPONSIVE ADJUSTMENTS ===== */
+@media (max-width: 1180px) {
+  .tb-title {
+    display: none;
+  }
+
+  .mode-btn {
+    min-width: 54px;
+  }
+}
+
 @media (max-width: 900px) {
-  .top-bar {
+  .cmd-bar {
     gap: 8px;
-    padding-left: 12px;
   }
 
   .speed-control input[type="range"] {
@@ -1435,11 +1535,39 @@ body.video-mode .start-hero {
   }
 }
 
+/* A phone or a narrow window: the bar takes three rows (controls + sound/settings, the modes,
+   the mode's tray); the panel goes full width above it */
 @media (max-width: 700px) {
-  .tb-title,
-  .tb-sep {
-    display: none;
+  .cmd-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "left right" "modes modes" "mid mid";
+    row-gap: 6px;
+    padding: 6px 8px;
   }
+
+  .cb-left {
+    gap: 4px;
+  }
+
+  .cb-modes {
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .mode-btn {
+    flex: 1 1 0;
+    flex-direction: row;
+    gap: 6px;
+    min-height: 40px;
+    font-size: 13px;
+  }
+
+  .side-card {
+    left: var(--ui-gap);
+    right: var(--ui-gap);
+    width: auto;
+  }
+
 
   /* touch targets: 40 px on a phone */
   .control-btn,
@@ -1459,24 +1587,6 @@ body.video-mode .start-hero {
 
   .sp-check {
     min-height: 40px;
-  }
-}
-
-/* A phone: the bar's controls do not fit one row (⚙ ran off the screen); two rows, and
-   everything placed under the bar (--bar-h) moves down with it */
-@media (max-width: 480px) {
-  :root {
-    --bar-h: 96px;
-  }
-
-  .top-bar {
-    width: calc(100vw - 2 * var(--ui-gap));
-    flex-wrap: wrap;
-    justify-content: center;
-    align-content: center;
-    row-gap: 8px;
-    column-gap: 8px;
-    padding: 0 10px;
   }
 }
 
@@ -1691,35 +1801,36 @@ body.video-mode .start-hero {
   border-color: #4CAF50;
 }
 
-/* Dünya: weather choice, the map-click modes (Engel koy / Eşya koy / Kaldır) */
-#pane-world {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-#pane-world[hidden] {
-  display: none;
-}
-
-#pane-world .pp-seg .pp-btn {
-  flex: 1 1 0;
-  text-align: center;
-}
-
-/* mode and action rows wrap two to a line on a phone; every button is a 40px touch target */
-#pane-world .pp-modes {
-  flex-wrap: wrap;
-}
-
-#pane-world .pp-modes .pp-btn,
-#pane-world .pp-cat-item,
-#pane-world > .pp-btn {
-  flex: 1 1 calc(50% - 4px);
-  min-height: 40px;
+/* ===== İNŞA TRAY (#pane-world, inside the bar): tools + actions on one row, the prop tray
+   (category tabs + one row of things) under it; Ortam opens above the bar ===== */
+.build-tray {
+  flex: 1;
   min-width: 0;
-  white-space: normal;
-  line-height: 1.15;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.bt-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+#pane-world .pp-modes {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+#pane-world .pp-modes .pp-btn {
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+#pane-world .pp-acts {
+  margin-left: auto;
 }
 
 #pane-world .pp-modes .pp-btn[aria-pressed="true"],
@@ -1727,44 +1838,100 @@ body.video-mode .start-hero {
   background: #4CAF50;
 }
 
-/* Eşya koy: the catalog, grouped, as a grid of icon + name buttons */
-.pp-cat[hidden],
-#world-own[hidden] {
+.bt-tray {
+  min-height: 36px;
+}
+
+.bt-status {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.bt-status .pp-note {
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bt-tray:not(:has(> :not([hidden]))) {
   display: none;
 }
 
-.pp-cat-title {
-  margin: 4px 0 2px;
-  font-size: 0.8em;
-  opacity: 0.75;
+#world-msg:empty {
+  display: none;
+}
+
+/* Eşya koy: category tabs, then the open category's things in one scrolling row */
+.pp-cat[hidden],
+#world-own[hidden],
+#world-hint[hidden] {
+  display: none;
+}
+
+#world-catalog {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.pp-cat-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.pp-cat-tab {
+  min-height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.75);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pp-cat-tab[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-weight: 700;
 }
 
 .pp-cat-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex: 1 1 0;
   gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+
+.pp-cat-grid[hidden] {
+  display: none;
 }
 
 #pane-world .pp-cat-item {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 6px;
-  text-align: left;
-  font-size: 0.85em;
-  overflow: hidden;
+  min-height: 36px;
+  padding: 4px 8px;
+  white-space: nowrap;
+  font-size: 0.9em;
 }
 
 .pp-cat-icon {
   flex: none;
   font-size: 1.25em;
-}
-
-#pane-world .pp-cat-item > span:last-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* the picked thing stands out: white ring and a tick, not only a colour */
@@ -1776,42 +1943,238 @@ body.video-mode .start-hero {
 
 #pane-world .pp-cat-item[aria-pressed="true"]::after {
   content: "\2713";
-  margin-left: auto;
+  margin-left: 2px;
 }
 
-/* Dünya tab: the card takes most of the screen height (between the bar and the strip), a wider
-   body for a 3-column catalog; only the catalog scrolls, the mode and action buttons stay in
-   view. :has() needs no script: the card is "Dünya" while its pane is shown. */
-.side-card:has(#pane-world:not([hidden])) {
-  width: min(420px, calc(100vw - 2 * var(--ui-gap)));
-  max-height: calc(100vh - var(--bar-h) - var(--strip-h) - 2 * var(--ui-gap) - 16px);
-  max-height: calc(100dvh - var(--bar-h) - var(--strip-h) - 2 * var(--ui-gap) - 16px);
+#world-own {
+  flex: none;
 }
 
-#world-catalog {
-  flex: 0 1 auto;
-  min-height: 120px;
-  overflow-y: auto;
-  overflow-x: hidden;
+#world-own input {
+  width: 150px;
 }
 
-/* Hava and Sıcaklık side by side, the apply button under both: saves a row on a phone */
-#pane-world .pp-weather {
+
+
+/* Ortam: a small panel above the bar's right end */
+.world-env {
+  position: fixed;
+  right: var(--ui-gap);
+  bottom: calc(var(--ui-gap) + var(--cmd-h) + 8px);
+  z-index: 110;
+  width: 280px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(20, 20, 30, 0.95);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+}
+
+.world-env .pp-weather {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
 }
 
-#pane-world .pp-weather > .pp-btn {
+.world-env .pp-weather > .pp-btn {
   grid-column: 1 / -1;
 }
 
-#world-catalog[hidden] {
+/* ===== ZİYARETÇİ TRAY: enter / leave, where the body is, wallet, Sipariş and Olay ===== */
+.visit-tray {
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.vt-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vt-body > .pp-btn {
+  flex: none;
+  min-height: 40px;
+}
+
+.vt-text {
+  min-width: 0;
+}
+
+.vt-text > * {
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#body-msg:empty {
   display: none;
 }
 
-#pane-world .pp-acts .pp-btn {
+.vt-wallet {
+  flex: none;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.visit-tray > .pp-btn {
+  flex: none;
+  min-height: 40px;
+}
+
+/* ===== THE PANEL: icon tabs that never wrap, Konuş's three ways ===== */
+.sc-tab-icon {
+  margin-right: 4px;
+}
+
+.sc-tab {
+  white-space: nowrap;
+}
+
+.sc-channel {
+  display: flex;
+  gap: 4px;
+  padding: 6px 12px 0;
+}
+
+.sc-channel .pp-btn {
   flex: 1 1 0;
+  min-height: 32px;
+}
+
+.sc-channel .pp-btn[aria-pressed="true"] {
+  background: rgba(76, 175, 80, 0.3);
+  outline: 1px solid #4CAF50;
+  font-weight: 700;
+}
+
+/* A phone: the trays wrap (after the tray rules above, so these win) */
+@media (max-width: 700px) {
+  /* İnşa and Ziyaretçi trays wrap: tools two to a row, the catalog's tabs scroll sideways */
+  .bt-row,
+  .visit-tray,
+  #world-catalog {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  #pane-world .pp-modes {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  #pane-world .pp-modes .pp-btn {
+    flex: 1 1 calc(50% - 4px);
+  }
+
+  #pane-world .pp-acts {
+    margin-left: 0;
+  }
+
+  #world-catalog,
+  .pp-cat-grid,
+  #world-own,
+  .vt-body {
+    flex: 1 1 100%;
+  }
+
+  .pp-cat-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  #world-own input {
+    width: 100%;
+  }
+
+  .bt-status {
+    flex: 1 1 100%;
+    order: 3;
+  }
+
+  .world-env {
+    left: var(--ui-gap);
+    width: auto;
+  }
+}
+
+/* ===== AKIŞ (top right): folded by default; the newest line shows for a moment ===== */
+.feed-box {
+  top: var(--ui-gap);
+  right: var(--ui-gap);
+  width: 340px;
+  box-sizing: border-box;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.feed-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.feed-new {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ffb74d;
+  color: #1b1b1b;
+  font-size: 11px;
+  text-align: center;
+}
+
+.feed-toast {
+  padding: 0 12px 10px;
+  color: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.feed-body {
+  padding: 0 10px 10px;
+}
+
+.feed-body #player-log {
+  max-height: min(360px, calc(100vh - var(--cmd-h) - 120px));
+  overflow-y: auto;
+}
+
+.pp-goto {
+  cursor: pointer;
+}
+
+.pp-goto:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 6px;
 }
 
 /* the person card's Taşı: carry the selected resident */
@@ -1893,4 +2256,10 @@ body.video-mode .start-hero {
   .ayarlar #ay-key-list li, .ayarlar #ay-profile-list li { flex-wrap: wrap; }
   .ayarlar .ay-submit { justify-self: stretch; }
   .ayarlar .ay-btn { min-height: 40px; }
+}
+
+@media (max-width: 700px) {
+  .feed-box {
+    width: min(240px, calc(100vw - 2 * var(--ui-gap)));
+  }
 }

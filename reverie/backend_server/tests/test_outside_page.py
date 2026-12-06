@@ -97,13 +97,15 @@ class PanelTest(unittest.TestCase):
         html = render("outside_panel.html")
         # the select stays (hidden) with every value the page posts, incl. event_cancel
         self.assertRegex(html, r'<select id="outside-action" hidden')
-        tabs = re.findall(r'<button type="button" class="sc-tab" role="tab" data-for="(\w+)" data-tab="(\w+)"[^>]*>([^<]+)</button>', html)
+        tabs = re.findall(r'<button type="button" class="sc-tab" role="tab" data-for="(\w+)" data-tab="(\w+)"[^>]*>'
+                          r'<span class="sc-tab-icon" aria-hidden="true">[^<]+</span>([^<]+)</button>', html)
+        # Mesaj and Ver are Konuş's ways now; Kasaba is the Ziyaretçi mode, Dünya the İnşa mode, Akış top right
         self.assertEqual(tabs, [
-            ("person", "say", "Konuş"), ("person", "phone", "Mesaj"), ("person", "give", "Ver"),
-            ("person", "diary", "Günlük"), ("person", "rel", "İlişkiler"),
-            ("visitor", "body", "Kasaba"), ("visitor", "order", "Sipariş"), ("visitor", "event", "Olay"),
-            ("visitor", "world", "Dünya"), ("visitor", "feed", "Akış"),
+            ("person", "state", "Durum"), ("person", "say", "Konuş"), ("person", "rel", "İlişkiler"),
+            ("person", "diary", "Günlük"), ("visitor", "order", "Sipariş"), ("visitor", "event", "Olay"),
         ])
+        ways = re.findall(r'data-talk="(\w+)"[^>]*>[\s\S]*?</span> ([^<]+)</button>', html)
+        self.assertEqual(ways, [("say", "Sesle"), ("phone", "Telefon"), ("give", "Para ver")])
         self.assertNotIn('data-tab="event_cancel"', html)  # cancel = button in the open-events list
         js = render("outside_script.html")
         self.assertIn('const SEGMENT_ACTIONS = ["say", "give", "order", "event"];', js)
@@ -173,7 +175,7 @@ class PanelTest(unittest.TestCase):
         self.assertIn("visitor.money", js)
         self.assertIn(" TL", js)
         home = (FRONTEND / "templates" / "home" / "home.html").read_text()
-        self.assertRegex(home, r'id="visitor-chip"[\s\S]*Ziyaretçi · <span id="outside-wallet"')
+        self.assertRegex(home, r'id="visit-tray"[\s\S]*title="Cüzdan"[\s\S]*<span id="outside-wallet"')
 
 
 class ShowPanelTest(unittest.TestCase):
