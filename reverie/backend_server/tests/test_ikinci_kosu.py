@@ -179,5 +179,54 @@ class VoiceAgainTest(unittest.TestCase):
         self.assertEqual(cs._visitor_again_note(self.halime("beni  DUYUYOR musun?")) != "", True)
 
 
+class AddressAndNameTest(unittest.TestCase):
+    """4: one stranger, "sen" and "siz" from Halime; "ben Deniz" never learned."""
+
+    def test_the_address_comes_with_examples_and_the_other_form_is_measured(self):
+        s = stranger_scratch(72, "kaderci", visitor_name=None)
+        self.assertIn('Ona "siz" diye hitap ediyorsun. Örneğin: "buyurun", "geldiniz"',
+                      visitor.situation(s))
+        young = stranger_scratch(20, "meraklı", visitor_name=None)
+        self.assertIn('Örneğin: "buyur", "geldin"', visitor.situation(young))
+        # live replies (feed.jsonl): measured, never rewritten
+        self.assertEqual(visitor.address_slips("Yanınızda bir şey yok, evet.", "sen"), ["yanınızda"])
+        self.assertEqual(visitor.address_slips("Yahşı geldiniz, yeni olduğun için şaşırmıyorum.", "siz"),
+                         ["olduğun"])
+        self.assertEqual(visitor.address_slips("Merhaba. Siz bu kasabaya yeni geldiniz, değil mi?", "siz"), [])
+        self.assertEqual(visitor.address_slips("Allah razı olsun, Deniz denizde.", "siz"), [])
+        reply = "Adın Deniz mi? İsimler de kaderin bir parçasıdır; sen gel, sen dur."
+        with self.assertLogs("persona.visitor", "INFO"):
+            visitor.settle(s, reply)
+        self.assertEqual((s.player_reply, s.address_slips), (reply, 1))
+
+    def test_ben_and_a_name_is_the_name(self):
+        self.assertEqual(visitor.said_name("Merhaba, ben Deniz, bu kasabaya yeni geldim."), "Deniz")
+        self.assertEqual(visitor.said_name("Günaydın, ben Deniz. Müsait olunca bana dönebilir misin?"), "Deniz")
+        for line in ("Ben Ankara'dan geldim.", "ben de geldim", "Ben Deniz ile geldim.", "Bence Ali, haklı."):
+            self.assertIsNone(visitor.said_name(line), line)
+        s = stranger_scratch(visitor_name=None)
+        visitor.learn(s, "Merhaba, ben Deniz, bu kasabaya yeni geldim.")
+        self.assertIn("Sana adının Deniz olduğunu söyledi", visitor.situation(s))
+
+
+class WokenByTalkTest(TownCase):
+    """4: Zehra, "yatakta uyuyor", answered the stranger at her bed "Uyuyordum, ancak bir soruya
+    cevap vermek için uyanıyorum."."""
+
+    def test_a_stranger_talking_at_the_bed_wakes_the_sleeper_and_the_answer_knows(self):
+        s = self.a.scratch
+        s.add_new_action = lambda address, dur, desc, *a: setattr(s, "act_description", desc)
+        s.act_description, s.player_channel, s.player_talk = "yatakta uyuyor", None, []
+        s.player_heard, s.visitor_name, s.age, s.soul_parts, s.name = [], None, 34, {}, "A"
+        self.desk.visitor["tile"] = list(self.here)
+        with mock.patch("persona.needs.is_asleep", side_effect=lambda sc, *a: "uyuyor" in sc.act_description):
+            self.assertTrue(self.do(type="say", name="A", text="Bugün neler yapmayı düşünüyorsun?")[0])
+        self.assertEqual(s.act_description, "uyandırıldı, gözlerini ovuşturuyor")
+        s.player_heard = list(s.player_inbox)
+        self.assertIn("seni uykudan uyandırdı", visitor.situation(s))
+        visitor.settle(s, "Ha? Kimsiniz?")
+        self.assertNotIn("uyandırdı", visitor.situation(s))
+
+
 if __name__ == "__main__":
     unittest.main()

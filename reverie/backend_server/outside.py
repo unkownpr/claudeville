@@ -131,6 +131,8 @@ def _say_apply(desk, reverie, cmd):
         desk.requeue(cmd)  # accepted with a 200: kept for the next step, never dropped
         return
     _leave_previous(desk, reverie, name)
+    if channel == visitor.BODY and needs.is_asleep(s):
+        _woken_by_talk(reverie, persona)
     s.player_channel = channel
     inbox.append([desk.visitor["name"], text])
     visitor.learn(s, text)
@@ -142,6 +144,22 @@ def _say_apply(desk, reverie, cmd):
     else:
         _overheard(desk, reverie, name, text, now)
     desk.feed_add({"type": "say", "name": name, "text": text, "channel": channel})
+
+
+def _woken_by_talk(reverie, persona):
+    """A stranger talking at the bedside wakes the sleeper: the action is waking up, and the
+    answer's situation says so (visitor.situation). Run 2: Zehra, "yatakta uyuyor", answered
+    "Uyuyordum, ancak bir soruya cevap vermek için uyanıyorum." No model call."""
+    s = persona.scratch
+    tile = (getattr(reverie, "personas_tile", None) or {}).get(persona.name)
+    try:
+        address = reverie.maze.place_address(tuple(tile))
+    except (IndexError, KeyError, TypeError, AttributeError):
+        address = s.act_address
+    s.add_new_action(address, 2, "uyandırıldı, gözlerini ovuşturuyor", "😳",
+                     (persona.name, "is", "waking"), None, None, None, None, None, None,
+                     (None, None, None))
+    s.woken_by_talk = True
 
 
 def _voice_scene(reverie, name):
