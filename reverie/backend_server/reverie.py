@@ -39,7 +39,7 @@ from utils import (
 )
 from utils.file_utils import atomic_write_json
 
-from persona import belief, emotions, goals, health, heart, money, needs, persist, places, turkce
+from persona import almanac, belief, emotions, goals, health, heart, money, needs, persist, places, turkce
 from persona.cognitive_modules import perceive
 from persona.persona import CONVERSATION_INIT_RANGE, LINE_KEEPS_TALK, Persona
 
@@ -485,6 +485,7 @@ def _reset_modules():
     money._guests.clear()
     money.set_tills({})
     places.set_active(None)
+    almanac.set_owner_weather(None)
     emotions._minds.clear()
     emotions._store = None
 
@@ -1060,6 +1061,7 @@ class ReverieServer:
                     "last": desk.last,
                     "visitor": desk.visitor,
                     "events": desk.public_events(),
+                    "world": desk.public_world(),
                     "places": sorted(sectors),
                     "shops": sorted(n for n, v in sectors.items() if v.get("shop")),
                     "stats": claude_structure.llm_stats(),
@@ -1500,6 +1502,8 @@ class ReverieServer:
         # Add meta information (step is sent BEFORE increment so frontend knows what step this was)
         movements["meta"]["curr_time"] = self.curr_time.strftime("%B %d, %Y, %H:%M:%S")
         movements["meta"]["step"] = self.step  # Current step being processed
+        if getattr(self, "sim_code", None):  # the owner's weather, walls and things (outside.py)
+            movements["meta"]["world"] = self._get_desk().public_world()
         movements["meta"][
             "had_new_action"
         ] = any_llm_call  # True if any persona made new decision

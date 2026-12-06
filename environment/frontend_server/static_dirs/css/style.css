@@ -1616,3 +1616,23 @@ body.video-mode .start-hero {
 .chip.selected.mood-bad {
   border-color: #4CAF50;
 }
+
+/* Dünya: weather choice, the map-click modes (Engel koy / Eşya koy / Kaldır) */
+#pane-world {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#pane-world[hidden] {
+  display: none;
+}
+
+#pane-world .pp-seg .pp-btn {
+  flex: 1 1 0;
+  text-align: center;
+}
+
+.tb-weather {
+  margin-left: 6px;
+}

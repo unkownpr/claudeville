@@ -30,6 +30,10 @@ SHOW_MAX = 200
 SHOW_NAMES_MAX = 6
 SIGHTS_MAX = 3  # waiting sightings per resident (scratch.sightings); the oldest drops
 DUE_SPREAD = 10  # sim minutes: residents notice a new event 0..N minutes after it starts
+WORLD_MAX = 200  # the owner's walls and things on the map together
+PROP_MAX = 60  # characters of a thing's name
+WEATHER_NEWS_MIN = 120  # sim minutes a weather change stays town news
+NOTICE_R = 5  # tiles: a resident this near a new wall or thing notices it (once)
 ITEMS = {"meal": "yemek", "snack": "atıştırmalık", "drink": "içecek", "purchase": "alışveriş"}
 
 
@@ -317,11 +321,30 @@ def _spread_plan(reverie, event):
     roster = getattr(reverie, "personas", None) or {}
     where = {n: tuple(t) for n, t in (getattr(reverie, "personas_tile", None) or {}).items()
              if n in roster}
+    if event.get("outdoor"):  # the weather: those outside see it, the rest hear it
+        here = [n for n, p in roster.items() if n in where and _outdoors_now(reverie, p)]
+        tiles = {t for s in places.active().sectors if places.active().is_outdoor(s)
+                 for t in _place_tiles(reverie, s)} | {where[n] for n in here}
+    else:
+        here = [n for n, p in roster.items()
+                if fold(_sector_now(reverie, p) or "") == fold(event.get("place") or "")]
     if not tiles or not where:
         return None
-    here = [n for n, p in roster.items()
-            if fold(_sector_now(reverie, p) or "") == fold(event["place"])]
     return spread.plan(event["start"], tiles, where, here)
+
+
+def _outdoors_now(reverie, persona):
+    """Under the open sky: on a tile with no sector (a street) or in an open-air sector."""
+    tile = (getattr(reverie, "personas_tile", None) or {}).get(persona.name)
+    maze = getattr(reverie, "maze", None)
+    if tile and hasattr(maze, "access_tile"):
+        try:
+            sector = maze.access_tile(tuple(tile))["sector"]
+        except (IndexError, KeyError, TypeError):
+            sector = _sector_now(reverie, persona)
+        return not sector or bool(places.active().is_outdoor(sector))
+    sector = _sector_now(reverie, persona)
+    return bool(sector) and bool(places.active().is_outdoor(sector))
 
 
 def _told(persona, line, seen, teller):
@@ -342,7 +365,7 @@ def _news_for(events, persona, now):
     """The resident's town_news: an event with a plan reaches them at its time and with its
     wording; before that only an advance notice (announced before it began) is known."""
     out = []
-    for e in events[:EVENTS_OPEN_MAX]:
+    for e in events:
         line = _news_line(e)
         reach = (e.get("reach") or {}).get(persona.name)
         if reach is None or e["start"] > now:
@@ -358,6 +381,8 @@ def _seed_news(persona, event, seen):
     """A feeling from the kind of event (tehlike, kutlama, kötü haber), weaker when only heard.
     limbic scales it by the resident's temperament (heart.seed); a feeling never stops a step."""
     kind = spread.KINDS.get(event.get("kind"))
+    if event.get("outdoor"):
+        kind = (spread.WEATHER_NEWS.get(event.get("kind")) or ("", None))[1]
     if not kind or not places.active().sectors:
         return
     word, valence, intensity, summary = kind
@@ -397,18 +422,22 @@ def _refresh_news(desk, reverie):
     now = reverie.curr_time
     reg = places.active()
     day_line = almanac.day_line(now.date(), reg.town) if reg.sectors else ""
-    for e in desk.events:
+    desk.weather_news[:] = [e for e in desk.weather_news
+                            if now - e["start"] <= datetime.timedelta(minutes=WEATHER_NEWS_MIN)]
+    news = desk.events[:EVENTS_OPEN_MAX] + desk.weather_news
+    for e in news:
         if not e["woken"] and e["start"] <= now and "reach" not in e:
             e["reach"] = _spread_plan(reverie, e)
             e["woke"] = set()
-    starting = [e for e in desk.events
+    starting = [e for e in news
                 if not e["woken"] and e["start"] <= now and not e["reach"]]
-    spreading = [e for e in desk.events if not e["woken"] and e.get("reach")]
+    spreading = [e for e in news if not e["woken"] and e.get("reach")]
     health.refresh(reverie)
     _arrivals(reverie, desk.events, now)
+    _notice_world(desk, reverie, now)
     for persona in reverie.personas.values():
         s = persona.scratch
-        s.town_news = _news_for(desk.events, persona, now)
+        s.town_news = _news_for(news, persona, now)
         s.day_line = day_line
         awake = not needs.is_asleep(s)
         free = awake and not getattr(s, "chatting_with", None)
@@ -499,17 +528,190 @@ def _show_apply(desk, reverie, cmd):
     text, now = _show_text(cmd["text"]), reverie.curr_time
     seen = _show_seers(reverie, cmd)
     for name in seen:
-        scratch = reverie.personas[name].scratch
-        queue = list(getattr(scratch, "sightings", None) or [])
-        if not any(q.get("text") == text for q in queue):  # the same sight waits once
-            # where it was shown: the chosen place, else the sector the resident stands in now
-            where = _show_place(cmd.get("place")) or _sector_now(reverie, reverie.personas[name])
-            item = {"text": text, "time": now}
-            if where:
-                item["place"] = where
-            scratch.sightings = (queue + [item])[-SIGHTS_MAX:]
+        # where it was shown: the chosen place, else the sector the resident stands in now
+        where = _show_place(cmd.get("place")) or _sector_now(reverie, reverie.personas[name])
+        _sight(reverie.personas[name].scratch, text, now, where)
     desk.feed_add({"type": "show", "text": text, "seen": seen,
                    "place": _show_place(cmd.get("place")) if cmd.get("place") else None})
+
+
+def _sight(scratch, text, now, where):
+    """Queue one sighting (the WP28 GÖRDÜKLERİN section); the same text waits once."""
+    queue = list(getattr(scratch, "sightings", None) or [])
+    if any(q.get("text") == text for q in queue):
+        return
+    item = {"text": text, "time": now}
+    if where:
+        item["place"] = where
+    scratch.sightings = (queue + [item])[-SIGHTS_MAX:]
+
+
+# -- the world: weather, walls and things the owner puts on the map ---------------
+def _weather_check(desk, cmd):
+    weather, feel = cmd.get("weather"), cmd.get("feel")
+    if weather is not None and weather not in almanac.OWNER_WEATHERS:
+        return Reply(False, "Hava: " + ", ".join(almanac.OWNER_WEATHERS) + " ya da takvim.")
+    if feel is not None and (weather is None or feel not in almanac.FEELS):
+        return Reply(False, "Sıcaklık: " + ", ".join(almanac.FEELS) + ".")
+    return Reply(True, "Hava değişti." if weather else "Hava takvime bırakıldı.")
+
+
+def _weather_apply(desk, reverie, cmd):
+    weather, feel = cmd.get("weather"), cmd.get("feel")
+    desk.world["weather"], desk.world["feel"] = weather, feel if weather else None
+    almanac.set_owner_weather(weather, feel)
+    item = desk.feed_add({"type": "weather", "weather": weather, "feel": desk.world["feel"]})
+    now = getattr(reverie, "curr_time", None)
+    if weather and now:  # a change of weather is town news: those outside see it
+        desk.weather_news[:] = [{
+            "id": f"hava-{item['n']}", "text": spread.WEATHER_NEWS[weather][0], "place": None,
+            "at": now.strftime("%H:%M"), "start": now, "woken": False, "notice": False,
+            "kind": weather, "outdoor": True}]
+
+
+def _tile(cmd, maze):
+    """(x, y) of the command inside the map, else None."""
+    x, y = cmd.get("x"), cmd.get("y")
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in (x, y)):
+        return None
+    width, height = getattr(maze, "maze_width", 0), getattr(maze, "maze_height", 0)
+    return (x, y) if 0 <= x < width and 0 <= y < height else None
+
+
+def _world_full(desk):
+    return len(desk.world["blocks"]) + len(desk.world["props"]) \
+        + desk.queued("block") + desk.queued("prop") >= WORLD_MAX
+
+
+def _block_problem(desk, reverie, cmd):
+    """Why this wall cannot go up (or come down) now, in Turkish; None when it can."""
+    maze = getattr(reverie, "maze", None)
+    if not hasattr(maze, "set_block"):
+        return "Harita yok."
+    tile = _tile(cmd, maze)
+    if tile is None:
+        return "Kare haritanın içinde olmalı (x, y tam sayı)."
+    if cmd.get("on", True) is False:
+        return None if tile in desk.world["blocks"] else "Bu karede senin koyduğun bir engel yok."
+    if tile in desk.world["blocks"] or not maze.walkable(tile):
+        return "Bu kare zaten yürünemez."
+    if tile in desk.world["props"]:
+        return "Bu karede bir eşya var; önce onu kaldır."
+    if tile in {tuple(t) for t in (getattr(reverie, "personas_tile", None) or {}).values()}:
+        return "Bu karede biri duruyor."
+    if maze.access_tile(tile).get("game_object"):
+        return "Bu karede bir eşya (yatak, tezgâh...) var; engel konamaz."
+    if maze.cuts_off(tile):
+        return "Bu engel bir yeri tümden kapatır (kapı ya da tek geçit); konamaz."
+    return None
+
+
+def _block_check(desk, cmd):
+    if cmd.get("on", True) not in (True, False):
+        return Reply(False, "on true ya da false olmalı.")
+    problem = _block_problem(desk, desk.reverie, cmd)
+    if problem:
+        return Reply(False, problem)
+    if cmd.get("on", True) and _world_full(desk):
+        return Reply(False, f"En çok {WORLD_MAX} engel ve eşya olabilir; birini kaldır.", 409)
+    return Reply(True, "Engel kondu." if cmd.get("on", True) else "Engel kaldırıldı.")
+
+
+def _block_apply(desk, reverie, cmd):
+    if _block_problem(desk, reverie, cmd):  # the town moved since the check: not applied
+        return
+    tile, on = (cmd["x"], cmd["y"]), cmd.get("on", True)
+    reverie.maze.set_block(tile, on)
+    if on:
+        desk.world["blocks"].add(tile)
+        for persona in reverie.personas.values():  # a walk through it is planned again
+            s = persona.scratch
+            if tile in {tuple(t) for t in (getattr(s, "planned_path", None) or [])}:
+                s.planned_path, s.act_path_set = [], False
+    else:
+        desk.world["blocks"].discard(tile)
+        desk.noticed.pop(tile, None)
+    desk.feed_add({"type": "block", "x": tile[0], "y": tile[1], "on": on})
+
+
+def _prop_name(name):
+    name = name.strip() if isinstance(name, str) else ""
+    if not 1 <= len(name) <= PROP_MAX or any(unicodedata.category(c) == "Cc" for c in name):
+        return None
+    return name
+
+
+def _prop_problem(desk, reverie, cmd):
+    maze = getattr(reverie, "maze", None)
+    if not hasattr(maze, "walkable"):
+        return "Harita yok."
+    tile = _tile(cmd, maze)
+    if tile is None:
+        return "Kare haritanın içinde olmalı (x, y tam sayı)."
+    if cmd.get("on", True) is False:
+        return None if tile in desk.world["props"] else "Bu karede senin koyduğun bir eşya yok."
+    if _prop_name(cmd.get("name")) is None:
+        return f"Eşyanın adı 1-{PROP_MAX} karakter olmalı, satır sonu içermemeli."
+    if tile in desk.world["props"]:
+        return "Bu karede zaten bir eşya var."
+    if not maze.walkable(tile):
+        return "Bu kare yürünemez; eşya yürünebilir bir kareye konur."
+    return None
+
+
+def _prop_check(desk, cmd):
+    if cmd.get("on", True) not in (True, False):
+        return Reply(False, "on true ya da false olmalı.")
+    problem = _prop_problem(desk, desk.reverie, cmd)
+    if problem:
+        return Reply(False, problem)
+    if cmd.get("on", True) and _world_full(desk):
+        return Reply(False, f"En çok {WORLD_MAX} engel ve eşya olabilir; birini kaldır.", 409)
+    return Reply(True, "Eşya kondu." if cmd.get("on", True) else "Eşya kaldırıldı.")
+
+
+def _prop_apply(desk, reverie, cmd):
+    if _prop_problem(desk, reverie, cmd):
+        return
+    tile, on = (cmd["x"], cmd["y"]), cmd.get("on", True)
+    if on:
+        name = _prop_name(cmd["name"])
+        desk.world["props"][tile] = name
+        desk.feed_add({"type": "prop", "x": tile[0], "y": tile[1], "name": name, "on": True})
+    else:
+        name = desk.world["props"].pop(tile)
+        desk.noticed.pop(tile, None)
+        desk.feed_add({"type": "prop", "x": tile[0], "y": tile[1], "name": name, "on": False})
+
+
+def _notice_text(desk, tile):
+    name = desk.world["props"].get(tile)
+    if name:
+        return f"Yakında daha önce olmayan bir şey duruyor: {name}"
+    return "Yolda daha önce olmayan bir engel var (duvar ya da çit), oradan geçilmiyor"
+
+
+def _notice_world(desk, reverie, now):
+    """An awake resident within NOTICE_R tiles of a new wall or thing (and in sight of it, when
+    the map tells) sees it once: a sighting, as a shown thing (WP28)."""
+    items = list(desk.world["blocks"]) + list(desk.world["props"])
+    tiles = getattr(reverie, "personas_tile", None) or {}
+    maze = getattr(reverie, "maze", None)
+    if not items or not tiles:
+        return
+    for name, persona in reverie.personas.items():
+        at = tiles.get(name)
+        if at is None or needs.is_asleep(persona.scratch):
+            continue
+        at = tuple(at)
+        for tile in items:
+            seen = desk.noticed.setdefault(tile, set())
+            if name in seen or max(abs(at[0] - tile[0]), abs(at[1] - tile[1])) > NOTICE_R:
+                continue
+            if hasattr(maze, "has_line_of_sight") and not maze.has_line_of_sight(at, tile):
+                continue
+            seen.add(name)
+            _sight(persona.scratch, _notice_text(desk, tile), now, _sector_now(reverie, persona))
 
 
 # type -> (check at submit, apply under the step lock)
@@ -520,6 +722,9 @@ HANDLERS = {
     "event": (_event_check, _event_apply),
     "event_cancel": (_cancel_check, _cancel_apply),
     "show": (_show_check, _show_apply),
+    "weather": (_weather_check, _weather_apply),
+    "block": (_block_check, _block_apply),
+    "prop": (_prop_check, _prop_apply),
 }
 
 
@@ -530,6 +735,10 @@ class Desk:
         self.visitor = {"name": "Ziyaretçi", "place": None, "near": None, "money": START_MONEY}
         self.events = []  # open events: {id, text, place, at, start, woken, kind, notice, reach, woke}
         self.last_talk = None  # the resident the owner spoke to last
+        # the owner's world: weather (None: the almanac's), walls {(x, y)}, things {(x, y): name}
+        self.world = {"weather": None, "feel": None, "blocks": set(), "props": {}}
+        self.weather_news = []  # the last weather change as a news item (not saved)
+        self.noticed = {}  # (x, y) -> residents who saw that wall or thing
         self._lock = threading.RLock()
         self._queue = []
         self._feed = self._read_feed()
@@ -559,8 +768,50 @@ class Desk:
                     "woken": start <= (now or created), "notice": created < start}
             elif kind == "event_cancel":
                 open_events.pop(item.get("id"), None)
+            elif kind in ("weather", "block", "prop"):
+                self._rebuild_world(item)
         self.visitor["money"] = START_MONEY - spent
         self.events = list(open_events.values())
+        self._sync_world()
+
+    def _rebuild_world(self, item):
+        world = self.world
+        if item["type"] == "weather":
+            world["weather"], world["feel"] = item.get("weather"), item.get("feel")
+            return
+        tile = (item.get("x"), item.get("y"))
+        on = item.get("on", True)
+        if item["type"] == "block":
+            (world["blocks"].add if on else world["blocks"].discard)(tile)
+        elif on:
+            world["props"][tile] = item.get("name")
+        else:
+            world["props"].pop(tile, None)
+
+    def _sync_world(self):
+        """The run's world on the module and the map: the owner's weather, the walls on the maze
+        (a fresh desk clears walls another run left). What stands at a load was seen already.
+        ponytail: who noticed a thing is not saved; after a load nobody notices it again."""
+        almanac.set_owner_weather(self.world["weather"], self.world["feel"])
+        maze = getattr(self.reverie, "maze", None)
+        if hasattr(maze, "set_block"):
+            maze.clear_blocks()
+            for tile in sorted(self.world["blocks"]):
+                if 0 <= tile[0] < maze.maze_width and 0 <= tile[1] < maze.maze_height:
+                    maze.set_block(tile, True)
+        everyone = set(self.roster())
+        self.noticed = {t: set(everyone) for t in list(self.world["blocks"]) + list(self.world["props"])}
+
+    def public_world(self):
+        """The world for JSON: the owner's choice, the weather in force, walls and things."""
+        now = getattr(self.reverie, "curr_time", None)
+        reg = places.active()
+        weather = almanac.weather_of(now.date(), reg.town) if now and (reg.town or self.world["weather"]) \
+            else None
+        return {"weather": self.world["weather"], "feel": self.world["feel"],
+                "now": list(weather) if weather else None,
+                "blocks": [list(t) for t in sorted(self.world["blocks"])],
+                "props": [{"x": t[0], "y": t[1], "name": n} for t, n in sorted(self.world["props"].items())]}
 
     def spendable(self):
         """Money not yet promised to queued gives and orders."""

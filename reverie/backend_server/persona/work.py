@@ -6,8 +6,8 @@ being open is money.shop_open; this module only tells and acts on it.
 
 import datetime
 
-from persona import almanac, health, money, places
-from persona.turkce import fold
+from persona import almanac, dayflow, health, money, places
+from persona.turkce import dative, fold
 
 LATE_AFTER_MIN = 10  # a shift this old with its worker elsewhere is told as late
 SOON_MIN = 120  # a shut shop is told only when it opens within this, or its owner is late
@@ -107,8 +107,20 @@ def closed_door(scratch, address, description):
             and not money._on_shift(scratch, sector)
             and not (money.stand_in_text(description) and _sick_owner(sector))
             and not money.shop_open(reg.town, sector, now)):
-        return address, description
+        return _weather_door(scratch, address, description, here, sector, now)
     return here, f"{sector} kapalı olduğundan olduğu yerde kalıyor."
+
+
+def _weather_door(scratch, address, description, here, sector, now):
+    """A step out to an open-air place in rain, snow or a storm (dayflow.weather_keeps_in): the
+    resident stays where they are. A shift there and anyone already there go on."""
+    if not (here and sector and now) or fold(sector) == fold(_sector(here)) \
+            or money._on_shift(scratch, sector):
+        return address, description
+    weather = dayflow.weather_keeps_in(scratch.name or "", now, sector)
+    if not weather:
+        return address, description
+    return here, f"Hava {weather}; {dative(sector)} gitmekten vazgeçiyor."
 
 
 def holiday_line(scratch) -> str:
@@ -136,5 +148,5 @@ def holiday_line(scratch) -> str:
 
 
 def bad_weather(now, town) -> bool:
-    """Rain or snow today (the town's almanac); False off-town."""
-    return bool(town and now and almanac.weather_of(now.date(), town)[0] in ("yağmurlu", "karlı"))
+    """Rain, snow or a storm today (the town's almanac or its owner); False off-town."""
+    return bool(town and now and almanac.weather_of(now.date(), town)[0] in almanac.ROUGH)

@@ -16,7 +16,7 @@
 	let mode = null;   // "person" | "visitor" | null (card closed), set by syncCard
 	let tab = null;    // the open tab (data-tab)
 	let who = null;    // the selected resident in person mode
-	const TABS = { person: ["say", "give", "diary", "rel"], visitor: ["order", "event", "feed"] };
+	const TABS = { person: ["say", "give", "diary", "rel"], visitor: ["order", "event", "world", "feed"] };
 
 	const ITEM_TR = { meal: "yemek", snack: "atıştırmalık", drink: "içecek", purchase: "alışveriş" };
 	// Which fields each action needs
@@ -51,7 +51,11 @@
 		event_cancel: it => ["Olay iptal edildi", it.text || ("#" + it.id)],
 		// WP28: shown to chosen residents only
 		show: it => [(it.seen && it.seen.length ? "Yalnız " + joinNames(it.seen) + " gördü" : "Kimse görmedi"),
-			it.text + (it.place ? " · " + it.place : "")]
+			it.text + (it.place ? " · " + it.place : "")],
+		// Dünya: the owner's weather, walls and things
+		weather: it => ["Hava", it.weather ? it.weather + (it.feel ? ", " + it.feel : "") : "takvime bırakıldı"],
+		block: it => ["Ziyaretçi", (it.on === false ? "engeli kaldırdı" : "engel koydu") + " (" + it.x + ", " + it.y + ")"],
+		prop: it => ["Ziyaretçi", it.name + (it.on === false ? " kaldırıldı" : " kondu") + " (" + it.x + ", " + it.y + ")"]
 	};
 
 	// "Hasan", "Hasan ve Zehra", "Hasan, Zehra ve Recep" from full resident names
@@ -246,6 +250,8 @@
 		$("pane-diary").hidden = t !== "diary";
 		$("pane-rel").hidden = t !== "rel";
 		$("pane-feed").hidden = t !== "feed";
+		$("pane-world").hidden = t !== "world";
+		if (t !== "world") setWorldMode(null);  // a map click selects residents again
 		if (isForm) { pickAction(t, false); updateFields(); }
 		if (t === "say") renderTalk();
 		if (t === "diary") loadDiary();
@@ -356,6 +362,15 @@
 				fillSelect($("outside-place"), (action === "event" ? [["", "(mekân yok)"]] : []).concat(list.map(p => [p, p])));
 				fillSelect($("show-place"), [["", "(mekân seçme)"]].concat(places.map(p => [p, p])));
 				renderStats(data.stats);
+				if (data.world) {
+					world = data.world;
+					if (!worldShown) {  // the selects start from the run's own choice
+						worldShown = true;
+						$("world-weather").value = world.weather || "";
+						$("world-feel").value = world.feel || "";
+					}
+					if (typeof setWorld === "function") setWorld(world);  // main_script draws it
+				}
 			}
 		} catch (err) {}
 		polling = false;
@@ -374,8 +389,8 @@
 			try { data = await r.json(); } catch (err) {}
 			if (r.ok) {
 				lastReply = data;
-				// a show clears its own fields only: the announce draft stays
-				if (cmd.type !== "show") $("outside-text").value = "";
+				// a show or a world change clears its own fields only: the announce draft stays
+				if (FIELDS[cmd.type]) $("outside-text").value = "";
 				poll();
 				return true;
 			}
@@ -477,6 +492,52 @@
 		msg.textContent = seen.length ? joinNames(seen) + " görecek" : "Şu an kimse görmüyor";
 		$("show-text").value = "";
 	}
+
+	// ---- Dünya: the weather, and with a mode on a map click puts a wall or a thing on the tile
+	// (main_script's click hook calls worldClick(x, y); true = the click was taken here)
+	let world = null;        // the last /feed world: {weather, feel, now, blocks, props}
+	let worldShown = false;
+	let worldMode = null;    // "block" | "prop" | "remove" | null
+	function setWorldMode(m) {
+		worldMode = m;
+		for (const b of document.querySelectorAll("#world-mode [data-world-mode]")) {
+			b.setAttribute("aria-pressed", String(b.dataset.worldMode === m));
+		}
+		$("world-msg").textContent = m ? "Haritada bir kareye tıkla" : "";
+	}
+	for (const b of document.querySelectorAll("#world-mode [data-world-mode]")) {
+		b.addEventListener("click", function () {
+			setWorldMode(worldMode === this.dataset.worldMode ? null : this.dataset.worldMode);
+		});
+	}
+	async function worldSend(cmd) {
+		const msg = $("world-msg");
+		if (typeof webStarted === "undefined" || !webStarted) { msg.textContent = "Önce kasabayı başlat"; return; }
+		const ok = await send(cmd);
+		msg.textContent = ok ? ((lastReply && lastReply.message) || "Tamam") : ($("outside-error").textContent || "İşlem yapılamadı");
+	}
+	window.worldClick = function (x, y) {
+		if (!worldMode || mode !== "visitor" || tab !== "world") return false;
+		const at = t => t[0] === x && t[1] === y;
+		if (worldMode === "block") {
+			worldSend({ type: "block", x, y, on: true });
+		} else if (worldMode === "prop") {
+			const name = $("world-prop").value.trim();
+			if (!name) { $("world-msg").textContent = "Önce eşyanın adını yaz"; return true; }
+			worldSend({ type: "prop", x, y, name });
+		} else if (world && (world.blocks || []).some(at)) {
+			worldSend({ type: "block", x, y, on: false });
+		} else if (world && (world.props || []).some(p => at([p.x, p.y]))) {
+			worldSend({ type: "prop", x, y, on: false });
+		} else {
+			$("world-msg").textContent = "Bu karede senin koyduğun bir şey yok";
+		}
+		return true;
+	};
+	$("world-weather-send").addEventListener("click", function () {
+		const weather = $("world-weather").value || null;
+		worldSend({ type: "weather", weather, feel: (weather && $("world-feel").value) || null });
+	});
 
 	for (const b of document.querySelectorAll("#card-tabs .sc-tab")) {
 		b.addEventListener("click", function () { setTab(this.dataset.tab, false); });

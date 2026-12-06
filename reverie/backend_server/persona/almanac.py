@@ -11,6 +11,10 @@ import datetime
 import hashlib
 
 WEATHERS = ("açık", "bulutlu", "yağmurlu", "karlı", "rüzgârlı", "sisli")
+OWNER_WEATHERS = WEATHERS + ("fırtınalı",)  # the town owner may also send a storm
+ROUGH = ("yağmurlu", "karlı", "fırtınalı")  # weather that keeps people in and trade down
+FEELS = ("ayaz", "serin", "ılık", "sıcak")
+_owner = None  # (weather, feel or None) the owner set from the page; None: the almanac's own
 SEASONS = {12: "kış", 1: "kış", 2: "kış", 3: "ilkbahar", 4: "ilkbahar", 5: "ilkbahar",
            6: "yaz", 7: "yaz", 8: "yaz", 9: "sonbahar", 10: "sonbahar", 11: "sonbahar"}
 TR_MONTHS = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos",
@@ -79,7 +83,17 @@ def weather_of(day: datetime.date, town: str) -> tuple[str, str]:
     spell = _spell_start(day.toordinal())
     weather = _pick(_WEATHER[SEASONS[day.month]], _draw(town, "weather", spell))
     feel = "ayaz" if weather == "karlı" else _pick(_FEEL[day.month], _draw(town, "feel", spell))
+    if _owner:  # the owner's weather holds until they change it or give it back
+        weather = _owner[0]
+        feel = _owner[1] or ("ayaz" if weather == "karlı" else feel)
     return weather, feel
+
+
+def set_owner_weather(weather=None, feel=None):
+    """The town owner's weather over the almanac's; None gives the almanac its own back.
+    Module state like places.active(): the owner's desk (outside.py) sets it for its run."""
+    global _owner
+    _owner = (weather, feel or None) if weather else None
 
 
 def day_line(day, town: str) -> str:

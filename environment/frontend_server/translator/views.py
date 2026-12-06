@@ -176,11 +176,18 @@ def api_simulate(request):
     return _started_post(request, "/simulate", _json_body(request), SIMULATE_TIMEOUT)
 
 
+OUTSIDE_TYPES = ("say", "give", "order", "event", "event_cancel", "show", "weather", "block", "prop")
+
+
 def api_outside(request):
-    """Pass an owner action (say, ...) to the backend (started visitors only)."""
+    """Pass an owner action (say, ...) to the backend (started visitors only). Only the known
+    action types go on; the backend checks every field."""
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
-    return _started_post(request, "/outside", _json_body(request))
+    body = _json_body(request)
+    if not isinstance(body, dict) or body.get("type") not in OUTSIDE_TYPES:
+        return JsonResponse({"error": "Bilinmeyen eylem.", "message": "Bilinmeyen eylem."}, status=400)
+    return _started_post(request, "/outside", body)
 
 
 def api_feed(request):

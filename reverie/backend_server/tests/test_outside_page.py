@@ -101,7 +101,8 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(tabs, [
             ("person", "say", "Konuş"), ("person", "give", "Ver"), ("person", "diary", "Günlük"),
             ("person", "rel", "İlişkiler"),
-            ("visitor", "order", "Sipariş"), ("visitor", "event", "Olay"), ("visitor", "feed", "Akış"),
+            ("visitor", "order", "Sipariş"), ("visitor", "event", "Olay"),
+            ("visitor", "world", "Dünya"), ("visitor", "feed", "Akış"),
         ])
         self.assertNotIn('data-tab="event_cancel"', html)  # cancel = button in the open-events list
         js = render("outside_script.html")
