@@ -340,6 +340,171 @@
 		});
 	})();
 
+	// ---- simsui: life-sim style card (needs, goal, now / next, relations), mood colours, joining a run
+	// Needs are severities (persona/needs.py: 0 = fine, 100 = desperate), the bars show how well off
+	// someone is, so they are 100 - value. Critical from 85 (needs.CRITICAL).
+	const NEED_ROWS = [["hunger", "Açlık"], ["fatigue", "Yorgunluk"], ["bladder", "Tuvalet"]];
+	const NEED_CRITICAL_AT = 85;
+	const MOOD_COLORS = { good: "#4caf50", neutral: "#e6c34a", bad: "#e5534b" };
+	const START_URL = "{% url 'api_start' %}";
+	const START_FORBIDDEN = "Bu adresten başlatma izni yok (güvenlik). Sayfayı kasabanın kendi adresinden aç.";
+	const NO_RELATIONS = "Henüz kimseyle arası belli değil";
+	const moodDots = {};  // name -> Phaser text beside the emoji above the head
+
+	function needGood(value) {
+		const v = Math.min(100, Math.max(0, Number(value) || 0));
+		return Math.round(100 - v);
+	}
+
+	function needCritical(value) {
+		return Number(value) >= NEED_CRITICAL_AT;
+	}
+
+	// "😊 neşeli" -> "good" | "neutral" | "bad" (the words of emotions.TR_MOOD; unknown = neutral)
+	function moodTone(text) {
+		const t = String(text || "").toLocaleLowerCase("tr");
+		if (/çok acı|çökkün|üzgün|keyifsiz/.test(t)) return "bad";
+		if (/neşeli|mutlu|coşkulu/.test(t)) return "good";
+		return "neutral";
+	}
+
+	function moodColor(tone) {
+		return MOOD_COLORS[tone] || MOOD_COLORS.neutral;
+	}
+
+	// health.CARD: "🤧 rahatsız", "🤒 hasta" (sick) / "😷 toparlanıyor" (not)
+	function healthSick(text) {
+		return /hasta|rahatsız/.test(String(text || "").toLocaleLowerCase("tr"));
+	}
+
+	function setBar(id, percent) {
+		const el = document.getElementById(id);
+		if (el) el.style.width = percent + "%";
+	}
+
+	// The card's bars and lines for one resident's view (text and widths only)
+	function renderVitals(v) {
+		const view = v || {};
+		const needs = view.needs || {};
+		for (const [key] of NEED_ROWS) {
+			const row = document.getElementById("need-" + key);
+			setBar("need-" + key + "-fill", needGood(needs[key]));
+			if (row) {
+				row.classList.toggle("low", needCritical(needs[key]));
+				row.title = key in needs ? "%" + needGood(needs[key]) : "";
+			}
+		}
+		const goalBar = document.getElementById("sel-goal-bar");
+		const pct = view.goalPercent;
+		const hasGoal = typeof pct === "number" && isFinite(pct);
+		if (goalBar) goalBar.hidden = !hasGoal;
+		if (hasGoal) {
+			const p = Math.min(100, Math.max(0, Math.round(pct)));
+			setBar("sel-goal-fill", p);
+			document.getElementById("sel-goal-pct").textContent = p + "%";
+		}
+		document.getElementById("sel-now").textContent = view.action ? "Şimdi: " + view.action : "";
+		const next = view.next;
+		const nextEl = document.getElementById("sel-next");
+		nextEl.hidden = !(next && next.text);
+		nextEl.textContent = next && next.text ? "Sırada: " + (next.at ? next.at + " · " : "") + next.text : "";
+	}
+
+	// İlişkiler: one row per known resident, a bar from the middle (warm right, hurt left) and one word
+	function renderRelations(list) {
+		const box = document.getElementById("rel-list");
+		box.textContent = "";
+		const rows = Array.isArray(list) ? list : [];
+		for (const r of rows) {
+			const score = Math.min(100, Math.max(-100, Number(r.score) || 0));
+			const row = document.createElement("div");
+			row.className = "sc-rel";
+			const name = document.createElement("span");
+			name.className = "sc-rel-name";
+			name.textContent = String(r.name || "");
+			const track = document.createElement("span");
+			track.className = "sc-rel-track";
+			const fill = document.createElement("i");
+			fill.className = "sc-rel-fill " + (score >= 0 ? "warm" : "cool");
+			fill.style.left = (score >= 0 ? 50 : 50 + score / 2) + "%";
+			fill.style.width = Math.abs(score) / 2 + "%";
+			track.appendChild(fill);
+			const label = document.createElement("span");
+			label.className = "sc-rel-label";
+			label.textContent = String(r.label || "");
+			row.appendChild(name);
+			row.appendChild(track);
+			row.appendChild(label);
+			box.appendChild(row);
+		}
+		document.getElementById("rel-empty").hidden = rows.length > 0;
+		document.getElementById("rel-empty").textContent = NO_RELATIONS;
+	}
+
+	// What renderCard adds for one resident: bars and lines, and İlişkiler while that pane is open
+	function renderSimsui(view) {
+		renderVitals(view);
+		const relPane = document.getElementById("pane-rel");
+		if (relPane && !relPane.hidden) renderRelations((view || {}).relations);
+	}
+
+	// Strip chip: a border in the mood's colour, a small dot when a need is critical
+	function chipVitals(chip, view) {
+		if (!chip) return;
+		const tone = moodTone(view && view.mood);
+		for (const t of ["good", "neutral", "bad"]) chip.classList.toggle("mood-" + t, t === tone);
+		const needs = (view && view.needs) || {};
+		chip.classList.toggle("chip-warn", NEED_ROWS.some(([key]) => needCritical(needs[key])));
+	}
+
+	// Map: a small mood-coloured mark beside the emoji above the head (🤒 when ill)
+	function paintMoodDot(name, view) {
+		const dot = moodDots[name];
+		if (!dot) return;
+		if (healthSick(view.health)) {
+			dot.setText("🤒");
+			dot.setColor("#ffffff");
+		} else {
+			dot.setText("●");
+			dot.setColor(moodColor(moodTone(view.mood)));
+		}
+	}
+
+	function placeMoodDot(name) {
+		const dot = moodDots[name], emoji = pronunciatios[name];
+		if (dot && emoji) dot.setPosition(emoji.x + 14, emoji.y + 9);
+	}
+
+	function startFailText(status, data) {
+		if (status === 403) return START_FORBIDDEN;
+		return (data && (data.message || data.error)) || "Bir hata oluştu.";
+	}
+
+	// The town is already running (another browser or a driver pressed Başlat): the backend takes a
+	// second /start as joining, so the page does it itself and goes straight to watching.
+	async function joinRunning() {
+		if (webStarted) return false;
+		try {
+			const st = await (await fetch(LLM_STATUS_URL)).json();
+			if (!st || st.started !== true) return false;
+			const r = await fetch(START_URL, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
+				body: "{}"
+			});
+			let data = {};
+			try { data = await r.json(); } catch (err) {}
+			if (!r.ok) { showStartMessage(startFailText(r.status, data)); return false; }
+			setStarted(true);
+			updateSimStatus("Hazır", false);
+			maybeRequestSimulation();
+			return true;
+		} catch (err) {
+			return false;
+		}
+	}
+	// ---- end simsui
+
 	// ---- model settings (start panel): form <-> request body <-> localStorage
 	const LLM_STORE_KEY = "claudeville.llm";
 	const LLM_STATUS_URL = "{% url 'api_status' %}";
@@ -452,7 +617,7 @@
 			if (body.llm.provider === "openai") delete body.budget_usd;  // no dollars on a local model
 		}
 		try {
-			const r = await fetch(stopping ? "{% url 'api_stop' %}" : "{% url 'api_start' %}", {
+			const r = await fetch(stopping ? "{% url 'api_stop' %}" : START_URL, {
 				method: "POST",
 				headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
 				body: JSON.stringify(body)
@@ -476,7 +641,7 @@
 			} else if (stopping && r.status === 403) {
 				setStarted(false);
 			} else {
-				showStartMessage(data.message || data.error || "Bir hata oluştu.");
+				showStartMessage(startFailText(r.status, data));
 			}
 		} catch (err) {
 			showStartMessage("Sunucuya ulaşılamadı.");
@@ -908,6 +1073,7 @@
 	}
 
 	function placeBubble(name) {
+		placeMoodDot(name);
 		const b = speechBubbles[name] || actionBubbles[name];
 		if (b) b.box.setPosition(pronunciatios[name].x, pronunciatios[name].y - 12);
 	}
@@ -1157,13 +1323,21 @@
 			if (personaData["mood"]) view.mood = personaData["mood"];
 			if (personaData["money"] !== undefined) view.money = personaData["money"];
 			view.health = personaData["health"] || "";
-			if (personaData["goal"] !== undefined) view.goal = personaData["goal"] ? personaData["goal"].line : "";
+			if (personaData["goal"] !== undefined) {
+				view.goal = personaData["goal"] ? personaData["goal"].line : "";
+				view.goalPercent = personaData["goal"] ? personaData["goal"].percent : null;
+			}
+			if (personaData["needs"]) view.needs = personaData["needs"];
+			if (personaData["next"] !== undefined) view.next = personaData["next"];
+			if (personaData["relations"] !== undefined) view.relations = personaData["relations"];
 			view.address = (description_content.split("@")[1] ?? "").trim();
 			const moodEl = document.getElementById("mood__" + curr_persona_name_os);
 			if (moodEl && view.mood) {
 				moodEl.textContent = firstGrapheme(view.mood);  // the chip keeps only the emoji
 				moodEl.title = view.mood;
 			}
+			chipVitals(chipEl, view);
+			paintMoodDot(curr_persona_name, view);
 			setNameLabelSleep(nameLabels[curr_persona_name], isSleepy(personaData));
 			actionNow.push([curr_persona_name, actionText, isSleepy(personaData)]);
 		}
@@ -1545,6 +1719,11 @@
 	    });
 	    emojiText.setOrigin(0.5, 0.5).setDepth(LABEL_DEPTH);
 	    pronunciatios[persona_name] = emojiText;
+	    // Mood mark beside the emoji (colour and 🤒 are set per step: paintMoodDot)
+	    moodDots[persona_name] = this.add.text(0, 0, "●", {
+	      font: "13px sans-serif", color: MOOD_COLORS.neutral, resolution: 4,
+	      stroke: "#000000", strokeThickness: 3
+	    }).setOrigin(0.5, 0.5).setDepth(LABEL_DEPTH);
 
 	    // First-name pill under the feet so people are identifiable
 	    nameLabels[persona_name] = makeNameLabel(this, persona_name);
@@ -1809,6 +1988,7 @@
 		placeEl.title = v.address;
 		const goalEl = set('sel-goal', v.goal ? "🎯 " + v.goal : "");
 		goalEl.title = v.goal || "";
+		if (typeof renderSimsui === 'function') renderSimsui(v);
 	}
 
 	function openCard(mode) {
@@ -2100,5 +2280,6 @@
 		requestSimulation(TARGET_BUFFER);
 	} else {
 		updateSimStatus('Simülasyon başlatılmadı', false);
+		joinRunning();
 	}
 </script>

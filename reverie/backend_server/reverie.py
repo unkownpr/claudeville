@@ -39,7 +39,7 @@ from utils import (
 )
 from utils.file_utils import atomic_write_json
 
-from persona import belief, emotions, goals, health, money, needs, persist, places, turkce
+from persona import belief, emotions, goals, health, heart, money, needs, persist, places, turkce
 from persona.cognitive_modules import perceive
 from persona.persona import CONVERSATION_INIT_RANGE, LINE_KEEPS_TALK, Persona
 
@@ -75,6 +75,62 @@ FLOOR_PASSES_AFTER = 4
 # what is said meanwhile reaches them when they are back. Five minutes of relief
 # plus the walk outlasted 5 minutes: the talk closed before they were back.
 AWAY_OPEN = datetime.timedelta(minutes=8)
+
+
+RELATIONS_SHOWN = 8
+
+
+def _plan_next(scratch):
+    """{"at": "HH:MM", "text"} for the next plan slot that differs from the one in progress,
+    from today's schedule (rows [task, minutes] from midnight); None without a plan. No model call."""
+    now = getattr(scratch, "curr_time", None)
+    if not now:
+        return None
+    minute, start, rows = now.hour * 60 + now.minute, 0, []
+    for item in getattr(scratch, "f_daily_schedule", None) or []:
+        if not isinstance(item, (list, tuple)) or len(item) < 2 or not isinstance(item[1], (int, float)):
+            continue
+        rows.append((start, start + item[1], str(item[0]).strip()))
+        start += item[1]
+    current = next((i for i, (_, end, _) in enumerate(rows) if end > minute), None)
+    if current is None:
+        return None
+    for begin, _, text in rows[current + 1:]:
+        if text and text.casefold() != rows[current][2].casefold() and begin < 24 * 60:
+            return {"at": f"{begin // 60:02d}:{begin % 60:02d}", "text": text}
+    return None
+
+
+def _relation_label(aff, trust, res):
+    """One word for a bond (belief.relation_phrase's thresholds)."""
+    if res >= heart.RESENT_AT:
+        return "kırgın"
+    if aff >= 0.5:
+        return "dost"
+    if aff >= 0.2:
+        return "yakın"
+    if aff < 0.1 and trust <= -0.1:
+        return "soğuk"
+    return "tanıdık"
+
+
+def _relations(persona):
+    """[{"name", "score" (-100..100, warm up, grudge down), "label"}], strongest bonds first, at
+    most RELATIONS_SHOWN, from limbic's relationships; [] when there are none."""
+    try:
+        bonds = emotions.mind(persona).state.relationships
+        rows = []
+        for who in bonds:
+            rel = emotions.relation(persona, who)
+            if not rel or not any(rel.values()):
+                continue
+            warm = rel["affection"] + 0.5 * rel["trust"] - rel["resentment"]
+            rows.append({"name": who, "score": round(100 * max(-1.0, min(1.0, warm))),
+                         "label": _relation_label(rel["affection"], rel["trust"], rel["resentment"])})
+    except Exception:  # a side display; never break the step
+        return []
+    rows.sort(key=lambda r: (-abs(r["score"]), r["name"]))
+    return rows[:RELATIONS_SHOWN]
 
 
 def _private(room):
@@ -1372,6 +1428,8 @@ class ReverieServer:
         for name, persona in self.personas.items():
             if name in movements["persona"]:
                 movements["persona"][name]["needs"] = dict(getattr(persona.scratch, "needs", None) or {})
+                movements["persona"][name]["next"] = _plan_next(persona.scratch)
+                movements["persona"][name]["relations"] = _relations(persona)
         try:
             with open(f"{fs_storage_runs}/{self.sim_code}/movement/{self.step}.json", "w") as f:
                 json.dump(movements, f, ensure_ascii=False, default=str)

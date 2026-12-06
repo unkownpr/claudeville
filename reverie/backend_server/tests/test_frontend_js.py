@@ -448,7 +448,7 @@ function mk(store) {
   const sb = { gameScene: scene, LABEL_DEPTH: 5, playbackSpeed: 5, console,
     personas: { A: {}, B: {} }, pronunciatios: { A: { x: 1, y: 30 }, B: { x: 9, y: 30 } },
     addTalkLine: (v, s, l) => talk.push([v, s, l]), markChipNew: (n) => chips.push(n),
-    showCaption: (n, l) => caps.push([n, l]),
+    showCaption: (n, l) => caps.push([n, l]), placeMoodDot: () => {},
     localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } },
     document: { getElementById: () => null } };
   vm.runInNewContext(code + "\n;this.api = { showNewChatLines, tickBubbles, showActionBubble };", sb);

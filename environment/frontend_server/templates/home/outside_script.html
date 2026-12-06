@@ -16,7 +16,7 @@
 	let mode = null;   // "person" | "visitor" | null (card closed), set by syncCard
 	let tab = null;    // the open tab (data-tab)
 	let who = null;    // the selected resident in person mode
-	const TABS = { person: ["say", "give", "diary"], visitor: ["order", "event", "feed"] };
+	const TABS = { person: ["say", "give", "diary", "rel"], visitor: ["order", "event", "feed"] };
 
 	const ITEM_TR = { meal: "yemek", snack: "atıştırmalık", drink: "içecek", purchase: "alışveriş" };
 	// Which fields each action needs
@@ -125,6 +125,8 @@
 	function addTalk(name, whoSays, text, side) {
 		if (!name || !text) return;
 		const list = talkLines[name] || (talkLines[name] = []);
+		const last = list[list.length - 1];
+		if (last && last.who === whoSays && last.text === text) return;  // the same line twice in a row
 		list.push({ who: whoSays, text, side });
 		if (list.length > TALK_KEEP) list.splice(0, list.length - TALK_KEEP);
 		if (mode === "person" && who === name && tab === "say") renderTalk();
@@ -242,10 +244,12 @@
 		const isForm = SEGMENT_ACTIONS.includes(t);
 		$("outside-form").hidden = !isForm;
 		$("pane-diary").hidden = t !== "diary";
+		$("pane-rel").hidden = t !== "rel";
 		$("pane-feed").hidden = t !== "feed";
 		if (isForm) { pickAction(t, false); updateFields(); }
 		if (t === "say") renderTalk();
 		if (t === "diary") loadDiary();
+		if (t === "rel" && typeof renderCard === "function") renderCard();  // main_script fills İlişkiler
 		if (t === "feed") log.scrollTop = log.scrollHeight;
 		if (t === "say" && who && typeof markChipNew === "function") markChipNew(who, false);
 	}
