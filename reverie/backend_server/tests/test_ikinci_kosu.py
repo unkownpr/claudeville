@@ -3,6 +3,7 @@
 No model call."""
 
 import unittest
+from unittest import mock
 
 import outside
 from maze import Maze
@@ -47,6 +48,19 @@ class UnreachableTileTest(TownCase):
         to = open_tile(self.maze, {self.here})
         self.assertTrue(self.do(type="move", name="A", x=to[0], y=to[1])[0])
         self.assertEqual(self.server.personas_tile["A"], to)
+
+    def test_a_carried_resident_is_where_they_stand_on_the_card_and_in_the_prompt(self):
+        """2: the address comes from the tile, a street is "sokak" (run 2: "Çınarlı::",
+        then the model's "Çınarlı Okulu:koridor" on a street tile)."""
+        to = open_tile(self.maze, {self.here})
+        with mock.patch("persona.needs.is_asleep", return_value=False):
+            self.assertTrue(self.do(type="move", name="A", x=to[0], y=to[1])[0])
+        self.assertEqual(self.a.scratch.act_address, "Çınarlı:sokak")
+        inside = next(t for t in sorted(self.maze.address_tiles["Çınarlı:Arasta"])
+                      if t in outside._town(self.server) and not self.maze.access_tile(t)["game_object"])
+        with mock.patch("persona.needs.is_asleep", return_value=False):
+            self.assertTrue(self.do(type="move", name="A", x=inside[0], y=inside[1])[0])
+        self.assertTrue(self.a.scratch.act_address.startswith("Çınarlı:Arasta"))
 
     def test_the_town_is_cached_and_renewed_when_a_wall_changes(self):
         first = outside._town(self.server)

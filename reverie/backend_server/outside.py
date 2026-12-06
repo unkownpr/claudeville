@@ -1206,11 +1206,13 @@ def _move_apply(desk, reverie, cmd):
                 entry["movement"] = tile
     where = _place_phrase(maze, tile)
     now = getattr(s, "curr_time", None) or reverie.curr_time
-    if needs.is_asleep(s):  # woken: awake before the sighting is shown
-        try:
-            address = maze.place_address(tile)
-        except (IndexError, KeyError, TypeError, AttributeError):
-            address = s.act_address
+    try:  # where they stand now: the card's 📍 and the next prompt's location (run 2: Hasan,
+        address = maze.place_address(tile)  # carried onto a street, was "Çınarlı::")
+    except (IndexError, KeyError, TypeError, AttributeError):
+        address = s.act_address
+    if not needs.is_asleep(s):
+        s.act_address = address
+    else:  # woken: awake before the sighting is shown
         s.add_new_action(address, 1, "uyanıyor, şaşkınlıkla etrafına bakıyor", "😳",
                          (name, "is", "waking"), None, None, None, None, None, None,
                          (None, None, None))
