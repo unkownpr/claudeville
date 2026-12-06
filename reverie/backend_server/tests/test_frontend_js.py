@@ -275,9 +275,11 @@ class HomeTemplatesTest(unittest.TestCase):
         self.assertIn("e.code !== 'KeyV'", js)
         self.assertIn("document.body.classList.toggle('video-mode', on)", js)
         self.assertIn("const CAPTION_MS = 6000;", js)
-        # not remembered: the only localStorage use is the model settings block (the user's model choice)
+        # not remembered: the only localStorage uses are the model settings block (the user's model choice)
+        # and the balloons block (the "Balonlar" checkbox)
         block = js.split("// ---- model settings")[1].split("// ---- end model settings")[0]
-        self.assertNotIn("localStorage", js.replace(block, ""))
+        balloons = js.split("// ---- balloons")[1].split("// ---- end balloons")[0]
+        self.assertNotIn("localStorage", js.replace(block, "").replace(balloons, ""))
         caption = self.js_body(js, "showCaption")
         self.assertIn("el.textContent =", caption)
         self.assertNotIn("innerHTML", caption)
@@ -423,6 +425,136 @@ class ModelSettingsScriptRunTest(unittest.TestCase):
         self.assertEqual(got["e_saved"]["provider"], "openai")
         self.assertEqual((got["e_back"]["claudeHidden"], got["e_back"]["localHidden"], got["e_back"]["pickLocal"]),
                          (False, True, False))
+
+
+class BalloonScriptRunTest(unittest.TestCase):
+    """The balloon block of main_script.html (speech lines in order, action bubbles, the setting),
+    run by node against a fake Phaser scene. Skipped where there is no node (the Docker image)."""
+
+    TEMPLATES = Path(__file__).resolve().parents[3] / "environment/frontend_server/templates/home"
+    DRIVER = r"""
+const vm = require("vm");
+const fs = require("fs");
+const code = fs.readFileSync(process.argv[2], "utf8");
+function mk(store) {
+  const boxes = [], talk = [], caps = [], chips = [];
+  const gfx = () => new Proxy({}, { get: () => () => gfx() });
+  const scene = { add: {
+    text: (x, y, t, st) => ({ text: t, style: st, width: 60, height: 12, setPosition() { return this; } }),
+    graphics: gfx,
+    container: (x, y, kids) => { const c = { kids, dead: false, setDepth() { return c; },
+      setPosition() { return c; }, destroy() { c.dead = true; } }; boxes.push(c); return c; },
+  } };
+  const sb = { gameScene: scene, LABEL_DEPTH: 5, playbackSpeed: 5, console,
+    personas: { A: {}, B: {} }, pronunciatios: { A: { x: 1, y: 30 }, B: { x: 9, y: 30 } },
+    addTalkLine: (v, s, l) => talk.push([v, s, l]), markChipNew: (n) => chips.push(n),
+    showCaption: (n, l) => caps.push([n, l]),
+    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } },
+    document: { getElementById: () => null } };
+  vm.runInNewContext(code + "\n;this.api = { showNewChatLines, tickBubbles, showActionBubble };", sb);
+  const live = () => boxes.filter(b => !b.dead).map(b => ({ text: b.kids[1].text,
+    italic: /italic/.test(b.kids[1].style.font) }));
+  return { api: sb.api, live, boxes, talk, caps, chips };
+}
+const chat = n => [["A", "l1"], ["B", "l2"], ["A", "l3"], ["B", "l4"], ["A", "l5"]].slice(0, n);
+const mv = n => ({ persona: { A: { chat: chat(n), chatting_with: "B" }, B: { chat: chat(n), chatting_with: "A" } } });
+const out = {};
+// a: four new lines come one after the other, none twice
+let e = mk({});
+out.a_need = e.api.showNewChatLines(mv(4));
+out.a_seq = [e.live().map(b => b.text)];
+for (let i = 0; i < 4; i++) { e.api.tickBubbles(4000); out.a_seq.push(e.live().map(b => b.text)); }
+out.a_again = e.api.showNewChatLines(mv(4));
+out.a_after_again = e.live().length;
+out.a_talk = e.talk.filter(t => t[0] === t[1]).map(t => t[2]);
+out.a_caps = e.caps.map(c => c[1]);
+out.a_chips = e.chips.length;
+e.api.showNewChatLines(mv(5));
+out.a_fifth = e.live().map(b => b.text);
+// b: action bubble
+e = mk({});
+e.api.showActionBubble("A", "Çay demliyor", false);
+out.b_first = e.live();
+e.api.tickBubbles(4001);
+out.b_gone = e.live().length;
+e.api.showActionBubble("A", "Çay demliyor", false);
+out.b_same = e.live().length;
+e.api.showActionBubble("A", "Kitap okuyor", false);
+out.b_changed = e.live().map(b => b.text);
+e = mk({});
+e.api.showActionBubble("A", "x".repeat(90), false);
+out.b_long = e.live()[0].text;
+e = mk({});
+e.api.showNewChatLines({ persona: { A: { chat: [["A", "merhaba"]], chatting_with: "B" }, B: {} } });
+e.api.showActionBubble("A", "Çay demliyor", false);
+out.b_speaking = e.live().map(b => b.text);
+e = mk({});
+e.api.showActionBubble("A", "Uyuyor", true);
+out.b_asleep = e.live().length;
+// c: the setting is off
+e = mk({ "claudeville.balloons": "0" });
+e.api.showActionBubble("A", "Çay demliyor", false);
+out.c_action = e.live().length;
+e.api.showNewChatLines({ persona: { A: { chat: [["A", "merhaba"]], chatting_with: "B" }, B: {} } });
+out.c_speech = e.live().map(b => b.text);
+console.log(JSON.stringify(out));
+"""
+
+    @classmethod
+    def block(cls):
+        js = (cls.TEMPLATES / "main_script.html").read_text()
+        return js.split("// ---- balloons")[1].split("// ---- end balloons")[0].split("\n", 1)[1]
+
+    def run_node(self):
+        import json
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node yok")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "block.js").write_text(self.block(), encoding="utf-8")
+            (Path(tmp) / "driver.js").write_text(self.DRIVER, encoding="utf-8")
+            done = subprocess.run([node, "driver.js", "block.js"], cwd=tmp, capture_output=True,
+                                  text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    def test_a_burst_of_lines_is_shown_one_after_the_other_without_repeats(self):
+        got = self.run_node()
+        self.assertEqual(got["a_seq"], [["l1"], ["l2"], ["l3"], ["l4"], []])
+        self.assertEqual(got["a_need"], 4000)  # four lines need 10 s at 5x: cut at 20 s / speed
+        self.assertEqual(got["a_again"], 0)
+        self.assertEqual(got["a_after_again"], 0)
+        self.assertEqual(got["a_talk"], ["l1", "l2", "l3", "l4"])
+        self.assertEqual(got["a_caps"], ["l1", "l2", "l3", "l4"])
+        self.assertEqual(got["a_chips"], 2)  # only the first line of a conversation dots the chips
+        self.assertEqual(got["a_fifth"], ["l5"])
+
+    def test_action_bubble_follows_a_changed_action_only(self):
+        got = self.run_node()
+        self.assertEqual(got["b_first"], [{"text": "Çay demliyor", "italic": True}])
+        self.assertEqual(got["b_gone"], 0)
+        self.assertEqual(got["b_same"], 0)
+        self.assertEqual(got["b_changed"], ["Kitap okuyor"])
+        self.assertEqual(len(got["b_long"]), 60)
+        self.assertTrue(got["b_long"].endswith("…"))
+
+    def test_no_action_bubble_while_speaking_or_asleep(self):
+        got = self.run_node()
+        self.assertEqual(got["b_speaking"], ["merhaba"])
+        self.assertEqual(got["b_asleep"], 0)
+
+    def test_setting_off_keeps_speech_but_drops_action_bubbles(self):
+        got = self.run_node()
+        self.assertEqual(got["c_action"], 0)
+        self.assertEqual(got["c_speech"], ["merhaba"])
+
+    def test_home_has_the_balloon_checkbox_on_by_default(self):
+        html = (self.TEMPLATES / "home.html").read_text()
+        self.assertRegex(html, r'<input id="balloons-on" type="checkbox" checked>')
+        self.assertIn("claudeville.balloons", (self.TEMPLATES / "main_script.html").read_text())
 
 
 if __name__ == "__main__":

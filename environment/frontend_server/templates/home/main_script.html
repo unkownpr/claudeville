@@ -692,10 +692,8 @@
 	// ==========================================================================
 	// Life details: lying in bed, speech bubbles, idle glances
 	// ==========================================================================
-	var speechBubbles = {};   // name -> { box, text, remaining, visible }
 	let gameScene = null;
 	let bedPoses = {};        // "x,y" -> lying pose for every bed tile on the map
-	let shownLines = new Set();
 	let glances = {};         // name -> idle look-around timer
 	let lyingWanted = {};     // name -> bed pose while the step says asleep there
 	let seatWanted = {};      // name -> { x, y, dir } seat tile while the step says seated
@@ -890,13 +888,27 @@
 		return true;
 	}
 
+	// ---- balloons: speech lines and action bubbles above the residents
+	var speechBubbles = {};   // name -> { box, text, convo, remaining, visible }
+	var actionBubbles = {};   // name -> { box, remaining }
+	var speechQueue = {};     // convo -> [[speaker, line]] waiting for the bubble in front
+	var lastBubbleAction = {};  // name -> action text last offered to showActionBubble
+	let shownLines = new Set();
+	const ACTION_BUBBLE_MS = 4000, ACTION_BUBBLE_CHARS = 60, MAX_QUEUE_WAIT_MS = 20000;
+	const BALLOONS_KEY = "claudeville.balloons";
+
+	// The "Balonlar" setting: on unless the saved choice is "0"
+	function balloonsOn() {
+		try { return localStorage.getItem(BALLOONS_KEY) !== "0"; } catch (err) { return true; }
+	}
+
 	// ms a line stays readable at the default 5x; the speed slider scales it
 	function readMs(text) {
 		return Math.min(6500, Math.max(2500, 1500 + 45 * text.length)) * 5 / playbackSpeed;
 	}
 
 	function placeBubble(name) {
-		const b = speechBubbles[name];
+		const b = speechBubbles[name] || actionBubbles[name];
 		if (b) b.box.setPosition(pronunciatios[name].x, pronunciatios[name].y - 12);
 	}
 
@@ -907,67 +919,125 @@
 		delete speechBubbles[name];
 	}
 
-	// Short, wrapped line above the speaker; the partner's older bubble goes.
-	function showBubble(name, line, convo) {
-		for (const other in speechBubbles) {
-			if (other === name || speechBubbles[other].convo === convo) removeBubble(other);
-		}
-		let txt = String(line).trim();
-		if (txt.length > 110) txt = txt.slice(0, 107).trimEnd() + "…";
-		// LLM text goes into a Phaser text object (canvas), never into HTML
-		const label = gameScene.add.text(0, 0, txt, {
-			font: "10px sans-serif", color: "#1b1b1b", resolution: 2,
-			wordWrap: { width: 140, useAdvancedWrap: true }
-		});
+	function removeActionBubble(name) {
+		const b = actionBubbles[name];
+		if (!b) return;
+		b.box.destroy();
+		delete actionBubbles[name];
+	}
+
+	// A speech-bubble-sized box: LLM text goes into a Phaser text object (canvas), never into HTML
+	function makeBubbleBox(txt, style, fill, stroke, alpha) {
+		const label = gameScene.add.text(0, 0, txt, style);
 		const pad = 4, w = label.width + pad * 2, h = label.height + pad * 2;
 		label.setPosition(-w / 2 + pad, -h - 6 + pad);
 		const g = gameScene.add.graphics();
-		g.fillStyle(0xffffff, 0.95);
-		g.lineStyle(1, 0x333333, 1);
+		g.fillStyle(fill, alpha);
+		g.lineStyle(1, stroke, 1);
 		g.fillRoundedRect(-w / 2, -h - 6, w, h, 4);
 		g.strokeRoundedRect(-w / 2, -h - 6, w, h, 4);
 		g.fillTriangle(-4, -6.5, 4, -6.5, 0, 0);
 		g.lineBetween(-4, -6, 0, 0);
 		g.lineBetween(4, -6, 0, 0);
-		const box = gameScene.add.container(0, 0, [g, label]).setDepth(LABEL_DEPTH + 0.5);
+		return gameScene.add.container(0, 0, [g, label]).setDepth(LABEL_DEPTH + 0.5);
+	}
+
+	// Short, wrapped line above the speaker; the partner's older bubble goes.
+	function showBubble(name, line, convo) {
+		for (const other in speechBubbles) {
+			if (other === name || speechBubbles[other].convo === convo) removeBubble(other);
+		}
+		removeActionBubble(name);
+		let txt = String(line).trim();
+		if (txt.length > 110) txt = txt.slice(0, 107).trimEnd() + "…";
+		const box = makeBubbleBox(txt, {
+			font: "10px sans-serif", color: "#1b1b1b", resolution: 2,
+			wordWrap: { width: 140, useAdvancedWrap: true }
+		}, 0xffffff, 0x333333, 0.95);
 		speechBubbles[name] = { box, text: txt, convo, remaining: readMs(txt) * 1.3, visible: true };
+		placeBubble(name);
+		showCaption(name, line);
+	}
+
+	// Pale italic note of what a resident just started doing; not while speaking or asleep
+	function showActionBubble(name, text, asleep) {
+		text = String(text || "").trim();
+		if (!text || lastBubbleAction[name] === text) return;
+		lastBubbleAction[name] = text;
+		if (!balloonsOn() || asleep || speechBubbles[name]) return;
+		removeActionBubble(name);
+		if (text.length > ACTION_BUBBLE_CHARS) text = text.slice(0, ACTION_BUBBLE_CHARS - 1).trimEnd() + "…";
+		const box = makeBubbleBox(text, {
+			font: "italic 9px sans-serif", color: "#555555", resolution: 2,
+			wordWrap: { width: 120, useAdvancedWrap: true }
+		}, 0xf2f2f2, 0x999999, 0.7);
+		box.setAlpha && box.setAlpha(0.8);
+		actionBubbles[name] = { box, remaining: ACTION_BUBBLE_MS };
 		placeBubble(name);
 	}
 
 	function tickBubbles(ms) {
 		for (const name in speechBubbles) {
-			speechBubbles[name].remaining -= ms;
-			if (speechBubbles[name].remaining <= 0) removeBubble(name);
+			const b = speechBubbles[name];
+			b.remaining -= ms;
+			if (b.remaining > 0) continue;
+			const convo = b.convo;
+			removeBubble(name);
+			const next = (speechQueue[convo] || []).shift();
+			if (speechQueue[convo] && speechQueue[convo].length === 0) delete speechQueue[convo];
+			if (next) showBubble(next[0], next[1], convo);
 		}
+		for (const name in actionBubbles) {
+			actionBubbles[name].remaining -= ms;
+			if (actionBubbles[name].remaining <= 0) removeActionBubble(name);
+		}
+		if (!balloonsOn()) for (const name in actionBubbles) removeActionBubble(name);
 	}
 
-	// Newest line of each transcript, once; returns the reading time it needs.
+	// Every transcript line not shown yet, once, in order: the first goes up at once, the rest
+	// wait their turn in the conversation's queue. Returns the reading time it needs (capped).
 	function showNewChatLines(movement) {
-		let need = 0;
+		const wait = {};  // convo -> reading ms of the lines taken this step
 		for (const name in personas) {
 			const data = movement.persona[name];
 			const chat = data && data.chat;
 			if (!chat || chat.length === 0) continue;
-			const [speaker, line] = chat[chat.length - 1];
-			const key = speaker + "|" + chat.length + "|" + line;
-			if (shownLines.has(key)) continue;
-			shownLines.add(key);
-			if (shownLines.size > 500) shownLines = new Set([...shownLines].slice(-200));
-			if (!personas[speaker] || !line) continue;  // visitor lines: the card's Konuş only
-			const partner = (movement.persona[speaker] || {}).chatting_with || name;
-			const convo = [speaker, partner].sort().join("|");
-			showBubble(speaker, line, convo);
-			// the card's Konuş keeps the last lines of each resident; a new conversation dots both chips
-			if (typeof addTalkLine === "function") {
-				addTalkLine(speaker, speaker, line, "theirs");
-				if (partner !== speaker && personas[partner]) addTalkLine(partner, speaker, line, "theirs");
+			for (let i = 0; i < chat.length; i++) {
+				const [speaker, line] = chat[i];
+				const key = speaker + "|" + i + "|" + line;
+				if (shownLines.has(key)) continue;
+				shownLines.add(key);
+				if (shownLines.size > 500) shownLines = new Set([...shownLines].slice(-200));
+				if (!personas[speaker] || !line) continue;  // visitor lines: the card's Konuş only
+				const partner = (movement.persona[speaker] || {}).chatting_with || name;
+				const convo = [speaker, partner].sort().join("|");
+				// the card's Konuş keeps the last lines of each resident; a new conversation dots both chips
+				if (typeof addTalkLine === "function") {
+					addTalkLine(speaker, speaker, line, "theirs");
+					if (partner !== speaker && personas[partner]) addTalkLine(partner, speaker, line, "theirs");
+				}
+				if (i === 0) { markChipNew(speaker, true); markChipNew(partner, true); }
+				const busy = Object.values(speechBubbles).some(b => b.convo === convo);
+				if (busy) (speechQueue[convo] = speechQueue[convo] || []).push([speaker, line]);
+				else showBubble(speaker, line, convo);
+				wait[convo] = (wait[convo] || 0) + readMs(String(line).trim().slice(0, 110));
 			}
-			if (chat.length === 1) { markChipNew(speaker, true); markChipNew(partner, true); }
-			showCaption(speaker, line);
-			need = Math.max(need, readMs(speechBubbles[speaker].text));
 		}
-		return need;
+		let need = 0;
+		for (const convo in wait) need = Math.max(need, wait[convo]);
+		return Math.min(need, MAX_QUEUE_WAIT_MS / playbackSpeed);
 	}
+
+	// The "Balonlar" checkbox in the settings menu
+	const balloonBox = document.getElementById("balloons-on");
+	if (balloonBox) {
+		balloonBox.checked = balloonsOn();
+		balloonBox.addEventListener("change", function () {
+			try { localStorage.setItem(BALLOONS_KEY, balloonBox.checked ? "1" : "0"); } catch (err) {}
+			if (!balloonBox.checked) for (const name in actionBubbles) removeActionBubble(name);
+		});
+	}
+	// ---- end balloons
 
 	// Idle but awake: now and then look another way for a moment.
 	function glanceDir(name, base) {
@@ -1042,6 +1112,7 @@
 		document.getElementById("video-clock").textContent = clock;
 		updateDayNightCycle(currTime);
 
+		const actionNow = [];  // [name, action text, asleep]: the action bubbles come after the speech
 		for (const curr_persona_name in personas) {
 			const s = personas[curr_persona_name];
 			// A lying/seated sprite is off its feet point; walking starts from there
@@ -1094,6 +1165,7 @@
 				moodEl.title = view.mood;
 			}
 			setNameLabelSleep(nameLabels[curr_persona_name], isSleepy(personaData));
+			actionNow.push([curr_persona_name, actionText, isSleepy(personaData)]);
 		}
 		if (selectedPersona) renderCard();
 
@@ -1110,6 +1182,7 @@
 		// A new line holds the step until it can be read (not while skipping)
 		const readNeed = showNewChatLines(movement);
 		if (!isSkipping) segment.minDur = readNeed;
+		for (const [n, text, asleep] of actionNow) showActionBubble(n, text, asleep);
 		const hadNewAction = movement.meta && movement.meta.had_new_action;
 		// During skip mode, stop (and pause) at the first step with an LLM action
 		if (isSkipping && hadNewAction) handleSkipActionFound(movement);
