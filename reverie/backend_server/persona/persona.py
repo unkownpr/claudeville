@@ -41,6 +41,11 @@ WALK_UP_RANGE = 2
 # A planned path that has not moved for this many steps (10 s each) is planned again,
 # or dropped: run 16, Maria stood 17:00-17:21 on [76,26] under a path nobody walked
 PATH_STUCK_STEPS = 3
+# An action whose place has no way to it from here (no planned path, not there) for this
+# many steps becomes waiting on the spot, said as it is (run 2 of the local model: Hasan,
+# carried off the town's map, "koridorda yürüyor" for 700 steps without a step taken)
+NO_WAY_STEPS = 6
+NO_WAY_WAIT_MIN = 10
 # The decision after a goodbye keeps the walk out this long (run 17: 2 minutes after
 # "İyi akşamlar" the next slot sat Klaus back down, _kept_departure)
 DEPARTURE_KEPT = datetime.timedelta(minutes=10)
@@ -971,6 +976,7 @@ class Persona:
         self.scratch.curr_tile = curr_tile
         self._unstick_path(maze, personas)
         self._note_place(maze)
+        self._note_no_way(maze)
         # A step on a walk, or the first one after it (the arrival): no compaction
         # there with someone in sight (UnifiedPersonaClient._compaction_waits)
         on_path = bool(getattr(self.scratch, "planned_path", None))
@@ -2482,6 +2488,38 @@ class Persona:
         want = matched.split(":")[:3]
         if tiles and len(want) >= 2 and s.curr_tile:
             s.on_site = list(self._room(maze, s.curr_tile)[:len(want)]) == want
+
+    def _note_no_way(self, maze):
+        """NO_WAY_STEPS steps away from the action's place with no path to it: the action is
+        now waiting here for NO_WAY_WAIT_MIN minutes, at the address one really stands on,
+        and scratch.no_way names the place for the next decision (build_step_prompt). It is
+        dropped once one stands somewhere else."""
+        s = self.scratch
+        tile = tuple(s.curr_tile) if s.curr_tile else None
+        if getattr(s, "no_way", None) and getattr(self, "_no_way_at", None) != tile:
+            s.no_way = None
+        here = maze.place_address(tile) if tile and hasattr(maze, "place_address") else None
+        if here is None or s.act_address == here:
+            if here is not None:
+                s.on_site = True
+            self._no_way_steps = 0
+            return
+        if getattr(s, "on_site", True) or getattr(s, "planned_path", None) \
+                or getattr(s, "chatting_with", None) or getattr(self, "_approaching", None):
+            self._no_way_steps = 0
+            return
+        self._no_way_steps = getattr(self, "_no_way_steps", 0) + 1
+        if self._no_way_steps < NO_WAY_STEPS:
+            return
+        self._no_way_steps = 0
+        parts = (s.act_address or "").split(":")
+        s.no_way = parts[2] if len(parts) > 2 and parts[2] else \
+            parts[1] if len(parts) > 1 and parts[1] else "gitmek istediğin yer"
+        self._no_way_at = tile
+        s.add_new_action(here, NO_WAY_WAIT_MIN, "yol bulamıyor, olduğu yerde bekliyor", "🤷",
+                         (self.name, "is", "waiting"), None, None, None, None, None, None,
+                         (None, None, None))
+        s.on_site = True
 
     def _approach_is_over(self, personas, nearby_personas=(), maze=None) -> bool:
         """True once we stand next to the person we walked towards (or the walk ended).

@@ -16,6 +16,7 @@ player_channel (the channel of the waiting lines), player_reply_channel, voice_c
 (unseen voices heard), visitor_name / visitor_name_from (the name they learned and from
 whom; None: from the owner's own mouth), phone_inbox (messages not read yet, outside.py)."""
 
+import logging
 import re
 
 from persona.turkce import fold
@@ -85,9 +86,14 @@ _NAME_RE = re.compile(r"(?:^|[\s,.;:!?])(?:[Bb]enim\s+)?(?:[Aa]dım|[İi]smim)\s
                       r"([A-ZÇĞİÖŞÜ][a-zçğıöşü]{1,19})\b")
 
 
+# "Merhaba, ben Deniz, bu kasabaya yeni geldim." (run 2: never learned, the next three replies
+# had no name): "ben" and a capitalised word that ends the clause ("Ben Ankara'dan" does not).
+_BEN_RE = re.compile(r"(?:^|[\s,.;:!?])[Bb]en\s+([A-ZÇĞİÖŞÜ][a-zçğıöşü]{1,19})(?=\s*(?:[,.;:!?]|$))")
+
+
 def said_name(text):
     """The name the owner gives in this line, or None."""
-    m = _NAME_RE.search(str(text or ""))
+    m = _NAME_RE.search(str(text or "")) or _BEN_RE.search(str(text or ""))
     if not m or fold(m.group(1)) == "adim":
         return None
     return m.group(1)
@@ -168,7 +174,9 @@ def situation(scratch):
     from persona import soul  # leaf: soul has no imports of its own
     ch, temper = channel(scratch), soul.temper_text(scratch)
     if ch == BODY:
-        text = ("Yanında daha önce kasabada hiç görmediğin biri duruyor ve seninle konuşuyor; "
+        woke = ("Uyuyordun; yatağının yanında konuşan bu ses seni uykudan uyandırdı, henüz "
+                "tam ayılmadın. ") if getattr(scratch, "woken_by_talk", False) else ""
+        text = (f"{woke}Yanında daha önce kasabada hiç görmediğin biri duruyor ve seninle konuşuyor; "
                 f"kasabadan biri değil. {_name_part(scratch)} Çevrendekiler de duyabilir.")
     elif ch == PHONE:
         who = f"kendini {known_name(scratch)} diye tanıtan birinden" if known_name(scratch) \
@@ -180,8 +188,31 @@ def situation(scratch):
                 "Cevap yazmak zorunda değilsin.")
     else:
         text = _voice_text(scratch)
-    text += f' Ona "{address_form(scratch)}" diye hitap ediyorsun.'
+    form = address_form(scratch)
+    text += f' Ona "{form}" diye hitap ediyorsun. {_FORM_EXAMPLE[form]}'
     return f"{text} {temper}".rstrip()
+
+
+# The address as words (run 2: Halime, told "siz", said "gelip durma" and "Yanınızda" to one
+# stranger): a line of examples, not a rule on Turkish endings.
+_FORM_EXAMPLE = {"siz": 'Örneğin: "buyurun", "geldiniz", "nasılsınız".',
+                 "sen": 'Örneğin: "buyur", "geldin", "nasılsın".'}
+# The other form in a reply, measured only (a Turkish ending is not corrected in code):
+# checked on the 94 talk lines and 28 visitor replies of the kept runs, every hit was a
+# real second person ("olduğun" sen, "oğlunuzun" siz); a bare "-sın" ending ("olsun") and
+# the imperative ("gelip durma") are left out.
+_FORM_RE = {
+    "siz": re.compile(r"\b(?:siz|size|sizi|sizin|sizde|sizden|sizinle|sizler)\b|\w*[ıiuü]n[ıiuü]z\w*"),
+    "sen": re.compile(r"\b(?:sen|sana|seni|senin|sende|senden|seninle|mısın|misin|musun|müsün)\b"
+                      r"|\w+[dt][ıiuü]ğ[ıiuü]n\b"),
+}
+
+
+def address_slips(text, form):
+    """The words of the other address in a reply to the owner told `form` ([] when none)."""
+    other = "sen" if form == "siz" else "siz"
+    low = str(text or "").replace("I", "ı").replace("İ", "i").lower()
+    return [m.group(0) for m in _FORM_RE[other].finditer(low)]
 
 
 def _talk(scratch):
@@ -243,6 +274,12 @@ def settle(scratch, reply):
         scratch.player_inbox = heard + list(scratch.player_inbox or [])
         return []
     scratch.player_tries = 0
+    scratch.woken_by_talk = False  # told once, in the answer to the line that woke them
+    slips = address_slips(text, address_form(scratch)) if text else []
+    if slips:  # measured and logged, never rewritten
+        scratch.address_slips = (getattr(scratch, "address_slips", 0) or 0) + 1
+        logging.getLogger(__name__).info("address slip %s: told %s, said %s",
+                                         getattr(scratch, "name", "?"), address_form(scratch), slips)
     scratch.player_reply = text or (None if phone else NO_REPLY)
     scratch.player_reply_channel = channel(scratch)
     talk = _talk(scratch) + [list(line) for line in heard]

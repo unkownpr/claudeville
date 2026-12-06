@@ -131,6 +131,8 @@ def _say_apply(desk, reverie, cmd):
         desk.requeue(cmd)  # accepted with a 200: kept for the next step, never dropped
         return
     _leave_previous(desk, reverie, name)
+    if channel == visitor.BODY and needs.is_asleep(s):
+        _woken_by_talk(reverie, persona)
     s.player_channel = channel
     inbox.append([desk.visitor["name"], text])
     visitor.learn(s, text)
@@ -142,6 +144,22 @@ def _say_apply(desk, reverie, cmd):
     else:
         _overheard(desk, reverie, name, text, now)
     desk.feed_add({"type": "say", "name": name, "text": text, "channel": channel})
+
+
+def _woken_by_talk(reverie, persona):
+    """A stranger talking at the bedside wakes the sleeper: the action is waking up, and the
+    answer's situation says so (visitor.situation). Run 2: Zehra, "yatakta uyuyor", answered
+    "Uyuyordum, ancak bir soruya cevap vermek için uyanıyorum." No model call."""
+    s = persona.scratch
+    tile = (getattr(reverie, "personas_tile", None) or {}).get(persona.name)
+    try:
+        address = reverie.maze.place_address(tuple(tile))
+    except (IndexError, KeyError, TypeError, AttributeError):
+        address = s.act_address
+    s.add_new_action(address, 2, "uyandırıldı, gözlerini ovuşturuyor", "😳",
+                     (persona.name, "is", "waking"), None, None, None, None, None, None,
+                     (None, None, None))
+    s.woken_by_talk = True
 
 
 def _voice_scene(reverie, name):
@@ -675,6 +693,42 @@ def _standing(reverie):
     return {tuple(t) for t in (getattr(reverie, "personas_tile", None) or {}).values()}
 
 
+NO_WAY = "Oradan kasabaya yol yok; sakin oraya konamaz."
+
+
+def _town(reverie):
+    """The walkable part of the map the residents' homes are joined to (maze.region: cached,
+    renewed when a wall changes). A resident or the owner's body is only put down in it: run 2
+    of the local model, Hasan was carried to (18,66), a 7507-tile strip round the map with no
+    way into town, and stood there for 700 steps. Without a home on the map (a test town) the
+    residents' own tiles are the seeds."""
+    maze = reverie.maze
+    tiles = getattr(maze, "address_tiles", None) or {}
+    seeds = set()
+    for persona in (getattr(reverie, "personas", None) or {}).values():
+        home = getattr(persona.scratch, "living_area", None)
+        seeds |= {t for t in tiles.get(home, ()) if maze.walkable(t)} if isinstance(home, str) else set()
+    if not seeds:
+        seeds = _standing(reverie)
+    return maze.region(seeds)
+
+
+def _strands(desk, reverie, tile):
+    """Putting the map's own wall back on the tile would leave someone now in town (a resident,
+    the owner's body) with no way back to it."""
+    maze = reverie.maze
+    if not maze.cuts_off(tile):
+        return False
+    who = _standing(reverie) | ({_body(desk)} if _body(desk) else set())
+    before = _town(reverie)
+    maze.set_break(tile, False)
+    try:
+        after = _town(reverie)
+        return any(t in before and t not in after for t in who)
+    finally:
+        maze.set_break(tile, True)
+
+
 def _wall_problem(desk, reverie, tile):
     """Why a walkable tile cannot be walled (a wall or a thing that blocks); None when it can."""
     maze = reverie.maze
@@ -838,6 +892,8 @@ def _break_problem(desk, reverie, cmd):
             return "Bu karede bir eşya var; önce onu kaldır."
         if tile in _standing(reverie):
             return "Bu karede biri duruyor."
+        if _strands(desk, reverie, tile):
+            return "Bu duvar geri konursa biri kasabadan kopar; önce onu başka yere taşı."
         return None
     if tile[0] in (0, maze.maze_width - 1) or tile[1] in (0, maze.maze_height - 1):
         return "Haritanın kenarındaki duvar yıkılamaz."
@@ -1105,6 +1161,8 @@ def _move_problem(desk, reverie, cmd):
         return "Bu karede bir eşya var; sakin oraya konamaz."
     if tile in {tuple(t) for n, t in tiles.items() if n != name}:
         return "Bu karede biri duruyor."
+    if tile not in _town(reverie):
+        return NO_WAY
     return None
 
 
@@ -1166,11 +1224,13 @@ def _move_apply(desk, reverie, cmd):
                 entry["movement"] = tile
     where = _place_phrase(maze, tile)
     now = getattr(s, "curr_time", None) or reverie.curr_time
-    if needs.is_asleep(s):  # woken: awake before the sighting is shown
-        try:
-            address = maze.get_tile_path(tile, "arena")
-        except (IndexError, KeyError, TypeError, AttributeError):
-            address = s.act_address
+    try:  # where they stand now: the card's 📍 and the next prompt's location (run 2: Hasan,
+        address = maze.place_address(tile)  # carried onto a street, was "Çınarlı::")
+    except (IndexError, KeyError, TypeError, AttributeError):
+        address = s.act_address
+    if not needs.is_asleep(s):
+        s.act_address = address
+    else:  # woken: awake before the sighting is shown
         s.add_new_action(address, 1, "uyanıyor, şaşkınlıkla etrafına bakıyor", "😳",
                          (name, "is", "waking"), None, None, None, None, None, None,
                          (None, None, None))
@@ -1240,21 +1300,13 @@ def _near(reverie, desk):
 
 
 def _entry_tile(desk, reverie):
-    """Where the owner comes into town: the walkable tile nearest the map's edge that the
-    residents can reach (4-neighbour, as PathFinder walks), the lowest (y, x) on a tie."""
-    if desk.entry:
+    """Where the owner comes into town: the tile of the town (_town) nearest the map's edge,
+    the lowest (y, x) on a tie."""
+    seen = _town(reverie)
+    if desk.entry and desk.entry in seen:
         return desk.entry
     maze = reverie.maze
     w, h = maze.maze_width, maze.maze_height
-    starts = [tuple(t) for t in (getattr(reverie, "personas_tile", None) or {}).values()
-              if t is not None and maze.walkable(tuple(t))]
-    seen, queue = set(starts), list(starts)
-    while queue:
-        x, y = queue.pop()
-        for nxt in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-            if nxt not in seen and maze.walkable(nxt):
-                seen.add(nxt)
-                queue.append(nxt)
     if not seen:
         return None
     desk.entry = min(seen, key=lambda t: (min(t[0], t[1], w - 1 - t[0], h - 1 - t[1]), t[1], t[0]))

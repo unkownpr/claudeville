@@ -534,6 +534,7 @@ class Maze:
         """The owner's wall on a tile (on) or its removal; the tile's own value comes back.
         It is a collision tile like any other: every PathFinder walks round it."""
         x, y = tile
+        self.__dict__.pop("_region", None)
         blocks = self.__dict__.setdefault("owner_blocks", {})
         if on and tile not in blocks:
             blocks[tile] = self.collision_maze[y][x]
@@ -553,6 +554,7 @@ class Maze:
         """The owner knocks the map's own wall on a tile down (on: walkable, sight goes through)
         or puts it back with the tile's own value."""
         x, y = tile
+        self.__dict__.pop("_region", None)
         breaks = self.__dict__.setdefault("owner_breaks", {})
         if on and tile not in breaks:
             breaks[tile] = self.collision_maze[y][x]
@@ -579,3 +581,28 @@ class Maze:
                     left.discard(step)
                     queue.append(step)
         return bool(left)
+
+    def region(self, seeds):
+        """The walkable tiles joined to any of the seeds (4-neighbour, as PathFinder walks).
+        Kept until a wall goes up or comes down (set_block, set_break)."""
+        seeds = frozenset(tuple(t) for t in seeds if self.walkable(tuple(t)))
+        cached = self.__dict__.get("_region")
+        if cached and cached[0] == seeds:
+            return cached[1]
+        seen, queue = set(seeds), deque(seeds)
+        while queue:
+            x, y = queue.popleft()
+            for step in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if step not in seen and self.walkable(step):
+                    seen.add(step)
+                    queue.append(step)
+        self._region = (seeds, frozenset(seen))
+        return self._region[1]
+
+    def place_address(self, tile):
+        """The address of where one standing on the tile is: world:sector[:arena], or
+        world:sokak off every building (the bare "Çınarlı::" read as no place at all)."""
+        t = self.access_tile(tuple(tile)) or {}
+        if not t.get("sector"):
+            return f"{t.get('world', '')}:sokak"
+        return ":".join(p for p in (t.get("world", ""), t["sector"], t.get("arena", "")) if p)

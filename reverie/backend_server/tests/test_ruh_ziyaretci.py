@@ -185,7 +185,7 @@ class BodyTest(StrangerCase):
         w, h = self.maze.maze_width, self.maze.maze_height
         edge = min(tile[0], tile[1], w - 1 - tile[0], h - 1 - tile[1])
         self.assertTrue(self.maze.walkable(tile))
-        self.assertLessEqual(edge, 3)
+        self.assertLessEqual(edge, 4)  # the town's edge (135, 50); the strip round the map is no way in
         self.assertFalse(self.do(type="enter")[0])
         wall = next((x, y) for y in range(h) for x in range(w) if not self.maze.walkable((x, y)))
         bad = self.do(type="walk", x=wall[0], y=wall[1])

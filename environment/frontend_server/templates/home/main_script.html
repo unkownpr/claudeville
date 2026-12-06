@@ -456,8 +456,9 @@
 		const needs = (view && view.needs) || {};
 		const worst = NEED_ROWS.map(([key]) => [key, Number(needs[key]) || 0])
 			.filter(([, val]) => val >= NEED_WARN_AT).sort((a, b) => b[1] - a[1]);
-		if (!worst.length) return "";
-		return worst.map(([key, val]) => (needCritical(val) ? "çok " : "") + NEED_WHY[key]).join(", ");
+		// the step's dark_uneasy (heart.dark_uneasy): the dark frightens this resident
+		const why = view && view.dark && view.darkUneasy ? ["karanlıktan tedirgin"] : [];
+		return why.concat(worst.map(([key, val]) => (needCritical(val) ? "çok " : "") + NEED_WHY[key])).join(", ");
 	}
 
 	// Durum's "Yakınları": the strongest bonds (warm ▲ / hurt ▼, the word beside it)
@@ -494,6 +495,8 @@
 		}
 		const why = document.getElementById("sel-why");
 		if (why) why.textContent = moodWhy(view);
+		const dark = document.getElementById("sel-dark");  // night with no light near (outside.py)
+		if (dark) dark.hidden = !view.dark;
 		renderClose(view.relations);
 		const said = document.getElementById("sel-said");
 		if (said) {
@@ -559,6 +562,12 @@
 
 	// Portrait badge: asleep, talking or walking this step (icon + the word as its title)
 	const CHIP_STATES = { sleep: ["💤", "uyuyor"], talk: ["💬", "konuşuyor"], walk: ["👣", "yürüyor"] };
+	const DARK_BADGE = ["🌑", "karanlıkta"];
+	// A step's dark / dark_uneasy (reverie._move_entry): sent only while it is so, a step without it is light
+	function takeDark(view, d) {
+		view.dark = !!(d && d.dark);
+		view.darkUneasy = !!(d && d.dark_uneasy);
+	}
 	function chipState(name) {
 		const d = typeof lastPersonaData !== "undefined" ? lastPersonaData[name] : null;
 		if (!d) return "";
@@ -583,13 +592,16 @@
 		const st = who ? chipState(who) : "";
 		chip.dataset.state = st;
 		const badge = who && document.getElementById("state__" + who.replace(/ /g, "_"));
-		if (badge) {
-			badge.textContent = st ? CHIP_STATES[st][0] : "";
-			badge.title = st ? CHIP_STATES[st][1] : "";
+		const dark = !!(view && view.dark);
+		chip.classList.toggle("chip-dark", dark);
+		if (badge) {  // sleep / talk / walk first; else the dark has the badge
+			badge.textContent = st ? CHIP_STATES[st][0] : dark ? DARK_BADGE[0] : "";
+			badge.title = st ? CHIP_STATES[st][1] : dark ? DARK_BADGE[1] : "";
 		}
 		// the dot and the badge have words on hover / for a screen reader
 		if (who) {
-			chip.title = who + (st ? " · " + CHIP_STATES[st][1] : "") + (urgent.length ? " · acil: " + urgent.join(", ") : "");
+			chip.title = who + (st ? " · " + CHIP_STATES[st][1] : "") + (dark ? " · " + DARK_BADGE[1] : "")
+				+ (urgent.length ? " · acil: " + urgent.join(", ") : "");
 			chip.setAttribute("aria-label", [chip.title, view && view.mood, view && view.action].filter(Boolean).join(" · "));
 		}
 	}
@@ -2362,6 +2374,7 @@
 				view.goalPercent = personaData["goal"] ? personaData["goal"].percent : null;
 			}
 			if (personaData["needs"]) view.needs = personaData["needs"];
+			takeDark(view, personaData);
 			if (personaData["next"] !== undefined) view.next = personaData["next"];
 			if (personaData["relations"] !== undefined) view.relations = personaData["relations"];
 			view.address = (description_content.split("@")[1] ?? "").trim();
