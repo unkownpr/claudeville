@@ -124,3 +124,6 @@ ENV/
 .env
 dreams.log
 plans/
+
+# Local key store (Ayarlar page)
+.secrets/

@@ -234,6 +234,85 @@ def api_saves(request):
 # =============================================================================
 
 
+# ---- voice and keys: thin proxies to the backend; the browser never sees a key or sends text
+VOICE_FIELDS = {"name", "line"}
+
+
+def _no_store(response):
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def api_voice(request):
+    """Audio of one registered line: {name, line} only. Free text is refused here (400); the
+    backend finds the text in its own record of the step."""
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+    data = _json_body(request)
+    if set(data) != VOICE_FIELDS or not all(isinstance(data[k], str) and 0 < len(data[k]) <= 80 for k in data):
+        return JsonResponse({"error": "name and line only"}, status=400)
+    if not request.session.get("started"):
+        return _locked_reply()
+    try:
+        response = requests.post(
+            f"{BACKEND_URL}/voice", json=data, timeout=(5, 90),
+            headers={START_ID_HEADER: request.session.get("start_id", "")},
+        )
+    except requests.Timeout:
+        return JsonResponse({"reason": "timeout"}, status=504)
+    except requests.RequestException:
+        return JsonResponse({"reason": "unreachable"}, status=502)
+    if response.status_code == 200:
+        return _no_store(HttpResponse(response.content, content_type="audio/mpeg"))
+    try:
+        body = response.json()
+    except ValueError:
+        body = {}
+    return JsonResponse({"reason": body.get("reason", "error")} if isinstance(body, dict) else {}, status=response.status_code)
+
+
+def _backend_json(method, path, payload=None):
+    """Backend call whose JSON answer is passed on as is (keys: names and last 4 only)."""
+    try:
+        response = requests.request(method, f"{BACKEND_URL}{path}", json=payload, timeout=(5, 30))
+        body = response.json()
+    except (requests.RequestException, ValueError):
+        return JsonResponse({"error": "Backend not reachable"}, status=502)
+    if not isinstance(body, dict):
+        return JsonResponse({"error": "Bad backend reply"}, status=502)
+    return _no_store(JsonResponse(body, status=response.status_code))
+
+
+def api_voice_voices(request):
+    if request.method != "GET":
+        return JsonResponse({"error": "GET required"}, status=405)
+    return _backend_json("GET", "/voice/voices")
+
+
+def api_voice_settings(request):
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+    data = _json_body(request)
+    return _backend_json("POST", "/voice/settings",
+                         {k: data[k] for k in ("budget_chars", "voices") if k in data})
+
+
+def api_secrets(request):
+    """Named keys: GET lists names + last 4; POST {name, value} stores; DELETE {name} removes.
+    POST and DELETE ride Django's CSRF check (same origin). A value is never in a reply."""
+    if request.method not in ("GET", "POST", "DELETE"):
+        return JsonResponse({"error": "method not allowed"}, status=405)
+    if request.method == "GET":
+        return _backend_json("GET", "/secrets")
+    data = _json_body(request)
+    return _backend_json(request.method, "/secrets", {k: data[k] for k in ("name", "value") if k in data})
+
+
+def ayarlar(request):
+    """The settings page: models, voice, keys (ayarlar.html)."""
+    return render(request, "home/ayarlar.html", {})
+
+
 def landing(request):
     return redirect("home")
 

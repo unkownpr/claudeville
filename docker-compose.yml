@@ -16,6 +16,12 @@ services:
       # Key of a remote OpenAI-compatible profile (e.g. OpenCode). The page only names the
       # variable (key_env); put the value in .env, never in the page. Add one line per key.
       OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
+      # Resident voices (ElevenLabs). The key can also be typed on the /ayarlar page (stored in
+      # .secrets/, git-ignored; the page's store wins over this variable).
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_MODEL: ${ELEVENLABS_MODEL:-eleven_flash_v2_5}
+      # Characters of speech per run (the /ayarlar page can change it)
+      CLAUDEVILLE_VOICE_BUDGET_CHARS: ${CLAUDEVILLE_VOICE_BUDGET_CHARS:-20000}
       PYTHONUNBUFFERED: "1"
     # Flow style on purpose: tests count block-style `- "` lines as ports.
     extra_hosts: ["host.docker.internal:host-gateway"]

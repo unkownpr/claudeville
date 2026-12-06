@@ -282,7 +282,8 @@ class HomeTemplatesTest(unittest.TestCase):
         block = js.split("// ---- model settings")[1].split("// ---- end model settings")[0]
         profiles = js.split("// ---- model profiles")[1].split("// ---- end model profiles")[0]
         balloons = js.split("// ---- balloons")[1].split("// ---- end balloons")[0]
-        self.assertNotIn("localStorage", js.replace(block, "").replace(profiles, "").replace(balloons, ""))
+        voice = js.split("// ---- voice:")[1].split("// ---- end voice")[0]  # the sound switch and level (off by default)
+        self.assertNotIn("localStorage", js.replace(block, "").replace(profiles, "").replace(balloons, "").replace(voice, ""))
         caption = self.js_body(js, "showCaption")
         self.assertIn("el.textContent =", caption)
         self.assertNotIn("innerHTML", caption)

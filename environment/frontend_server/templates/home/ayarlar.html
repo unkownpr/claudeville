@@ -1,0 +1,256 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block content %}
+<main class="ayarlar">
+  <header class="ay-head">
+    <a class="pp-btn" href="{% url 'home' %}">← Kasabaya dön</a>
+    <h1>Ayarlar</h1>
+  </header>
+
+  <section id="ay-models" class="ay-sec" aria-labelledby="ay-models-h">
+    <h2 id="ay-models-h">Modeller</h2>
+    <p class="ay-hint">Burada seçilenler bu tarayıcıda saklanır ve kasabadaki Başlat düğmesine basınca kullanılır.</p>
+    <label class="ay-row" for="ay-provider"><span>Model</span>
+      <select id="ay-provider"><option value="claude">Claude</option><option value="openai">Yerel model</option></select>
+    </label>
+    <label class="ay-row" id="ay-claude-row" for="ay-claude-model"><span>Claude modeli</span>
+      <select id="ay-claude-model"><option value="haiku">haiku</option><option value="sonnet">sonnet</option><option value="opus">opus</option></select>
+    </label>
+    <div id="ay-local-rows" hidden>
+      <label class="ay-row" for="ay-base-url"><span>Sunucu adresi</span><input id="ay-base-url" type="text" maxlength="200" spellcheck="false" autocomplete="off"></label>
+      <label class="ay-row" for="ay-local-model"><span>Model adı</span><input id="ay-local-model" type="text" maxlength="120" spellcheck="false" autocomplete="off"></label>
+      <label class="ay-row" for="ay-ctx"><span>Bağlam (token)</span><input id="ay-ctx" type="number" min="2048" max="262144" step="1024"></label>
+      <label class="ay-row" for="ay-conc"><span>Eşzamanlı çağrı</span><input id="ay-conc" type="number" min="1" max="16" step="1" placeholder="varsayılan"></label>
+    </div>
+    <h3>Profiller</h3>
+    <ul id="ay-profile-list" class="ay-list"></ul>
+    <div class="ay-form">
+      <input id="ay-pf-name" type="text" maxlength="40" placeholder="Ad (ör. opencode)" aria-label="Profil adı" autocomplete="off" spellcheck="false">
+      <select id="ay-pf-kind" aria-label="Profil türü"><option value="openai" selected>OpenAI uyumlu</option><option value="claude">Claude</option></select>
+      <input id="ay-pf-base-url" type="text" maxlength="200" placeholder="Adres (https://…/v1)" aria-label="Sunucu adresi" autocomplete="off" spellcheck="false">
+      <input id="ay-pf-model" type="text" maxlength="120" placeholder="Model adı" aria-label="Model adı" autocomplete="off" spellcheck="false">
+      <input id="ay-pf-key-env" type="text" maxlength="64" placeholder="Anahtar adı (ör. OPENCODE_API_KEY)" aria-label="Anahtar adı" autocomplete="off" spellcheck="false">
+      <button id="ay-pf-add" type="button" class="pp-btn">Profil ekle</button>
+    </div>
+    <p id="ay-pf-msg" class="ay-msg" role="status"></p>
+    <h3>Sakin başına model</h3>
+    <div id="ay-assign" class="ay-list"></div>
+  </section>
+
+  <section id="ay-voice" class="ay-sec" aria-labelledby="ay-voice-h">
+    <h2 id="ay-voice-h">Ses</h2>
+    <p id="ay-voice-state" class="ay-msg" role="status">Yükleniyor…</p>
+    <label class="ay-row" for="ay-voice-on"><span>Sakinlerin sesi</span><input id="ay-voice-on" type="checkbox"></label>
+    <label class="ay-row" for="ay-voice-budget"><span>Karakter bütçesi (koşu başına)</span><input id="ay-voice-budget" type="number" min="0" max="500000" step="1000" value="20000"></label>
+    <h3>Sakin başına ses</h3>
+    <div id="ay-voice-list" class="ay-list"></div>
+    <button id="ay-voice-save" type="button" class="pp-btn">Ses ayarlarını kaydet</button>
+    <p id="ay-voice-msg" class="ay-msg" role="status"></p>
+  </section>
+
+  <section id="ay-keys" class="ay-sec" aria-labelledby="ay-keys-h">
+    <h2 id="ay-keys-h">Anahtarlar</h2>
+    <p class="ay-hint">Değer yalnız bu makinedeki yerel bir dosyaya yazılır; ekranda ve kayıtlarda yalnız son 4 karakteri görünür. Makineyi paylaşıyorsan ortam değişkeni kullan.</p>
+    <ul id="ay-key-list" class="ay-list"></ul>
+    <form id="ay-key-form" class="ay-form" autocomplete="off">
+      <input id="ay-key-name" type="text" maxlength="64" placeholder="Ad (ör. ELEVENLABS_API_KEY)" aria-label="Anahtar adı" autocomplete="off" spellcheck="false">
+      <input id="ay-key-value" type="password" maxlength="512" placeholder="Değer" aria-label="Anahtar değeri" autocomplete="new-password" spellcheck="false">
+      <button id="ay-key-save" type="submit" class="pp-btn primary">Kaydet</button>
+    </form>
+    <p id="ay-key-msg" class="ay-msg" role="status"></p>
+  </section>
+</main>
+
+<script type="text/javascript">
+	const CSRF_TOKEN = "{{ csrf_token }}";
+	const AY_STATUS_URL = "{% url 'api_status' %}", AY_SECRETS_URL = "{% url 'api_secrets' %}";
+	const AY_VOICES_URL = "{% url 'api_voice_voices' %}", AY_VOICE_SETTINGS_URL = "{% url 'api_voice_settings' %}";
+	const AY_LLM_KEY = "claudeville.llm", AY_PROFILES_KEY = "claudeville.llm.profiles";
+	const AY_VOICE_KEY = "claudeville.voice", AY_VOICE_ON_KEY = "claudeville.voice.on";
+	const ayEl = id => document.getElementById(id);
+	const ayJson = key => { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch (err) { return null; } };
+	const aySave = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch (err) {} };
+	function ayPost(url, method, body) {
+		return fetch(url, { method: method, headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
+			body: JSON.stringify(body) });
+	}
+	function ayRow(parent, text, ...buttons) {
+		const li = document.createElement("li");
+		const span = document.createElement("span");
+		span.textContent = text;
+		li.appendChild(span);
+		for (const b of buttons) li.appendChild(b);
+		parent.appendChild(li);
+		return li;
+	}
+	function ayButton(label, onClick) {
+		const b = document.createElement("button");
+		b.type = "button"; b.className = "pp-btn"; b.textContent = label;
+		b.addEventListener("click", onClick);
+		return b;
+	}
+
+	// ---- keys: never a value on the way back; the field is emptied once it was sent
+	async function keysRender(keys) {
+		const list = ayEl("ay-key-list");
+		list.replaceChildren();
+		for (const k of keys) {
+			const state = k.stored ? "kayıtlı ••••" + (k.last4 || "") : (k.env ? "ortam değişkeninde" : "yok");
+			const btns = [ayButton(k.stored ? "Değiştir" : "Gir", () => { ayEl("ay-key-name").value = k.name; ayEl("ay-key-value").focus(); })];
+			if (k.stored) btns.push(ayButton("Sil", () => keysDelete(k.name)));
+			ayRow(list, k.name + " · " + state, ...btns);
+		}
+	}
+	async function keysLoad() {
+		try { keysRender((await (await fetch(AY_SECRETS_URL)).json()).keys || []); } catch (err) {}
+	}
+	async function keysSend(method, body, okText) {
+		const msg = ayEl("ay-key-msg");
+		try {
+			const r = await ayPost(AY_SECRETS_URL, method, body);
+			const data = await r.json();
+			msg.textContent = r.ok ? okText : (data.message || "Kaydedilemedi.");
+			if (r.ok) keysRender(data.keys || []);
+		} catch (err) {
+			msg.textContent = "Sunucuya ulaşılamadı.";
+		}
+		return msg.textContent === okText;
+	}
+	async function keysDelete(name) { await keysSend("DELETE", { name: name }, "Silindi."); }
+	async function keysSubmit() {
+		const field = ayEl("ay-key-value");
+		const value = field.value;
+		field.value = "";  // gone from the page as soon as it is on its way
+		await keysSend("POST", { name: ayEl("ay-key-name").value.trim(), value: value }, "Kaydedildi.");
+		voiceLoad();
+	}
+	ayEl("ay-key-form").addEventListener("submit", function (e) { e.preventDefault(); keysSubmit(); });
+	// ---- end keys
+
+	// ---- voice: the page's choices go to localStorage (the town page sends them to the run) and to the backend
+	let ayVoices = { voices: [], defaults: {} };
+	async function voiceLoad() {
+		const cfg = ayJson(AY_VOICE_KEY) || {};
+		ayEl("ay-voice-on").checked = localStorage.getItem(AY_VOICE_ON_KEY) === "1";
+		if (Number.isInteger(cfg.budget_chars)) ayEl("ay-voice-budget").value = String(cfg.budget_chars);
+		let status = null;
+		try { status = (await (await fetch(AY_STATUS_URL)).json()); } catch (err) {}
+		const list = ayEl("ay-voice-list");
+		list.replaceChildren();
+		const v = status && status.voice;
+		ayEl("ay-voice-state").textContent = !v ? "Sunucuya ulaşılamadı."
+			: v.enabled ? "ElevenLabs açık · " + v.spent_chars + " / " + v.budget_chars + " karakter harcandı · model " + v.model
+			: "Kapalı: " + v.message;
+		try { ayVoices = await (await fetch(AY_VOICES_URL)).json(); } catch (err) { ayVoices = { voices: [], defaults: {} }; }
+		const residents = status && Array.isArray(status.personas) ? status.personas : [];
+		for (const who of residents) {
+			const sel = document.createElement("select");
+			sel.setAttribute("data-resident", who);
+			sel.setAttribute("aria-label", who + " sesi");
+			const auto = document.createElement("option");
+			auto.value = ""; auto.textContent = "otomatik";
+			sel.appendChild(auto);
+			for (const vc of ayVoices.voices || []) {
+				const o = document.createElement("option");
+				o.value = vc.voice_id; o.textContent = vc.name + (vc.gender ? " · " + vc.gender : "");
+				sel.appendChild(o);
+			}
+			sel.value = (cfg.voices || {})[who] || "";
+			ayRow(list, who, sel);
+		}
+	}
+	async function voiceSave() {
+		const voices = {};
+		for (const sel of ayEl("ay-voice-list").querySelectorAll("select")) {
+			if (sel.value) voices[sel.getAttribute("data-resident")] = sel.value;
+		}
+		const budget = Number(ayEl("ay-voice-budget").value);
+		const cfg = { budget_chars: Number.isInteger(budget) ? budget : 20000, voices: voices };
+		aySave(AY_VOICE_KEY, cfg);
+		try { localStorage.setItem(AY_VOICE_ON_KEY, ayEl("ay-voice-on").checked ? "1" : "0"); } catch (err) {}
+		let text = "Kaydedildi.";
+		try {
+			const r = await ayPost(AY_VOICE_SETTINGS_URL, "POST", cfg);
+			if (!r.ok) text = (await r.json()).message || "Sunucu ayarı kabul etmedi.";
+		} catch (err) { text = "Kaydedildi; sunucuya ulaşılamadı, kasabaya dönünce uygulanır."; }
+		ayEl("ay-voice-msg").textContent = text;
+	}
+	ayEl("ay-voice-save").addEventListener("click", voiceSave);
+	// ---- end voice
+
+	// ---- models: the same localStorage keys the town page's start panel reads
+	let ayProfiles = [], ayAssign = {};
+	function modelsSyncFields() {
+		const local = ayEl("ay-provider").value === "openai";
+		ayEl("ay-claude-row").hidden = local;
+		ayEl("ay-local-rows").hidden = !local;
+	}
+	function modelsSaveLlm() {
+		aySave(AY_LLM_KEY, { provider: ayEl("ay-provider").value, claude_model: ayEl("ay-claude-model").value,
+			base_url: ayEl("ay-base-url").value, local_model: ayEl("ay-local-model").value,
+			ctx: ayEl("ay-ctx").value, concurrency: ayEl("ay-conc").value });
+	}
+	function modelsSaveProfiles() { aySave(AY_PROFILES_KEY, { profiles: ayProfiles, assignments: ayAssign }); }
+	async function modelsRender(residents) {
+		const list = ayEl("ay-profile-list");
+		list.replaceChildren();
+		for (const p of ayProfiles) {
+			ayRow(list, p.name + " · " + p.model + (p.base_url ? " · " + p.base_url : ""), ayButton("Sil", () => {
+				ayProfiles = ayProfiles.filter(q => q.name !== p.name);
+				for (const who of Object.keys(ayAssign)) if (ayAssign[who] === p.name) delete ayAssign[who];
+				modelsSaveProfiles(); modelsRender(residents);
+			}));
+		}
+		const box = ayEl("ay-assign");
+		box.replaceChildren();
+		for (const who of residents) {
+			const sel = document.createElement("select");
+			sel.setAttribute("aria-label", who + " modeli");
+			for (const n of ["genel"].concat(ayProfiles.map(p => p.name))) {
+				const o = document.createElement("option");
+				o.value = n; o.textContent = n;
+				sel.appendChild(o);
+			}
+			sel.value = ayProfiles.some(p => p.name === ayAssign[who]) ? ayAssign[who] : "genel";
+			sel.addEventListener("change", () => { if (sel.value === "genel") delete ayAssign[who]; else ayAssign[who] = sel.value; modelsSaveProfiles(); });
+			ayRow(box, who, sel);
+		}
+	}
+	async function modelsLoad() {
+		const llm = ayJson(AY_LLM_KEY) || {};
+		if (llm.provider) ayEl("ay-provider").value = llm.provider;
+		if (llm.claude_model) ayEl("ay-claude-model").value = llm.claude_model;
+		for (const [k, id] of [["base_url", "ay-base-url"], ["local_model", "ay-local-model"], ["ctx", "ay-ctx"], ["concurrency", "ay-conc"]]) {
+			if (llm[k] !== undefined && llm[k] !== null) ayEl(id).value = String(llm[k]);
+		}
+		modelsSyncFields();
+		const saved = ayJson(AY_PROFILES_KEY);
+		let residents = [];
+		try { residents = (await (await fetch(AY_STATUS_URL)).json()).personas || []; } catch (err) {}
+		if (saved && Array.isArray(saved.profiles)) { ayProfiles = saved.profiles; ayAssign = saved.assignments || {}; }
+		modelsRender(residents);
+		ayEl("ay-pf-add").onclick = () => {
+			const name = ayEl("ay-pf-name").value.trim(), model = ayEl("ay-pf-model").value.trim();
+			if (!name || name.toLowerCase() === "genel" || !model) { ayEl("ay-pf-msg").textContent = "Profil için ad (genel olmayan) ve model adı gerekli."; return; }
+			const p = { name: name, kind: ayEl("ay-pf-kind").value, model: model };
+			if (p.kind === "openai") {
+				p.base_url = ayEl("ay-pf-base-url").value.trim();
+				const env = ayEl("ay-pf-key-env").value.trim();
+				if (env) p.key_env = env;
+			}
+			const i = ayProfiles.findIndex(q => q.name === name);
+			if (i >= 0) ayProfiles[i] = p; else ayProfiles.push(p);
+			ayEl("ay-pf-msg").textContent = "";
+			modelsSaveProfiles(); modelsRender(residents);
+		};
+	}
+	ayEl("ay-provider").addEventListener("change", () => { modelsSyncFields(); modelsSaveLlm(); });
+	for (const id of ["ay-claude-model", "ay-base-url", "ay-local-model", "ay-ctx", "ay-conc"]) ayEl(id).addEventListener("change", modelsSaveLlm);
+	// ---- end models
+
+	keysLoad();
+	voiceLoad();
+	modelsLoad();
+</script>
+{% endblock content %}

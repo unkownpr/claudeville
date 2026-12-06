@@ -22,10 +22,12 @@ import urllib.parse
 import uuid
 from dataclasses import dataclass, field
 
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request
 
 import cli_interface as cli
 import outside
+import secrets_store
+import voice
 from maze import Maze
 from persona.prompt_template import claude_structure
 from persona.prompt_template.claude_structure import _run_async, over_budget, spent_usd
@@ -615,6 +617,8 @@ class ReverieServer:
 
         # Emotions persist next to the run so a continued sim keeps its moods
         emotions.DB_PATH = f"{sim_folder}/limbic.db"
+        # Voice lines, ledger and audio cache of this run (voice.py)
+        voice.VOICE.reset(f"{sim_folder}/voice")
 
         # Create movement folder for this run (not in base template)
         os.makedirs(f"{sim_folder}/movement", exist_ok=True)
@@ -843,6 +847,7 @@ class ReverieServer:
                     "budget_max_usd": budget_max_usd(),
                     "base": self._base_key(),
                     "llm": claude_structure.llm_stats(),
+                    "voice": voice.VOICE.status(),
                 }
             )
 
@@ -1086,6 +1091,56 @@ class ReverieServer:
                     ), 400
                 entries = entries[: int(raw)]
             return jsonify({"name": name, "entries": entries})
+
+        # ---- voice: audio of a registered line, the account's voices, the page's choices
+        @self.flask_app.route("/voice", methods=["POST"])
+        def handle_voice():
+            """Audio for {name, line}; the text comes from the server's own record of the step."""
+            if not _start_ok():
+                return _locked()
+            data = request.get_json(silent=True)
+            data = data if isinstance(data, dict) else {}
+            status, body = voice.VOICE.audio(data.get("name"), data.get("line"))
+            if status == 200:
+                return Response(body, mimetype="audio/mpeg", headers={"Cache-Control": "no-store"})
+            return jsonify(body), status
+
+        @self.flask_app.route("/voice/voices", methods=["GET"])
+        def handle_voice_voices():
+            if not _from_loopback():
+                return jsonify({"error": "forbidden"}), 403
+            return jsonify({"voices": voice.VOICE.voices(),
+                            "defaults": voice.VOICE.defaults(list(self.personas)), "status": voice.VOICE.status()})
+
+        @self.flask_app.route("/voice/settings", methods=["POST"])
+        def handle_voice_settings():
+            """{budget_chars?, voices?: {resident: voice id}}: the page's choices for this run."""
+            if not _from_loopback():
+                return jsonify({"error": "forbidden"}), 403
+            data = request.get_json(silent=True)
+            data = data if isinstance(data, dict) else {}
+            bad = voice.VOICE.configure(data.get("budget_chars"), data.get("voices"))
+            if bad:
+                return jsonify({"error": "bad settings", "message": bad}), 400
+            return jsonify(voice.VOICE.status())
+
+        # ---- secrets: named keys typed on the Ayarlar page. A value never comes back.
+        @self.flask_app.route("/secrets", methods=["GET", "POST", "DELETE"])
+        def handle_secrets():
+            if not _from_loopback():
+                return jsonify({"error": "forbidden"}), 403
+            if request.method == "GET":
+                return jsonify({"keys": secrets_store.status()})
+            data = request.get_json(silent=True)
+            data = data if isinstance(data, dict) else {}
+            if request.method == "DELETE":
+                if not secrets_store.delete(data.get("name")):
+                    return jsonify({"error": "unknown key", "message": "Böyle bir anahtar kayıtlı değil."}), 404
+            else:
+                bad = secrets_store.put(data.get("name"), data.get("value"))
+                if bad:
+                    return jsonify({"error": "bad key", "message": bad}), 400
+            return jsonify({"keys": secrets_store.status()})
 
         @self.flask_app.route("/save", methods=["POST"])
         def handle_save():
@@ -1493,6 +1548,10 @@ class ReverieServer:
             if name in movements["persona"]:
                 if persona.scratch.chat:
                     movements["persona"][name]["chat"] = persona.scratch.chat
+                # Ids the page asks audio with (voice.py): the lines and this step's inner thought
+                voiced = voice.VOICE.step_payload(name, persona, self.personas)
+                if voiced:
+                    movements["persona"][name]["voice"] = voiced
                 # Add conversation partner for sprite facing direction
                 if persona.scratch.chatting_with:
                     movements["persona"][name][

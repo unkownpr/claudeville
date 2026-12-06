@@ -1710,3 +1710,14 @@ body.video-mode .start-hero {
 .tb-weather {
   margin-left: 6px;
 }
+
+/* ---- Ayarlar page (/ayarlar): models, voice, keys ---- */
+.ayarlar { max-width: 720px; margin: 0 auto; padding: 16px; color: #eee; overflow-y: auto; height: 100vh; box-sizing: border-box; }
+.ayarlar .ay-head { display: flex; align-items: center; gap: 16px; }
+.ayarlar .ay-sec { background: rgba(255, 255, 255, 0.06); border-radius: 8px; padding: 12px 16px; margin: 16px 0; }
+.ayarlar h2, .ayarlar h3 { margin: 8px 0; }
+.ayarlar .ay-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 6px 0; }
+.ayarlar .ay-list { list-style: none; padding: 0; margin: 6px 0; }
+.ayarlar .ay-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0; }
+.ayarlar .ay-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.ayarlar .ay-hint, .ayarlar .ay-msg { opacity: 0.75; font-size: 0.9em; }

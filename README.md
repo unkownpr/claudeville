@@ -122,15 +122,37 @@ profiles follow the same rules as the local one (JSON schema, one answer per cal
 a bad key (401/403) or a server fault (5xx) five times in a row pauses the run, a rate limit
 (429) does not.
 
-**The key never goes through the page.** A profile only names an environment variable of the
-container (it must end in `_API_KEY`, `_KEY` or `_TOKEN`); the server reads its value when it
-calls. Put the value in `.env` and pass it in `docker-compose.yml` (one line is there for
-`OPENCODE_API_KEY`). If the variable is missing Başlat answers with a Turkish message.
+**A profile only names its key.** The name (`key_env`) must end in `_API_KEY`, `_KEY` or `_TOKEN`;
+the server reads the value when it calls: first from the key store of the **/ayarlar** page
+(*Anahtarlar*), then from the container's environment variable of that name (put it in `.env` and
+pass it in `docker-compose.yml`; one line is there for `OPENCODE_API_KEY`). If neither has it Başlat
+answers with a Turkish message.
+
+**The key store is a local file** (`.secrets/keys.json`, mode 0600, git- and docker-ignored; set
+`CLAUDEVILLE_SECRETS_FILE` to move it). A value is typed into a password field, sent same-origin, and
+never comes back: the page shows only "kayıtlı" and the last 4 characters. If you share the machine,
+use environment variables instead.
 
 **OpenCode.** The **OpenCode şablonu** button fills a profile for the OpenCode gateway's OpenAI
 Chat Completions endpoint (`https://opencode.ai/inference/openai/v1`, key from your OpenCode
 console as `Authorization: Bearer`, key variable `OPENCODE_API_KEY`). Change the model name to
 any model your OpenCode account lists; add one profile per model.
+
+## Resident voices (ElevenLabs)
+
+The speaker button in the top bar (off by default) makes residents audible: their speech lines and
+their inner thoughts (the thought of the step, no extra model call) are read by ElevenLabs
+text-to-speech. Sound plays only when the map is zoomed in (1.5x or more) and the resident is near
+the middle of the view; it gets quieter with the distance and fades when you zoom out, and nothing
+is requested while a resident is out of earshot. An inner thought is quieter, muffled, with a faint echo.
+
+The browser never talks to ElevenLabs and never sends text: it asks `/api/voice/` for a line id the
+server registered when the step was built. Put `ELEVENLABS_API_KEY` in `.env` or enter it on
+**/ayarlar → Anahtarlar**. Limits: 20 000 characters per run (`CLAUDEVILLE_VOICE_BUDGET_CHARS` or the
+/ayarlar page; when it runs out the town goes back to text and the ⚙ menu says so), 300 characters
+per line, a disk cache per run (a second listen is free), two calls in flight, timeout and retries.
+Voices are picked from your account's list by gender and age (`reverie/towns/cinarli.json`); pick
+another per resident on /ayarlar. Model: `eleven_flash_v2_5` (`ELEVENLABS_MODEL` changes it).
 
 ## Çınarlı
 
