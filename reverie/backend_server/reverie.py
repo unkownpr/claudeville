@@ -284,6 +284,36 @@ DEFAULT_FORK = START_BASES["6"]
 # gives up without a step (the outage pause)
 LLM_PROBE_TRIES = 5
 LLM_PROBE_WAIT = 3
+
+
+def _step_wait_env(raw):
+    """CLAUDEVILLE_STEP_WAIT: seconds a step waits for the model calls it started; "all" waits
+    for every call (the step blocks, the old behaviour; the tests use it)."""
+    raw = (raw or "").strip().lower()
+    if raw == "all":
+        return None
+    try:
+        return max(0.0, float(raw)) if raw else 0.25
+    except ValueError:
+        return 0.25
+
+
+# A call that takes longer than STEP_WAIT_S does not hold the step: the resident goes on with
+# what they were doing ("thinking") and the answer lands in the first step after it came.
+STEP_WAIT_S = _step_wait_env(os.environ.get("CLAUDEVILLE_STEP_WAIT"))
+# Once a resident has been thinking this many steps, each step waits up to THINK_LAG_WAIT_S
+# for them: the clock slows to the model instead of running far ahead of a waiting resident.
+# ponytail: one global lag bound, per-resident priority if a slow model starves one of them
+THINK_LAG_STEPS = 12
+THINK_LAG_WAIT_S = 1.0
+
+
+def _on_loop(fn):
+    """fn() on the model loop's thread, where the step and the residents' calls write: a save
+    or an owner's command from a request thread never runs in the middle of an answer."""
+    async def call():
+        return fn()
+    return _run_async(call())
 # Spend limit the web panel may set, in USD
 BUDGET_MIN_USD = 0.1
 BUDGET_MAX_DEFAULT_USD = 20.0
@@ -784,6 +814,7 @@ class ReverieServer:
         with a new run of another base. Caller holds _step_lock.
         """
         _reset_modules()
+        self._drop_thinking()
         self.__dict__.pop("_event_tiles", None)
         with self._movements_lock:
             self._pending_movements = []
@@ -833,6 +864,9 @@ class ReverieServer:
             # animated next, so start from the oldest one, not the newest tile.
             with self._movements_lock:
                 pending = self._pending_movements[0] if self._pending_movements else None
+                queued = len(self._pending_movements)
+            made = (pending or {}).get("meta", {}).get("made_at")
+            thinking = dict(getattr(self, "_thinking", None) or {})
             if pending:
                 tiles = {n: list(p["movement"]) for n, p in pending["persona"].items()}
             else:
@@ -851,6 +885,13 @@ class ReverieServer:
                     "base": self._base_key(),
                     "llm": claude_structure.llm_stats(),
                     "voice": voice.VOICE.status(),
+                    # Steps made and not yet taken by the page, how long the oldest has waited,
+                    # and who is waiting for the model (steps since asked)
+                    "buffer": {
+                        "queued": queued,
+                        "oldest_s": round(time.time() - made, 1) if made else 0,
+                        "thinking": {n: self.step - at for n, (_, _, at) in sorted(thinking.items())},
+                    },
                 }
             )
 
@@ -1045,7 +1086,7 @@ class ReverieServer:
             # Free now: apply at once; else the next step start applies it
             if self._step_lock.acquire(blocking=False):
                 try:
-                    desk.apply_pending(self)
+                    _on_loop(lambda: desk.apply_pending(self))
                 finally:
                     self._step_lock.release()
             return jsonify({"status": "queued", "message": message,
@@ -1264,7 +1305,7 @@ class ReverieServer:
             finally:
                 try:
                     if SERVE and steps_run:
-                        self._save_unlocked()
+                        _on_loop(self._save_unlocked)
                 except Exception as e:
                     cli.print_error(f"Autosave failed: {e}")
                 finally:
@@ -1349,7 +1390,12 @@ class ReverieServer:
             return self._process_step_unlocked(data)
 
     def _process_step_unlocked(self, data):
-        """Internal step processing (must hold _step_lock)."""
+        """Internal step processing (must hold _step_lock). The step runs on the model event
+        loop's thread: the residents' calls (which may outlive the step, see _thinking) and the
+        step's own writes to the world never run at the same time (one writer)."""
+        return _run_async(self._step(data))
+
+    async def _step(self, data):
         # Note: We ignore data["step"] - the backend is authoritative.
         # This allows CLI "run" commands to work alongside frontend requests.
         environment = data.get("environment", {})
@@ -1415,33 +1461,25 @@ class ReverieServer:
         # For new encounters (two personas seeing each other for first time),
         # we run them sequentially to avoid both greeting simultaneously.
         # Initiative is determined by: alphabetical order, flipped on odd steps.
-        new_encounter_pairs = self._detect_new_encounters()
-        handled_personas = set()  # Personas already processed via sequential initiative
+        thinking = self.__dict__.setdefault("_thinking", {})
+        new_encounter_pairs = [
+            pair for pair in self._detect_new_encounters() if not set(pair) & set(thinking)
+        ]
         self._give_the_floor()
+        wait = self._step_wait()
+        asked = []  # [names, task] started this step, in start order
+
+        def ask(names, coro):
+            task = asyncio.ensure_future(coro)
+            for name in names:
+                thinking[name] = (task, self.personas_tile[name], self.step)
+            asked.append((names, task))
+            return task
 
         if new_encounter_pairs:
-            sequential_results = _run_async(
-                self._run_sequential_encounters(new_encounter_pairs)
-            )
-            for result in sequential_results:
-                if isinstance(result, Exception):
-                    cli.print_error(f"Sequential encounter failed: {result}")
-                    continue
-                name, next_tile, pronunciatio, description, chat, had_llm_call = result
-                movements["persona"][name] = {
-                    "movement": next_tile,
-                    "pronunciatio": pronunciatio,
-                    "description": description,
-                    "chat": chat,
-                    "had_action": had_llm_call,
-                    "mood": emotions.mood(self.personas[name]),
-                    "money": round(self.personas[name].scratch.money),
-                    "health": health.card(self.personas[name].scratch),
-                    "goal": goals.card(self.personas[name]),
-                    "player_reply": self._take_player_reply(name),
-                }
-                self.personas_tile[name] = next_tile
-                handled_personas.add(name)
+            names = list(dict.fromkeys(n for pair in new_encounter_pairs for n in pair))
+            await asyncio.wait({ask(names, self._run_sequential_encounters(new_encounter_pairs))},
+                               timeout=wait)
 
         async def run_persona_move(name, persona):
             """Run a single persona's move asynchronously."""
@@ -1457,53 +1495,55 @@ class ReverieServer:
                 self.personas_tile[name],
                 self.curr_time,
             )
-            return (
+            return [(
                 name,
                 next_tile,
                 pronunciatio,
                 description,
                 persona.scratch.chat,
                 had_llm_call,
-            )
+            )]
 
         # Residents with a visitor's line waiting start first (the model slots are
         # granted in start order; the parallelism is unchanged)
         remaining_names = sorted(
-            (name for name in self.personas if name not in handled_personas),
+            (name for name in self.personas if name not in thinking),
             key=lambda n: not getattr(self.personas[n].scratch, "player_inbox", None),
         )
-
-        async def run_remaining_personas():
-            """Run remaining personas (not handled by sequential initiative) in parallel."""
-            tasks = [
-                run_persona_move(name, self.personas[name]) for name in remaining_names
-            ]
-            return await asyncio.gather(*tasks, return_exceptions=True)
-
-        # Run remaining persona moves in parallel
-        try:
-            results = _run_async(run_remaining_personas())
-            # Check for exceptions in results
-            for r in results:
-                if isinstance(r, Exception):
-                    cli.print_error(f"Persona move failed: {r}")
-                    import traceback
-
-                    traceback.print_exception(type(r), r, r.__traceback__)
-        except Exception as e:
-            cli.print_error(f"Fatal error in parallel execution: {e}")
-            import traceback
-
-            traceback.print_exc()
-            raise
+        new_tasks = [ask([name], run_persona_move(name, self.personas[name]))
+                     for name in remaining_names]
+        if new_tasks:
+            await asyncio.wait(new_tasks, timeout=wait)
+        late = {task for task, _, at in thinking.values() if self.step - at >= THINK_LAG_STEPS}
+        if late and wait is not None:
+            await asyncio.wait(late, timeout=THINK_LAG_WAIT_S)
+        elif thinking and wait is not None:
+            await asyncio.sleep(0.005)  # answers that came between steps settle now
 
         # Track if any persona had an LLM call (new action)
         any_llm_call = False
         active_personas = []  # Track which personas made LLM decisions
-        for name, result in zip(remaining_names, results):
-            if isinstance(result, Exception):
-                # Already logged above. The frontend expects an entry for
-                # every persona, so a failed move keeps the persona in place.
+        for name in sorted(thinking, key=lambda n: (thinking[n][2], n)):
+            task, asked_tile, _ = thinking[name]
+            if not task.done():
+                movements["persona"][name] = self._thinking_entry(name)
+                continue
+            del thinking[name]
+            try:
+                results = task.result()
+            except BaseException as e:  # BudgetExceeded is one; gather used to return them all
+                if isinstance(e, asyncio.CancelledError):
+                    raise
+                cli.print_error(f"Persona move failed: {e}")
+                traceback.print_exception(type(e), e, e.__traceback__)
+                results = []
+            result = next((r for r in results if isinstance(r, tuple) and r[0] == name), None)
+            if result is None:
+                # Failed (already logged). The frontend expects an entry for every persona,
+                # so a failed move keeps the persona in place.
+                for r in results:
+                    if isinstance(r, Exception):
+                        cli.print_error(f"Sequential encounter failed: {r}")
                 persona = self.personas[name]
                 result = (
                     name,
@@ -1514,18 +1554,14 @@ class ReverieServer:
                     False,
                 )
             name, next_tile, pronunciatio, description, chat, had_llm_call = result
-            movements["persona"][name] = {
-                "movement": next_tile,
-                "pronunciatio": pronunciatio,
-                "description": description,
-                "chat": chat,
-                "had_action": had_llm_call,  # Mark individual persona's LLM status
-                "mood": emotions.mood(self.personas[name]),
-                "money": round(self.personas[name].scratch.money),
-                "health": health.card(self.personas[name].scratch),
-                "goal": goals.card(self.personas[name]),
-                "player_reply": self._take_player_reply(name),
-            }
+            if tuple(self.personas_tile[name]) != tuple(asked_tile):
+                # Carried elsewhere by the owner while thinking: the answer's step was
+                # from the old tile, so they stand where they were put and walk from there
+                next_tile = self.personas_tile[name]
+                self.personas[name].scratch.planned_path = []
+                self.personas[name].scratch.act_path_set = False
+            movements["persona"][name] = self._move_entry(
+                name, next_tile, pronunciatio, description, chat, had_llm_call)
             # Update backend position state with new tile
             self.personas_tile[name] = next_tile
             if had_llm_call:
@@ -1540,8 +1576,6 @@ class ReverieServer:
             self._synchronize_conversations()
         except Exception as e:
             cli.print_error(f"Error in conversation sync: {e}")
-            import traceback
-
             traceback.print_exc()
         self._feel_after_talk()
 
@@ -1584,6 +1618,42 @@ class ReverieServer:
 
         return self._end_step(movements)
 
+    def _step_wait(self):
+        """Seconds this step waits for the calls it starts (None: all of them)."""
+        return STEP_WAIT_S
+
+    def _move_entry(self, name, next_tile, pronunciatio, description, chat, had_llm_call):
+        persona = self.personas[name]
+        return {
+            "movement": next_tile,
+            "pronunciatio": pronunciatio,
+            "description": description,
+            "chat": chat,
+            "had_action": had_llm_call,  # Mark individual persona's LLM status
+            "mood": emotions.mood(persona),
+            "money": round(persona.scratch.money),
+            "health": health.card(persona.scratch),
+            "goal": goals.card(persona),
+            "player_reply": self._take_player_reply(name),
+        }
+
+    def _thinking_entry(self, name):
+        """A resident whose call is still out: in place, doing what they were doing."""
+        s = self.personas[name].scratch
+        description = s.act_description or turkce.idle_text(name)
+        entry = self._move_entry(
+            name, self.personas_tile[name], s.act_pronunciatio or "💭",
+            f"{description} @ {s.act_address}" if s.act_address else description, s.chat, False)
+        entry["thinking"] = True
+        return entry
+
+    def _drop_thinking(self):
+        """Forget the calls still out (another run is loaded): they are cancelled."""
+        thinking = self.__dict__.pop("_thinking", None) or {}
+        loop = claude_structure._get_or_start_loop()
+        for task in {task for task, _, _ in thinking.values()}:
+            loop.call_soon_threadsafe(task.cancel)
+
     def _end_step(self, movements):
         """Record the step (movement file), advance step and clock, queue it."""
         # Per-step record on disk (replay and reverie/yasam_olc.py read it)
@@ -1607,7 +1677,8 @@ class ReverieServer:
         with open(f"{fs_temp_storage}/curr_step.json", "w") as outfile:
             outfile.write(json.dumps({"step": self.step}, indent=2))
 
-        # Queue movements for frontend to poll
+        # Queue movements for frontend to poll (made_at: /status reports the buffer's age)
+        movements["meta"]["made_at"] = time.time()
         with self._movements_lock:
             self._pending_movements.append(movements)
 
@@ -1636,7 +1707,8 @@ class ReverieServer:
         hemen sabah olsun").
         """
         now, sec = getattr(self, "curr_time", None), getattr(self, "sec_per_step", None)
-        if not self.personas or not now or not sec or getattr(self, "active_conversations", None):
+        if not self.personas or not now or not sec or getattr(self, "active_conversations", None) \
+                or getattr(self, "_thinking", None):
             return None
         ends = [datetime.datetime.combine(now.date() + datetime.timedelta(days=1),
                                           datetime.time())]
@@ -2944,7 +3016,7 @@ class ReverieServer:
           * Saves all relevant data to the designated memory directory
         """
         with self._step_lock:
-            self._save_unlocked()
+            _on_loop(self._save_unlocked)
 
     def _save_unlocked(self):
         """Write meta and persona state (must hold _step_lock)."""

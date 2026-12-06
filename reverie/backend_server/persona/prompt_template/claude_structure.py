@@ -782,6 +782,9 @@ def _shutdown_loop():
 def _run_async(coro):
     """Run an async coroutine from sync code using the persistent event loop."""
     loop = _get_or_start_loop()
+    if threading.current_thread() is _loop_thread:
+        coro.close()
+        raise RuntimeError("_run_async called on the loop's own thread (it would wait forever)")
     future = asyncio.run_coroutine_threadsafe(coro, loop)
     return future.result()
 
