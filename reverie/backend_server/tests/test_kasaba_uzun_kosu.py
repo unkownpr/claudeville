@@ -29,10 +29,11 @@ ENDINGS = {  # a word's own forms; a place that reads like a possessive takes th
                                         turkce.locative, turkce.ablative)}
        | {"yla", "yle", "la", "le"}  # "with" is no case ending the helper makes
        for w in FIRST},
+    # a place named by a common noun ("Yılmazların evi") takes no apostrophe at all
     **{p: {f(p).split("'")[1] for f in (turkce.dative, turkce.locative, turkce.genitive,
                                         turkce.ablative, turkce.accusative)}
        | {"nda", "nde", "na", "ne", "nın", "nin", "nun", "nün", "ndan", "nden", "n"}
-       for p in PLACES},
+       if turkce.is_proper(p) else set() for p in PLACES},
 }
 NAME_ENDING = re.compile(r"(%s)'([a-zçğıöşü]+)" % "|".join(
     sorted(map(re.escape, ENDINGS), key=len, reverse=True)))
