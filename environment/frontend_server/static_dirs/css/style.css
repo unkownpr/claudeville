@@ -1846,6 +1846,17 @@ body.video-mode .start-hero {
   border: 1px solid rgba(20, 20, 30, 0.9);
 }
 
+/* The resident's model call is still out (a step entry with thinking: true) */
+.chip.chip-thinking::before {
+  content: "💭";
+  position: absolute;
+  left: 26px;
+  bottom: 0;
+  font-size: 12px;
+  line-height: 1;
+  pointer-events: none;
+}
+
 
 /* ===== İNŞA TRAY (#pane-world, inside the bar): tools + actions on one row, the prop tray
    (category tabs + one row of things) under it; Ortam opens above the bar ===== */

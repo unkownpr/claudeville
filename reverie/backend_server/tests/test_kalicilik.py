@@ -146,6 +146,19 @@ class ScratchSaveLoadTest(TmpCase):
         self.assertEqual(r.servings, [(T0, "Maria Lopez", "kahve", False)])
         self.assertEqual(r.served_by, [(T0, "Isabella Rodriguez", "kahve")])
 
+    def test_visitor_lines_a_call_is_out_with_survive_a_save(self):
+        # the prompt moved inbox -> heard; a save while the call is out keeps them waiting
+        path = os.path.join(self.dir, "scratch.json")
+        s = Scratch(path)
+        s.name = "Klaus Mueller"
+        s.curr_time = T0
+        s.player_heard = [("Ziyaretçi", "merhaba")]
+        s.player_inbox = [("Ziyaretçi", "orada mısın?")]
+        s.save(path)
+        r = Scratch(path)
+        self.assertEqual(r.player_inbox, [("Ziyaretçi", "merhaba"), ("Ziyaretçi", "orada mısın?")])
+        self.assertEqual(s.player_heard, [("Ziyaretçi", "merhaba")])  # the live call keeps them
+
     def test_old_scratch_without_state_key_loads(self):
         path = os.path.join(self.dir, "scratch.json")
         s = Scratch(path)

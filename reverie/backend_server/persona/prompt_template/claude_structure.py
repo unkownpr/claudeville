@@ -244,6 +244,24 @@ async def _drop_all_sessions():
     _session_cost_seen.clear()
 
 
+def forget_sessions(names) -> None:
+    """Drop these residents' Claude sessions (their call was cancelled mid-query: its late
+    answer must not reach a resident of the same name in the next run). Call on the loop's
+    thread; the clients disconnect in the background."""
+    for name in names:
+        client = _persona_clients.pop(name, None)
+        _persona_initialized[name] = False
+        _persona_usage.pop(name, None)
+        _session_cost_seen.pop(name, None)
+        if client is not None:
+            async def bye(c=client):
+                try:
+                    await asyncio.wait_for(c.disconnect(), timeout=10.0)
+                except Exception:
+                    pass
+            asyncio.ensure_future(bye())
+
+
 def has_sessions() -> bool:
     return bool(_persona_clients)
 
@@ -748,14 +766,19 @@ def _get_or_start_loop() -> asyncio.AbstractEventLoop:
 
     with _loop_lock:
         if _loop is None or not _loop.is_running():
-            _loop = asyncio.new_event_loop()
+            loop = asyncio.new_event_loop()
+            running = threading.Event()
 
             def run_loop():
-                asyncio.set_event_loop(_loop)
-                _loop.run_forever()
+                asyncio.set_event_loop(loop)
+                loop.call_soon(running.set)
+                loop.run_forever()
 
-            _loop_thread = threading.Thread(target=run_loop, daemon=True)
+            _loop, _loop_thread = loop, threading.Thread(target=run_loop, daemon=True)
             _loop_thread.start()
+            # is_running() is False until run_forever starts: a second caller inside that
+            # window would have opened a second loop
+            running.wait()
             atexit.register(_shutdown_loop)
 
     return _loop

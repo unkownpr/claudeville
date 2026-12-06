@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -103,11 +104,28 @@ class RunLifeTest(unittest.TestCase):
         s = self.new_server()
         s.started = True
         s.start_id = None
-        with mock.patch.object(s, "_save_unlocked") as save:
+        threads = []
+        with mock.patch.object(s, "_save_unlocked",
+                               side_effect=lambda: threads.append(threading.current_thread())):
             resp = s.flask_app.test_client().post("/stop")
         self.assertEqual(resp.status_code, 200)
-        save.assert_called_once()
+        # on the loop's thread: a call's answer never lands halfway through the save
+        self.assertEqual(threads, [claude_structure._loop_thread])
         self.assertFalse(s.started)
+
+    def test_fresh_saves_the_old_town_on_the_loop_thread(self):
+        a = self.new_server()
+        a.step = 5
+        threads = []
+        real = a._save_unlocked
+
+        def save():
+            threads.append(threading.current_thread())
+            real()
+        with mock.patch.object(a, "_save_unlocked", side_effect=save):
+            resp = a.flask_app.test_client().post("/start", json={"fresh": True})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(threads, [claude_structure._loop_thread])
 
     # --- resume -------------------------------------------------------------
 

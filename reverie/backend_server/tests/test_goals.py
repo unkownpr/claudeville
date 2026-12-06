@@ -330,11 +330,24 @@ class CardPageTest(unittest.TestCase):
         css = (self.TEMPLATES.parents[1] / "static_dirs/css/style.css").read_text(encoding="utf-8")
         self.assertIn("#sel-goal:empty", css)
 
-    def test_both_step_paths_of_the_server_send_the_goal(self):
-        src = (Path(__file__).resolve().parents[1] / "reverie.py").read_text(encoding="utf-8")
-        # one entry builder (_move_entry) for a fresh answer, a late one and a thinking resident
-        self.assertEqual(src.count('"goal": goals.card(persona),'), 1)
-        self.assertEqual(src.count("self._move_entry("), 2)
+    def test_every_step_entry_of_the_server_sends_the_goal(self):
+        # a fresh answer, a thinking resident and an answer that lands a step late
+        import reverie
+        from tests.test_akici_adim import Fast, Slow, run_step, settle
+        from tests.test_reverie_api import make_step_server
+        slow = Slow("A")
+        server = make_step_server([slow, Fast("B")])
+        self.addCleanup(server._drop_thinking)
+        goal = {"line": "Fırın aç (1/3)", "percent": 33}
+        with mock.patch.object(reverie.goals, "card", return_value=goal):
+            first = run_step(self, server)["persona"]
+            slow.release()
+            settle(server, "A")
+            late = run_step(self, server)["persona"]["A"]
+        self.assertTrue(first["A"]["thinking"])
+        self.assertNotIn("thinking", late)
+        for entry in (first["A"], first["B"], late):
+            self.assertEqual(entry["goal"], goal)
 
 
 class TownRunTest(unittest.TestCase):
