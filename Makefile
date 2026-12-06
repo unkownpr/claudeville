@@ -9,11 +9,13 @@ PY_CHANGED = $(shell { git diff --name-only HEAD -- '*.py'; git ls-files -o --ex
 # in the background (log: ~/.cache/claudeville/mlx-serve.log) and waits up to 60 s.
 MLX_BIN ?= /Applications/MLX-Serve.app/Contents/MacOS/mlx-serve
 MLX_URL ?= http://127.0.0.1:11234/v1/models
+# Free RAM on this Mac leaves the in-memory prefix cache no budget; the SSD tier keeps each resident's prompt prefix instead
+MLX_ARGS ?= --ctx-size 16384 --prefix-cache-disk 6GB
 yerel:
 	@if curl -fs --max-time 3 $(MLX_URL) >/dev/null 2>&1; then echo "MLX-Serve açık"; exit 0; fi; \
 	if [ ! -x "$(MLX_BIN)" ]; then echo "MLX-Serve bulunamadı: $(MLX_BIN) (uygulamayı /Applications'a kur)"; exit 1; fi; \
 	mkdir -p $$HOME/.cache/claudeville; \
-	nohup "$(MLX_BIN)" serve --host 127.0.0.1 --port 11234 >$$HOME/.cache/claudeville/mlx-serve.log 2>&1 & \
+	nohup "$(MLX_BIN)" serve --host 127.0.0.1 --port 11234 $(MLX_ARGS) >$$HOME/.cache/claudeville/mlx-serve.log 2>&1 & \
 	for i in $$(seq 1 60); do \
 	  if curl -fs --max-time 2 $(MLX_URL) >/dev/null 2>&1; then echo "MLX-Serve açık"; exit 0; fi; sleep 1; \
 	done; \
