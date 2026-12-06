@@ -21,6 +21,8 @@ import asyncio
 import atexit
 import collections
 import datetime
+import heapq
+import itertools
 import json
 import os
 import re
@@ -349,8 +351,54 @@ def _concurrency(persona_name: str | None = None) -> int:
         return default
 
 
-def _slot_semaphore(persona_name: str | None = None) -> asyncio.Semaphore | None:
-    """The slot semaphore of the running loop for the resident's profile and its current
+class _Slots:
+    """The model's call slots: a semaphore whose waiters get a freed slot by priority (lower
+    first: call_priority), then by arrival. At concurrency 1 the sixth of six calls asked in
+    one step waited ~40 s whoever it was; a resident a visitor is talking to goes first now."""
+
+    def __init__(self, limit: int):
+        self._free = limit
+        self._waiters: list = []  # heap of (priority, arrival, future)
+        self._arrival = itertools.count()
+
+    async def acquire(self, priority: int = 2) -> None:
+        if self._free > 0 and not self._waiters:
+            self._free -= 1
+            return
+        fut = asyncio.get_running_loop().create_future()
+        heapq.heappush(self._waiters, (priority, next(self._arrival), fut))
+        try:
+            await fut
+        except asyncio.CancelledError:
+            if fut.done() and not fut.cancelled():
+                self.release()  # granted, then cancelled before use: the slot goes on
+            raise
+
+    def release(self) -> None:
+        while self._waiters:
+            fut = heapq.heappop(self._waiters)[2]
+            if not fut.done():  # a cancelled waiter is skipped
+                fut.set_result(None)
+                return
+        self._free += 1
+
+
+def call_priority(scratch) -> int:
+    """0: someone is waiting on them (a talk, a visitor's line, the owner's doing they saw:
+    outside._sight), 1: just waking (the call decides what follows the sleep), 2: routine."""
+    if scratch is None:
+        return 2
+    if (getattr(scratch, "chatting_with", None) or getattr(scratch, "player_inbox", None)
+            or getattr(scratch, "player_heard", None) or getattr(scratch, "sightings", None)):
+        return 0
+    try:
+        return 1 if needs.is_asleep(scratch) else 2
+    except (AttributeError, TypeError):
+        return 2
+
+
+def _slot_semaphore(persona_name: str | None = None) -> _Slots | None:
+    """The call slots of the running loop for the resident's profile and its current
     limit (None: unlimited). Each profile has its own slots."""
     limit = _concurrency(persona_name)
     if limit <= 0:
@@ -358,7 +406,7 @@ def _slot_semaphore(persona_name: str | None = None) -> asyncio.Semaphore | None
     per_loop = _semaphores.setdefault(asyncio.get_running_loop(), {})
     key = (profile_of(persona_name)["name"], limit)
     if key not in per_loop:
-        per_loop[key] = asyncio.Semaphore(limit)
+        per_loop[key] = _Slots(limit)
     return per_loop[key]
 
 
@@ -2849,7 +2897,7 @@ class UnifiedPersonaClient:
         if sem is not None:
             _stats["waiting"] += 1
             try:
-                await sem.acquire()
+                await sem.acquire(call_priority(getattr(self.persona, "scratch", None)))
             finally:
                 _stats["waiting"] -= 1
         try:

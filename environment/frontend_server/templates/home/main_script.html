@@ -238,20 +238,53 @@
 	const TEMPO_MIN = 0.25, TEMPO_MAX = 1.3;
 	const TEMPO_EASE_MS = 1500;
 	const THINKING_AFTER_MS = 300;  // nothing to play this long: the "düşünüyor…" mark shows
-	function tempoTarget(buffered) {
-		const b = Math.max(0, buffered);
-		if (b <= TEMPO_BUFFER) return TEMPO_MIN + (1 - TEMPO_MIN) * b / TEMPO_BUFFER;
-		return Math.min(TEMPO_MAX, 1 + (TEMPO_MAX - 1) * (b - TEMPO_BUFFER) / BATCH_SIZE);
+	// The model's pace: the backend holds its clock once a resident has waited model_wait.limit
+	// steps for an answer (reverie THINK_LAG_STEPS). From LAG_EASE_FROM of that the walk slows,
+	// until at the limit a step lasts LAG_STEP_MS (about one local model call) whatever the
+	// chosen speed, so the steps in hand outlast a held step: fewer steps asked, the clock
+	// follows the model, the screen never stops. (A floor of 0.1 at x5, 4.8 s a step, still
+	// ran dry when six residents waited on one model: 13 s stops in the measured run.)
+	const LAG_EASE_FROM = 0.5, LAG_STEP_MS = 10000;
+	const TILE_MS = 2400;  // a tile's walk at speed 1
+	let modelWait = null;  // the newest model_wait seen: { lag, limit, step }
+	// From a /simulate reply (the backend's newest) or a fetched step's meta (older): the newest wins
+	function noteModelWait(wait) {
+		if (wait && (!modelWait || !(wait.step < modelWait.step))) modelWait = wait;
 	}
-	function easeTempo(tempo, buffered, ms) {
-		return tempo + (tempoTarget(buffered) - tempo) * Math.min(1, ms / TEMPO_EASE_MS);
+	function lagPressure(wait) {
+		if (!wait || !(wait.limit > 0)) return 0;
+		const f = wait.lag / wait.limit;
+		return Math.max(0, Math.min(1, (f - LAG_EASE_FROM) / (1 - LAG_EASE_FROM)));
+	}
+	function tempoTarget(buffered, pressure = 0) {
+		const b = Math.max(0, buffered);
+		const floor = Math.min(1, TILE_MS / playbackSpeed / LAG_STEP_MS);
+		const byModel = pressure > 0 ? 1 - (1 - floor) * pressure : TEMPO_MAX;
+		if (b <= TEMPO_BUFFER) return Math.min(byModel, TEMPO_MIN + (1 - TEMPO_MIN) * b / TEMPO_BUFFER);
+		return Math.min(byModel, TEMPO_MAX, 1 + (TEMPO_MAX - 1) * (b - TEMPO_BUFFER) / BATCH_SIZE);
+	}
+	function easeTempo(tempo, buffered, ms, pressure = 0) {
+		return tempo + (tempoTarget(buffered, pressure) - tempo) * Math.min(1, ms / TEMPO_EASE_MS);
+	}
+	// The chosen speed is the most; slower, the top bar says how fast it really goes and why
+	function speedText(speed, tempo) {
+		const real = speed * tempo;
+		if (real >= speed * 0.95) return "";
+		return speed + "x → " + real.toFixed(1).replace(".", ",") + "x · model bekleniyor";
+	}
+	function showSpeed() {
+		const el = document.getElementById("tempo-note");
+		if (!el) return;
+		const text = isSkipping || isPaused ? "" : speedText(playbackSpeed, tempo);
+		if (el.textContent !== text) el.textContent = text;
+		if (el.hidden !== !text) el.hidden = !text;
 	}
 	// ---- end playback tempo
 	let tempo = 1;
 
 	// ms per tile: speed 1 = 2400, default 5 = 480, 50 = 48, stretched by the tempo
 	function tileDuration() {
-		return 2400 / playbackSpeed / tempo;
+		return TILE_MS / playbackSpeed / tempo;
 	}
 
 	// ==========================================================================
@@ -291,6 +324,7 @@
 			if (result.status === 'ok' || result.status === 'busy') {
 				simulatedStep = result.current_step;
 				queuedMovements = result.queued_movements;
+				noteModelWait(result.model_wait);
 				if (result.skipped_night) showNightSkip(result.skipped_night);
 			} else if (result.status === 'budget') {
 				// Spend limit hit: stop asking the backend for more steps
@@ -1491,6 +1525,7 @@
 				return { hasMovements: false, hadNewAction: false };
 			}
 
+			if (result.meta) noteModelWait(result.meta.model_wait);
 			// the backend's queue after this one: the count stays live while a batch runs
 			return { hasMovements: true, movement: result, queued: result.queued };
 
@@ -2809,6 +2844,7 @@
 	    // Nobody walks in place while paused
 	    idleAll(false);
 	    setThinking(false);
+	    showSpeed();
 	    // Animation stops, but the simulation keeps buffering steps ahead
 	    // (nothing is polled, so queuedMovements stays the backend's count).
 	    const now = Date.now();
@@ -2836,7 +2872,9 @@
 	  // Walk; time left over when a step ends carries into the next one
 	  let ms = Math.min(elapsed, 250);  // a backgrounded tab returns a huge gap
 	  // Skipping runs at full speed: the tempo would slow it while the buffer is short
-	  tempo = isSkipping ? 1 : easeTempo(tempo, movementQueue.length + queuedMovements, ms);
+	  tempo = isSkipping ? 1 : easeTempo(tempo, movementQueue.length + queuedMovements, ms,
+	                                     lagPressure(modelWait));
+	  showSpeed();
 	  tickBubbles(ms);
 	  while (ms > 0) {
 	    if (!segment) {

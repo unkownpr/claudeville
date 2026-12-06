@@ -96,6 +96,13 @@ On this path every call is stateless: a system message (rules, who the resident 
 remember) plus the prompt, answered under a JSON schema; there is no session and no compaction.
 The spend limit applies to Claude only.
 
+**The clock follows the model.** A slow model never makes a resident act on a stale world: once a
+resident has waited `CLAUDEVILLE_THINK_LAG_STEPS` steps (default 12, two sim minutes) for an answer,
+the simulation holds its clock until an answer comes. The page slows the walk before that point, so it
+never freezes; the speed you choose is the most it plays, and the top bar shows the real speed while the
+model catches up (`5x → 1,8x · model bekleniyor`). With one call at a time, a visitor's line, a talk or
+something the owner did goes to the model before a waking resident, and that before routine decisions.
+
 **When the model is off.** Başlat checks the model first: if it is unreachable, too small for
 `CLAUDEVILLE_LLM_CTX` or cannot answer under a schema, nothing starts and the panel shows a Turkish
 message (HTTP 503). If it goes away during a run, five timeouts or connection failures in a row pause
