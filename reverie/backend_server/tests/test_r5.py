@@ -99,7 +99,7 @@ const sandbox = {
   },
 };
 vm.createContext(sandbox);
-vm.runInContext(gate + "\n" + maybe + "\nsetStarted(true);", sandbox);
+vm.runInContext("var TARGET_BUFFER = 3, BATCH_SIZE = 2;\n" + gate + "\n" + maybe + "\nsetStarted(true);", sandbox);  // the page's own constant, outside the slices
 const tick = () => new Promise(r => setImmediate(r));
 const state = () => ({ webStarted: vm.runInContext("webStarted", sandbox), simulationActive: vm.runInContext("simulationActive", sandbox),
   button: byId("start-button")._text, message: byId("start-message")._text, hero: byId("hero-message")._text, heroHidden: byId("start-hero").hidden });
