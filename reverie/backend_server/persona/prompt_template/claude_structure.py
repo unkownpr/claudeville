@@ -88,7 +88,7 @@ def _record_cost(persona_name: str, session_total: float | None) -> None:
 # Output caps per call kind. The Claude path does not use them (local models do).
 # plan: a day plan from the local model measured 1250-1590 tokens; 700 cut every one
 # short and paid a second call (2026-12-05 smoke)
-MAX_TOKENS = {"step": 320, "plan": 1600, "text": 200, "diary": 600}
+MAX_TOKENS = {"step": 480, "plan": 1600, "text": 200, "diary": 600}
 # 'claude' (default) or 'openai' (stateless OpenAI-compatible server, e.g. MLX-Serve)
 PROVIDER = (os.environ.get("CLAUDEVILLE_LLM_PROVIDER") or "claude").strip().lower()
 LLM_BASE_URL = os.environ.get("CLAUDEVILLE_LLM_BASE_URL") or "http://host.docker.internal:11234/v1"

@@ -217,17 +217,17 @@ class CutAnswerRetry(tlp.ProviderBase):
         with mock.patch.object(lp, "build_messages", built):
             self.step()
         self.assertEqual(fake.call_count, 2)
-        self.assertEqual([c.args[4] for c in built.call_args_list], [320, 640])
-        self.assertEqual(self.body(fake, 1)["max_tokens"], 640)
+        self.assertEqual([c.args[4] for c in built.call_args_list], [480, 960])
+        self.assertEqual(self.body(fake, 1)["max_tokens"], 960)
         self.assertEqual(self.body(fake, 1)["messages"],
-                         lp.build_messages(self.persona, "step", "STEP-PROMPT", 16384, 640))
+                         lp.build_messages(self.persona, "step", "STEP-PROMPT", 16384, 960))
 
     def test_no_room_for_the_doubled_limit_makes_no_second_call(self):
         fixed = (len(lp.system_message("step")) + len(lp.identity_block(self.persona))
                  + len("STEP-PROMPT") + 2)
-        ctx = int((fixed + 10) / lp.CHARS_PER_TOKEN) + 320 + lp.WINDOW_MARGIN_TOKENS + 1
-        self.assertIsNotNone(lp.build_messages(self.persona, "step", "STEP-PROMPT", ctx, 320))
-        self.assertIsNone(lp.build_messages(self.persona, "step", "STEP-PROMPT", ctx, 640))
+        ctx = int((fixed + 10) / lp.CHARS_PER_TOKEN) + 480 + lp.WINDOW_MARGIN_TOKENS + 1
+        self.assertIsNotNone(lp.build_messages(self.persona, "step", "STEP-PROMPT", ctx, 480))
+        self.assertIsNone(lp.build_messages(self.persona, "step", "STEP-PROMPT", ctx, 960))
         fake = self.http(tlp.completion('{"continuing"', finish="length"))
         with mock.patch.object(cs, "LLM_CTX", ctx):
             text, usage = asyncio.run(self.client._send_prompt("STEP-PROMPT", kind="step"))

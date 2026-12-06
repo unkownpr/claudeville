@@ -94,7 +94,7 @@ def chat(
 
 # The warm-up answers with the real step schema: a smaller limit cuts the object short
 # (finish 'length') and a healthy server looks schema-incapable (measured: 76 tokens).
-WARM_MAX_TOKENS = 320
+WARM_MAX_TOKENS = 480
 
 
 def probe(*, base_url: str, model: str, ctx_needed: int, schema: dict) -> tuple[bool, str, dict]:

@@ -70,8 +70,8 @@ class CallShapeTest(ProviderBase):
         result = self.step()
         self.assertEqual(fake.call_count, 1)
         body = self.body(fake)
-        self.assertEqual(body["messages"], lp.build_messages(self.persona, "step", "STEP-PROMPT", 16384, 320))
-        self.assertEqual(body["max_tokens"], 320)
+        self.assertEqual(body["messages"], lp.build_messages(self.persona, "step", "STEP-PROMPT", 16384, 480))
+        self.assertEqual(body["max_tokens"], 480)
         self.assertEqual(body["model"], "m")
         schema = body["response_format"]["json_schema"]["schema"]
         self.assertEqual(schema, lp.step_schema(["Çınar Fırın"], ["Ali Usta"]))
@@ -140,7 +140,7 @@ class RetryTest(ProviderBase):
         fake = self.http(completion("hiç json yok"), completion(STEP_JSON))
         result = self.step()
         self.assertEqual(fake.call_count, 2)
-        self.assertEqual(self.body(fake, 1)["max_tokens"], 320)
+        self.assertEqual(self.body(fake, 1)["max_tokens"], 480)
         self.assertEqual(result.parse_errors, [])
 
     def test_json_without_action_or_continuing_retries(self):
@@ -162,7 +162,7 @@ class RetryTest(ProviderBase):
     def test_length_doubles_max_tokens(self):
         fake = self.http(completion('{"continuing": tr', finish="length"), completion(STEP_JSON))
         self.step()
-        self.assertEqual([self.body(fake, i)["max_tokens"] for i in range(2)], [320, 640])
+        self.assertEqual([self.body(fake, i)["max_tokens"] for i in range(2)], [480, 960])
 
     def test_length_on_text_doubles_too(self):
         fake = self.http(completion("yarım", finish="length", pt=5, ct=200), completion("tam", pt=6, ct=20))
