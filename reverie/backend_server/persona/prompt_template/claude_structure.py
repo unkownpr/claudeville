@@ -334,7 +334,6 @@ CHARACTER_NUDGE = "\n\nCevabını bu kişinin kendi ağzından, günlük konuşm
 _STANCE_RULE = ('"stance" (with a line, optional): how you take what was said or asked - one of '
                 'kabul, ertele, hayır, şaka, soğuk. A person does not take everything the same '
                 'way: it follows your mood and how things stand with them.')
-LENGTH_NUDGE = "\n\nCevabını bu kişinin konuşma tarzına uydur: çok daha kısa söyle."
 
 
 def answer_break(kind: str, text: str) -> str | None:
@@ -352,17 +351,25 @@ def answer_break(kind: str, text: str) -> str | None:
     return next((why for why in map(character.breaks, lines) if why), None)
 
 
-def answer_long(kind: str, text: str, voice) -> str | None:
-    """A reason when a spoken part of a step answer runs far past the resident's voice card
-    (character.too_long), else None. It shares the one retry that answer_break has."""
+def shorten_speech(kind: str, text: str, voice) -> tuple[str, bool]:
+    """(the answer with a spoken part that runs far past the resident's voice card cut to fit it
+    at a sentence (character.shorten), whether anything was cut). A long line is the model's
+    wordiness, not unusable: cutting it in code costs no second call (hiz)."""
     if kind != "step" or not voice:
-        return None
+        return text, False
     data, _ = _load_json_object(text or "", [])
     if not isinstance(data, dict):
-        return None
+        return text, False
+    cut = False
     social = data.get("social")
-    lines = [data.get("visitor_reply"), social.get("conversation_line") if isinstance(social, dict) else None]
-    return "ses kartına göre çok uzun" if any(character.too_long(x, voice) for x in lines) else None
+    holders = [(data, "visitor_reply")] + ([(social, "conversation_line")]
+                                            if isinstance(social, dict) else [])
+    for holder, key in holders:
+        value = holder.get(key)
+        if character.too_long(value, voice):
+            holder[key] = character.shorten(value, voice)
+            cut = True
+    return (json.dumps(data, ensure_ascii=False) if cut else text), cut
 
 
 def drop_speech(kind: str, text: str) -> str:
@@ -1703,7 +1710,7 @@ def build_step_prompt(
 {turn_hint}
 """
         # Add positioning guidance for active conversation
-        positioning_guidance = "" if tight else """
+        positioning_guidance = "" if tight or PROVIDER == "openai" else """
 === CONVERSATION POSITIONING ===
 You are in an active conversation. Consider your physical positioning:
 - For casual chat: stay stationary, face your conversation partner(s)
@@ -1919,7 +1926,10 @@ a setback), add one short entry to "feelings" as in the FEELINGS section, also w
 continuing; not the same thing twice. Your body is not a feeling.
 
 Respond with JSON only."""
-    prompt = _slim(prompt, current_sector, current_arena) if tight else prompt
+    if PROVIDER == "openai":
+        prompt = _local_slim(prompt)  # the static rules ride in the system message (hiz)
+    elif tight:
+        prompt = _slim(prompt, current_sector, current_arena)
     tail = "\n\nRespond with JSON only."
     if visitor_section and prompt.endswith(tail):
         prompt = prompt[:-len(tail)] + "\n" + visitor_section.rstrip("\n") + tail
@@ -1973,6 +1983,14 @@ def _slim(prompt: str, sector: str, arena: str) -> str:
     return (f"{head}\n=== REALITY CONSTRAINTS ===\nAs in your earlier steps: you are "
             f"physically at {sector} > {arena}; one action = one location, realistic "
             "durations; a feeling only if this moment moved you.\n\nRespond with JSON only.")
+
+
+def _local_slim(prompt: str) -> str:
+    """The step prompt of the stateless local provider without the static REALITY CONSTRAINTS and
+    FEELINGS notes: local_prompt's step rules carry them, before the memory that changes every
+    call, so the server's prefix cache holds them (hiz)."""
+    head, cut, _ = prompt.rpartition("\n=== REALITY CONSTRAINTS ===\n")
+    return f"{head.rstrip()}\n\nRespond with JSON only." if cut else prompt
 
 
 def build_retry_prompt(original_prompt: str, errors: list[str]) -> str:
@@ -2652,26 +2670,27 @@ class UnifiedPersonaClient:
         # An answer in assistant mode is unusable (WP27): one more try, then the speech is
         # dropped (the resident stays silent), never the step
         why = None if reply.error else answer_break(kind, reply.text)
-        # ... and an answer far longer than the voice card is the same one retry, not a second
-        long_ = None if reply.error or why else answer_long(
-            kind, reply.text, getattr(getattr(self.persona, "scratch", None), "voice", None))
-        if why or long_:
-            parse_coercions["character_break" if why else "voice_long"] += 1
+        if why:
+            parse_coercions["character_break"] += 1
             first = reply
-            reply = await self._one_call(prompt + (CHARACTER_NUDGE if why else LENGTH_NUDGE),
-                                         timeout, kind, schema, broke=why or long_)
+            reply = await self._one_call(prompt + CHARACTER_NUDGE, timeout, kind, schema, broke=why)
             if reply.error:
                 # The retry failed (timeout ...): the first answer is valid but for its speech,
-                # so the step is kept with the speech dropped (too long: kept as it is); the
-                # failed retry is counted in the call log and the outage streak, but it does
-                # not lose the step
+                # so the step is kept with the speech dropped; the failed retry is counted in
+                # the call log and the outage streak, but it does not lose the step
                 reply = first
-                if why:
-                    reply.text = drop_speech(kind, reply.text)
+                reply.text = drop_speech(kind, reply.text)
                 self.last_error = None
             elif answer_break(kind, reply.text):
                 parse_coercions["character_break"] += 1
                 reply.text = drop_speech(kind, reply.text)
+        # ... a line far longer than the voice card is no fault worth a second call: it is cut
+        # at a sentence in code (hiz; it was the one retry that doubled a step's time)
+        if not reply.error:
+            reply.text, cut = shorten_speech(
+                kind, reply.text, getattr(getattr(self.persona, "scratch", None), "voice", None))
+            if cut:
+                parse_coercions["voice_long"] += 1
         if reply.error:
             return "", None
         result_text, usage = reply.text or "", reply.usage

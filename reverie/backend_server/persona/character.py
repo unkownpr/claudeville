@@ -74,3 +74,30 @@ def too_long(text, voice):
         return False
     avg, words = voice_words(voice), len(text.split())
     return avg > 0 and words >= LONG_MIN_WORDS and words >= LONG_RATIO * avg
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
+_CLAUSE_END = re.compile(r"[,;:]\s")
+
+
+def shorten(text, voice):
+    """`text` cut to fit the voice card (below what too_long calls long), in code instead of a
+    second model call: whole sentences while they fit, else the last clause that keeps at least
+    half the allowance, else a word cut ending in a full stop. Text that is not long is returned
+    unchanged."""
+    if not too_long(text, voice):
+        return text
+    allowed = max(LONG_MIN_WORDS, int(LONG_RATIO * voice_words(voice) + 0.999)) - 1
+    flat = " ".join(text.split())
+    kept: list[str] = []
+    for sentence in _SENTENCE_END.split(flat):
+        if len(" ".join(kept + [sentence]).split()) > allowed:
+            break
+        kept.append(sentence)
+    if kept:
+        return " ".join(kept)
+    head = " ".join(flat.split()[:allowed])
+    clause = [m.start() for m in _CLAUSE_END.finditer(head)]
+    if clause and len(head[:clause[-1]].split()) * 2 >= allowed:
+        head = head[:clause[-1]]
+    return head.rstrip(" ,;:-–—") + "."

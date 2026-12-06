@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
-from persona import belief, diary, needs, recall, stance
+from persona import belief, diary, emotions, needs, recall, stance
 from persona.turkce import is_idle
 
 RULES_MAX_CHARS = 3000
@@ -36,7 +36,15 @@ _KIND_RULES = {
 - Bir eylem yazıyorsan "description" üçüncü tekil kişiyle, şimdiki zamanda olur ("kahvaltı yapıyor"); asla "ben" deme.
 - Konuşmak istemiyorsan "wants_to_talk": false yaz. Yalnızca yakındaki kişilerle konuşabilirsin.
 - Bir söze nasıl karşılık verdiğini "stance" ile yaz: kabul, ertele, hayır, şaka ya da soğuk; ruh halin ve aranızdaki duruma göre.
-- Karşındaki ziyaretçiye "visitor_reply" alanıyla, en çok iki cümleyle cevap ver; ona "social" ile konuşma.""",
+- Karşındaki ziyaretçiye "visitor_reply" alanıyla, en çok iki cümleyle cevap ver; ona "social" ile konuşma.
+
+GERÇEKLİK KISITLARI (her adımda geçerli)
+- Yalnızca şu an bulunduğun yerdeki nesnelerle etkileşebilirsin; başka yerdeki bir şeyi kullanmak için önce oraya git. Eylemin konumu, bulunduğun ya da gittiğin yer olur.
+- Bir eylem = bir konum: farklı yerlerdeki işleri tek eylemde birleştirme (kötü: "uyanıp duş alıp giyiniyor"; iyi: "yatakta geriniyor").
+- Eylemler gerçekçi sürer: selamlaşma 1-2 dk, telefona bakma 2-3 dk, duş ve giyinme 5-10 dk, yemek 15-30 dk, yolculuk mesafeye göre, çalışma 60-180 dk, sosyalleşme 30-60 dk, uyku 360-480 dk.
+- Saate uymayan iş planlama (sabah 7'de öğle yemeği, öğlen uyku). Programın bir rehberdir, senaryo değil; duruma göre uyum sağla.
+- Konuşurken yerinde dur; uzaktaki birine seslenecekse önce yaklaş, konuşmanın ortasında yürüyüp gitme.
+- Bu an sende bir şey kıpırdattıysa (yeni iş, konuşma, sürpriz, aksilik) "feelings"e tek kısa satır yaz, devam ederken de; aynısını iki kez yazma. Beden duygu değildir.""",
     "plan": """GÜNÜNÜ PLANLIYORSUN
 - Cevabın tek bir JSON nesnesi olur: uyanma saati, günün hedefleri ve süreleriyle program.
 - Program, kendi yaşamında gerçekten yapacağın somut işlerden oluşur; "çalışmak" gibi genel etiketler yazma.
@@ -207,15 +215,18 @@ def _old_line(persona, node) -> str:
     return f"- {head}: {text}" if head else f"- {text}"
 
 
-def memory_block(persona, budget_chars: int = MEMORY_MAX_CHARS, diary_line: str = "") -> str:
+def memory_block(persona, budget_chars: int = MEMORY_MAX_CHARS, diary_line: str = "",
+                 now_section: bool = True) -> str:
     """Priority-ordered memory from saved state; cut from the end when over budget.
 
     Order: ŞU AN, DÜNKÜ GÜNLÜĞÜN (diary_line, WP21), SON ANLAR, SON KONUŞMALAR, Önceki
     günler (WP22, <= 300 chars), ESKİ ANILAR (recall.pick by the cues of recall_cues). Whatever does not fit is lost from the tail, so the oldest goes first.
+    now_section=False leaves ŞU AN out (the step prompt carries time, place, activity, body and
+    money itself; hiz).
     """
     if budget_chars <= 0:
         return ""
-    sections = [_now_section(persona)]
+    sections = [_now_section(persona)] if now_section else []
     if _s(diary_line):
         sections.append("DÜNKÜ GÜNLÜĞÜN\n" + _s(diary_line))
     sc = persona.scratch
@@ -284,7 +295,8 @@ def build_messages(persona, kind: str, user_prompt: str, ctx_tokens: int, max_to
     if window <= 0 or fixed > window:
         return None
     room = window - fixed - len(sep)
-    memory = memory_block(persona, min(MEMORY_MAX_CHARS, room), diary_line) if room > 0 else ""
+    memory = memory_block(persona, min(MEMORY_MAX_CHARS, room), diary_line,
+                          now_section=kind != "step") if room > 0 else ""
     system = sep.join(p for p in (rules, identity, memory) if p)
     return [{"role": "system", "content": system}, {"role": "user", "content": user_prompt}]
 
@@ -294,10 +306,20 @@ def _enum(base: dict, values) -> dict:
     return {**base, "enum": values} if values else dict(base)
 
 
+# Caps on the free text of a local step answer (hiz): a measured run wrote 300-500 tokens per step
+# and 320 cut most of them, so the call was paid twice. The talk line stays roomy: the voice card
+# cuts it at a sentence (character.shorten), a grammar cut would end it mid-word.
+STEP_TEXT_CAPS = {"description": 80, "place": 40, "emoji": 8, "line": 200, "thought": 120,
+                  "summary": 100, "name": 40}
+STEP_MAX_THOUGHTS = 2
+STEP_MAX_FEELINGS = 1
+
+
 def step_schema(valid_sectors, nearby_names) -> dict:
     """JSON schema of a local step answer (field names as parse_step_response reads them)."""
+    caps = STEP_TEXT_CAPS
     names = [n for n in dict.fromkeys(nearby_names or []) if n]
-    target: dict = {"type": ["string", "null"]}
+    target: dict = {"type": ["string", "null"], "maxLength": caps["name"]}
     if names:
         target["enum"] = names + [None]
     return {
@@ -307,18 +329,19 @@ def step_schema(valid_sectors, nearby_names) -> dict:
             "action": {
                 "type": "object",
                 "properties": {
-                    "description": {"type": "string"},
+                    "description": {"type": "string", "maxLength": caps["description"]},
                     "duration_minutes": {"type": "integer", "minimum": 1},
                     "location": {
                         "type": "object",
                         "properties": {
-                            "sector": _enum({"type": "string"}, valid_sectors or []),
-                            "arena": {"type": "string"},
-                            "object": {"type": "string"},
+                            "sector": _enum({"type": "string", "maxLength": caps["place"]},
+                                            valid_sectors or []),
+                            "arena": {"type": "string", "maxLength": caps["place"]},
+                            "object": {"type": "string", "maxLength": caps["place"]},
                         },
                         "required": ["sector", "arena", "object"],
                     },
-                    "emoji": {"type": "string"},
+                    "emoji": {"type": "string", "maxLength": caps["emoji"]},
                 },
                 "required": ["description", "duration_minutes", "location", "emoji"],
             },
@@ -327,16 +350,17 @@ def step_schema(valid_sectors, nearby_names) -> dict:
                 "properties": {
                     "wants_to_talk": {"type": "boolean"},
                     "target": target,
-                    "conversation_line": {"type": ["string", "null"]},
+                    "conversation_line": {"type": ["string", "null"], "maxLength": caps["line"]},
                     "stance": {"type": ["string", "null"], "enum": [*stance.STANCES, None]},
                 },
                 "required": ["wants_to_talk"],
             },
             "thoughts": {
                 "type": "array",
+                "maxItems": STEP_MAX_THOUGHTS,
                 "items": {
                     "type": "object",
-                    "properties": {"content": {"type": "string"},
+                    "properties": {"content": {"type": "string", "maxLength": caps["thought"]},
                                    "importance": {"type": "integer", "minimum": 1,
                                                   "maximum": 10}},
                     "required": ["content"],
@@ -344,16 +368,18 @@ def step_schema(valid_sectors, nearby_names) -> dict:
             },
             "feelings": {
                 "type": "array",
+                "maxItems": STEP_MAX_FEELINGS,
                 "items": {
                     "type": "object",
                     "properties": {
-                        "event": {"type": "string"},
-                        "summary": {"type": "string"},
-                        "valence": {"type": "number"},
-                        "intensity": {"type": "number"},
-                        "relevance": {"type": "number"},
+                        # limbic's own words: a free label had no mapping ("no limbic mapping")
+                        "event": {"type": "string", "enum": sorted(emotions.KNOWN_EVENTS)},
+                        "summary": {"type": "string", "maxLength": caps["summary"]},
+                        "valence": {"type": "number", "minimum": -1, "maximum": 1},
+                        "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+                        "relevance": {"type": "number", "minimum": 0, "maximum": 1},
                         "agency": {"type": "string", "enum": ["self", "other", "circumstance"]},
-                        "target": {"type": ["string", "null"]},
+                        "target": {"type": ["string", "null"], "maxLength": caps["name"]},
                     },
                     "required": ["event", "summary"],
                 },
