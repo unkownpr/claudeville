@@ -1,6 +1,7 @@
 """OpenAI-compatible chat transport (MLX-Serve, llama.cpp, ...). Leaf module:
 stdlib only, no project imports, no environment reads (the caller passes
-base_url/model). All network access goes through `_http`, which tests patch.
+base_url/model and, for a remote account, the key; the key goes only into the
+Authorization header and is never logged, returned or put in an error). All network access goes through `_http`, which tests patch.
 """
 
 import json
@@ -23,13 +24,18 @@ class Reply(NamedTuple):
     usage: dict[str, int] | None
     finish: str | None
     error: str | None
+    # an 'api' fault that is only load (HTTP 429 / 529), not a fault of the key or account
+    transient: bool = False
 
 
-def _http(method: str, url: str, body: dict | None, timeout: float) -> tuple[int, dict]:
+def _http(method: str, url: str, body: dict | None, timeout: float,
+          headers: dict[str, str] | None = None) -> tuple[int, dict]:
     """The only network call. Returns (status, parsed JSON dict); HTTP error
-    statuses are returned, not raised. Connection faults raise URLError/OSError."""
+    statuses are returned, not raised. Connection faults raise URLError/OSError.
+    `headers` (the Authorization of a remote account) is passed only when there is one."""
     data = None if body is None else json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={"Content-Type": "application/json", **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (operator-configured URL)
             status, raw = resp.status, resp.read()
@@ -57,26 +63,33 @@ def chat(
     schema: dict | None = None,
     temperature: float = 0.7,
     timeout: float = 120,
+    api_key: str | None = None,
 ) -> Reply:
-    """One POST to <base_url>/chat/completions. Never raises."""
+    """One POST to <base_url>/chat/completions. Never raises. api_key: a remote account
+    (Bearer header; the local-server-only chat_template_kwargs field is then left out)."""
     body: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "max_tokens": max_tokens,
         "temperature": temperature,
-        "chat_template_kwargs": {"enable_thinking": False},
     }
+    if not api_key:
+        body["chat_template_kwargs"] = {"enable_thinking": False}
     if schema is not None:
         body["response_format"] = {"type": "json_schema", "json_schema": {"name": "reply", "schema": schema}}
     try:
-        status, data = _http("POST", base_url.rstrip("/") + "/chat/completions", body, timeout)
+        url = base_url.rstrip("/") + "/chat/completions"
+        if api_key:
+            status, data = _http("POST", url, body, timeout, {"Authorization": f"Bearer {api_key}"})
+        else:
+            status, data = _http("POST", url, body, timeout)
     except Exception as e:  # noqa: BLE001 (every transport fault maps to an error code)
         return Reply("", None, None, "timeout" if _is_timeout(e) else "transport")
     if status != 200:
         blob = json.dumps(data, ensure_ascii=False).lower()
         if status == 400 and any(h in blob for h in _CONTEXT_HINTS):
             return Reply("", None, None, "context")
-        return Reply("", None, None, "api")
+        return Reply("", None, None, "api", transient=status in (429, 529))
     try:
         choice = data["choices"][0]
         text = _THINK.sub("", choice["message"]["content"] or "").strip()

@@ -311,6 +311,12 @@ CLAUDE_MODEL_RE = re.compile(r"[a-z0-9][a-z0-9.\-]{0,63}")
 LOCAL_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/\-:]{0,119}")
 LLM_CTX_RANGE = (2048, 262144)
 LLM_CONCURRENCY_RANGE = (1, 16)
+PROFILE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._\-]{0,39}")
+# The NAME of an environment variable that holds a key, never the key: a real key (dashes,
+# lower case, long) cannot pass, and only key-like names may be read and sent to a URL.
+KEY_ENV_RE = re.compile(r"[A-Z][A-Z0-9_]{0,62}(?:_API_KEY|_KEY|_TOKEN)")
+MAX_PROFILES = 12
+MAX_ASSIGNMENTS = 64
 
 
 def _is_int(value) -> bool:
@@ -332,6 +338,80 @@ def _valid_base_url(value) -> bool:
         and parts.username is None
         and parts.password is None
     )
+
+
+def check_profile(raw) -> tuple[dict, str | None]:
+    """One model profile as the page sends it -> (normalized profile, None) or ({}, Turkish message)."""
+    if not isinstance(raw, dict):
+        return {}, "Model profili geçersiz."
+    name = raw.get("name")
+    if type(name) is not str or not PROFILE_NAME_RE.fullmatch(name) or name.casefold() == "genel":
+        return {}, "Profil adı 1–40 karakter olmalı (harf, rakam, boşluk, nokta, tire); 'genel' ayrılmış."
+    kind = raw.get("kind")
+    if type(kind) is not str or kind not in LLM_PROVIDERS:
+        return {}, f"{name}: tür 'claude' ya da 'openai' (OpenAI uyumlu) olmalı."
+    model = raw.get("model")
+    if type(model) is not str or not (CLAUDE_MODEL_RE if kind == "claude" else LOCAL_MODEL_RE).fullmatch(model):
+        return {}, f"{name}: model adı geçersiz."
+    base_url = raw.get("base_url")
+    if kind == "openai" and not _valid_base_url(base_url):
+        return {}, f"{name}: adres http:// ya da https:// ile başlamalı (kullanıcı adı/parola olmadan)."
+    if kind == "claude" and base_url not in (None, ""):
+        return {}, f"{name}: Claude profilinde adres olmaz."
+    ctx = raw.get("ctx", 16384)
+    low, high = LLM_CTX_RANGE
+    if not _is_int(ctx) or not low <= ctx <= high:
+        return {}, f"{name}: bağlam uzunluğu {low}–{high} arası bir tam sayı olmalı."
+    conc = raw.get("concurrency")
+    low, high = LLM_CONCURRENCY_RANGE
+    if conc is not None and (not _is_int(conc) or not low <= conc <= high):
+        return {}, f"{name}: eşzamanlı çağrı {low}–{high} arası bir tam sayı olmalı (boş: varsayılan)."
+    key_env = raw.get("key_env")
+    if key_env in (None, ""):
+        key_env = None
+    elif type(key_env) is not str or not KEY_ENV_RE.fullmatch(key_env):
+        return {}, (f"{name}: anahtar değişkeni bir ortam değişkeni ADI olmalı (ör. OPENCODE_API_KEY, "
+                    "_API_KEY/_KEY/_TOKEN ile biter); anahtarın kendisi buraya yazılmaz.")
+    if kind == "claude" and key_env:
+        return {}, f"{name}: Claude profilinde anahtar değişkeni olmaz."
+    return {"name": name, "kind": kind, "model": model, "base_url": base_url if kind == "openai" else None,
+            "ctx": ctx, "concurrency": conc, "key_env": key_env}, None
+
+
+def check_profiles(profiles, assignments, current: dict) -> tuple[dict, str | None]:
+    """The /start "profiles" (list) and "assignments" ({resident: profile name | "genel"}) ->
+    ({"profiles": {name: profile}, "assignments": {...}} for set_llm, None) or ({}, message).
+    Either may be absent (the current one stays); `current` is claude_structure.llm_settings()."""
+    out: dict = {}
+    known = current["profiles"]
+    if profiles is not None:
+        if not isinstance(profiles, list) or len(profiles) > MAX_PROFILES:
+            return {}, f"Profil listesi en çok {MAX_PROFILES} kayıt olabilir."
+        known = {}
+        for raw in profiles:
+            prof, bad = check_profile(raw)
+            if bad:
+                return {}, bad
+            if prof["name"].casefold() in {n.casefold() for n in known}:
+                return {}, f"Profil adı iki kez kullanılmış: {prof['name']}"
+            known[prof["name"]] = prof
+        out["profiles"] = known
+    if assignments is not None:
+        if not isinstance(assignments, dict) or len(assignments) > MAX_ASSIGNMENTS:
+            return {}, "Sakin atamaları geçersiz."
+        clean = {}
+        for who, name in assignments.items():
+            if type(who) is not str or not 0 < len(who) <= 80 or type(name) is not str:
+                return {}, "Sakin ataması geçersiz."
+            if name == "genel":
+                continue
+            if name not in known:
+                return {}, f"{who}: '{name}' adında bir profil yok."
+            clean[who] = name
+        out["assignments"] = clean
+    elif profiles is not None:  # profiles went away: drop the assignments that pointed at them
+        out["assignments"] = {w: n for w, n in current["assignments"].items() if n in known}
+    return out, None
 
 
 def check_llm(llm) -> tuple[dict, str | None]:
@@ -369,6 +449,11 @@ def check_llm(llm) -> tuple[dict, str | None]:
         if value is not None and (not _is_int(value) or not low <= value <= high):
             return {}, f"Eşzamanlı çağrı {low}–{high} arası bir tam sayı olmalı (boş: varsayılan)."
         out["concurrency"] = value
+    if "profiles" in llm or "assignments" in llm:
+        more, bad = check_profiles(llm.get("profiles"), llm.get("assignments"), claude_structure.llm_settings())
+        if bad:
+            return {}, bad
+        out.update(more)
     return out, None
 
 
@@ -377,6 +462,8 @@ def llm_change_needs_new_session(settings: dict) -> bool:
     now = claude_structure.llm_settings()
     new = {**now, **settings}
     if new["provider"] != now["provider"]:
+        return True
+    if new["profiles"] != now["profiles"] or new["assignments"] != now["assignments"]:
         return True
     return new["provider"] == "claude" and new["model"] != now["model"]
 
@@ -796,7 +883,9 @@ class ReverieServer:
             """
             Unlock /simulate. Only Django (same host) may call this.
             Body (all optional): {"base": key of START_BASES, "budget_usd": number, "fresh": bool,
-            "llm": {provider, model, base_url, local_model, ctx, concurrency}}.
+            "llm": {provider, model, base_url, local_model, ctx, concurrency,
+            profiles: [{name, kind, model, base_url, ctx, concurrency, key_env}],
+            assignments: {resident: profile name}}}.
             """
             if not _from_loopback():
                 return jsonify({"error": "forbidden"}), 403
@@ -820,6 +909,13 @@ class ReverieServer:
             # Provider or Claude model: open sessions keep the model they were opened with, so
             # they are closed (the next step reopens them from the persistent memory, as after a
             # timeout). Not while the town runs, and not while a step is in flight.
+            if "profiles" in llm or "assignments" in llm:
+                merged = {**claude_structure.llm_settings(), **llm}
+                absent = claude_structure.missing_keys(merged["profiles"], merged["assignments"])
+                if absent:
+                    return jsonify({"error": "missing key variable", "message": (
+                        f"{', '.join(absent)} ortam değişkeni konteynerde tanımlı değil: "
+                        "docker-compose.yml'e ekle, .env'e anahtarı yaz ve yeniden başlat.")}), 400
             new_sessions = bool(llm) and llm_change_needs_new_session(llm)
             if new_sessions and self.started:
                 return _conflict("Sağlayıcıyı ya da Claude modelini değiştirmek için önce durdur.")

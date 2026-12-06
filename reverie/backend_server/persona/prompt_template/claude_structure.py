@@ -64,6 +64,14 @@ def over_budget() -> bool:
     return _spent_usd >= BUDGET_USD
 
 
+def _budget_out(persona_name: str) -> bool:
+    """The resident's call is a Claude call and the money is gone (an OpenAI-compatible
+    profile has no budget here, a Claude profile of a resident has it)."""
+    if _is_local(persona_name):
+        return False
+    return over_budget() or (PROVIDER == "openai" and _spent_usd >= BUDGET_USD)
+
+
 def set_budget_usd(value: float) -> None:
     """The web panel sets the limit while running (reverie.py checks the range)."""
     global BUDGET_USD
@@ -127,10 +135,8 @@ _log_lock = threading.Lock()
 _semaphores: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # loop -> {limit: sem}
 
 
-def _model_name() -> str:
-    if PROVIDER == "openai":
-        return LLM_MODEL
-    return _claude_model()
+def _model_name(persona_name: str | None = None) -> str:
+    return profile_of(persona_name)["model"]
 
 
 def _claude_model() -> str:
@@ -140,25 +146,78 @@ def _claude_model() -> str:
 
 _UNSET = object()
 
+# Named model profiles and who uses which (set from the page). The "genel" profile is the
+# plain settings above (PROVIDER, LLM_*): it is what a resident without an assignment uses.
+# A profile: {name, kind 'claude'|'openai', model, base_url, ctx, concurrency, key_env}.
+# key_env is the NAME of an environment variable; the key itself is read at call time and
+# never stored, logged or returned.
+DEFAULT_PROFILE = "genel"
+PROFILES: dict[str, dict[str, Any]] = {}
+ASSIGNMENTS: dict[str, str] = {}  # resident name -> profile name
+
+
+def _default_profile() -> dict[str, Any]:
+    local = PROVIDER == "openai"
+    return {"name": DEFAULT_PROFILE, "kind": PROVIDER, "model": LLM_MODEL if local else _claude_model(),
+            "base_url": LLM_BASE_URL, "ctx": LLM_CTX, "concurrency": LLM_CONCURRENCY, "key_env": None}
+
+
+def profile_of(persona_name: str | None = None) -> dict[str, Any]:
+    """The profile a resident calls with: its assignment, else the plain settings."""
+    return PROFILES.get(ASSIGNMENTS.get(persona_name, ""), None) or _default_profile()
+
+
+def _is_local(persona_name: str | None = None) -> bool:
+    """True when the resident's calls go to an OpenAI-compatible server (stateless)."""
+    return profile_of(persona_name)["kind"] == "openai"
+
+
+def _api_key(profile: dict[str, Any]) -> str | None:
+    """The key from the environment variable the profile names; None when it names none."""
+    name = profile.get("key_env")
+    return (os.environ.get(name) or "").strip() or None if name else None
+
+
+def missing_keys(profiles: dict[str, dict], assignments: dict[str, str]) -> list[str]:
+    """Names of the environment variables that the profiles in use need but the container lacks."""
+    used = {assignments[n] for n in assignments}
+    return sorted({p["key_env"] for n, p in profiles.items()
+                   if n in used and p.get("key_env") and not os.environ.get(p["key_env"])})
+
+
+def _profile_rows() -> list[dict[str, Any]]:
+    """Profiles for /status: never a key value, only whether the variable is set."""
+    return [{**p, "key_set": bool(_api_key(p)) if p.get("key_env") else None,
+             "residents": sorted(n for n, pn in ASSIGNMENTS.items() if pn == p["name"])}
+            for p in PROFILES.values()]
+
 
 def llm_settings() -> dict[str, Any]:
     """The model settings the page can change (what set_llm takes back)."""
     return {"provider": PROVIDER, "model": _claude_model(), "base_url": LLM_BASE_URL,
-            "local_model": LLM_MODEL, "ctx": LLM_CTX, "concurrency": LLM_CONCURRENCY}
+            "local_model": LLM_MODEL, "ctx": LLM_CTX, "concurrency": LLM_CONCURRENCY,
+            "profiles": {n: dict(p) for n, p in PROFILES.items()}, "assignments": dict(ASSIGNMENTS)}
 
 
 def llm_saved() -> dict[str, Any]:
     """The raw settings (not env-resolved): put back with set_llm(**saved)."""
     return {"provider": PROVIDER, "model": CLAUDE_MODEL, "base_url": LLM_BASE_URL,
-            "local_model": LLM_MODEL, "ctx": LLM_CTX, "concurrency": LLM_CONCURRENCY}
+            "local_model": LLM_MODEL, "ctx": LLM_CTX, "concurrency": LLM_CONCURRENCY,
+            "profiles": {n: dict(p) for n, p in PROFILES.items()}, "assignments": dict(ASSIGNMENTS)}
 
 
 def set_llm(provider=_UNSET, model=_UNSET, base_url=_UNSET, local_model=_UNSET, ctx=_UNSET,
-            concurrency=_UNSET) -> None:
+            concurrency=_UNSET, profiles=_UNSET, assignments=_UNSET) -> None:
     """Apply model settings from the web panel (reverie.py has checked them); an unset
     argument keeps its value, concurrency=None goes back to the provider's default.
     Sessions already open keep their model: the caller drops them (drop_sessions)."""
     global PROVIDER, CLAUDE_MODEL, LLM_BASE_URL, LLM_MODEL, LLM_CTX, LLM_CONCURRENCY
+    if profiles is not _UNSET:
+        PROFILES.clear()
+        PROFILES.update({n: dict(p) for n, p in profiles.items()})
+    if assignments is not _UNSET:
+        ASSIGNMENTS.clear()
+        ASSIGNMENTS.update(assignments)
     if provider is not _UNSET:
         PROVIDER = provider
     if model is not _UNSET:
@@ -200,7 +259,8 @@ def llm_stats() -> dict[str, Any]:
             "failed": _stats["failed"], "waiting": _stats["waiting"], "down": llm_down(),
             "last_error": _stats["last_error"], "claude_model": _claude_model(),
             "base_url": LLM_BASE_URL, "local_model": LLM_MODEL, "ctx": LLM_CTX,
-            "concurrency": LLM_CONCURRENCY}
+            "concurrency": LLM_CONCURRENCY, "profiles": _profile_rows(),
+            "assignments": dict(ASSIGNMENTS)}
 
 
 def llm_probe() -> tuple[bool, str]:
@@ -257,12 +317,13 @@ def _call_log_path() -> str | None:
     return os.path.join(folder, CALL_LOG) if folder else None
 
 
-def _concurrency() -> int:
-    """CLAUDEVILLE_LLM_CONCURRENCY; empty or unset: 0 (unlimited) for claude, 4 for
-    openai; 0 = unlimited."""
-    default = 4 if PROVIDER == "openai" else 0
-    if LLM_CONCURRENCY is not None:
-        return LLM_CONCURRENCY
+def _concurrency(persona_name: str | None = None) -> int:
+    """The profile's limit; unset: CLAUDEVILLE_LLM_CONCURRENCY; empty or unset: 0 (unlimited)
+    for claude, 4 for openai; 0 = unlimited."""
+    prof = profile_of(persona_name)
+    default = 4 if prof["kind"] == "openai" else 0
+    if prof["concurrency"] is not None:
+        return prof["concurrency"]
     raw = os.environ.get("CLAUDEVILLE_LLM_CONCURRENCY", "").strip()
     try:
         return max(0, int(raw)) if raw else default
@@ -270,15 +331,17 @@ def _concurrency() -> int:
         return default
 
 
-def _slot_semaphore() -> asyncio.Semaphore | None:
-    """The slot semaphore of the running loop for the current limit (None: unlimited)."""
-    limit = _concurrency()
+def _slot_semaphore(persona_name: str | None = None) -> asyncio.Semaphore | None:
+    """The slot semaphore of the running loop for the resident's profile and its current
+    limit (None: unlimited). Each profile has its own slots."""
+    limit = _concurrency(persona_name)
     if limit <= 0:
         return None
     per_loop = _semaphores.setdefault(asyncio.get_running_loop(), {})
-    if limit not in per_loop:
-        per_loop[limit] = asyncio.Semaphore(limit)
-    return per_loop[limit]
+    key = (profile_of(persona_name)["name"], limit)
+    if key not in per_loop:
+        per_loop[key] = asyncio.Semaphore(limit)
+    return per_loop[key]
 
 
 def _usage_tokens(usage: dict | None) -> tuple[int, int]:
@@ -309,21 +372,24 @@ def _log_call(row: dict[str, Any]) -> None:
 def _account_call(persona_name: str, kind: str, reply: ModelReply, ms: int,
                   broke: str | None = None) -> None:
     error = reply.error
+    prof = profile_of(persona_name)
     _stats["calls"] += 1
     _stats["last_error"] = error
     if error:
         _stats["failed"] += 1
-        # Claude: an "api" fault (bad key, account) is as much an outage as a timeout; the local
-        # server's "api" faults (an answer it could not give) stay out of the streak
+        # Claude or a remote account (a profile with a key): an "api" fault (bad key, account,
+        # 5xx) is as much an outage as a timeout; the local server's "api" faults (an answer it
+        # could not give) stay out of the streak
         if error in ("timeout", "transport") or (
-                error == "api" and PROVIDER != "openai" and not reply.transient):
+                error == "api" and (prof["kind"] != "openai" or prof["key_env"])
+                and not reply.transient):
             _stats["streak"] += 1
     else:
         _stats["streak"] = 0
     tokens_in, tokens_out = _usage_tokens(reply.usage)
     row = {"ts": datetime.datetime.now().isoformat(timespec="seconds"),
-           "persona": persona_name, "kind": kind, "provider": PROVIDER,
-           "model": _model_name(), "ms": ms, "ok": error is None, "error": error,
+           "persona": persona_name, "kind": kind, "provider": prof["kind"],
+           "profile": prof["name"], "model": prof["model"], "ms": ms, "ok": error is None, "error": error,
            "finish": reply.finish, "in_tokens": tokens_in, "out_tokens": tokens_out}
     if broke:
         row["character_break"] = broke  # this call is the retry of an answer in assistant mode
@@ -1710,7 +1776,7 @@ def build_step_prompt(
 {turn_hint}
 """
         # Add positioning guidance for active conversation
-        positioning_guidance = "" if tight or PROVIDER == "openai" else """
+        positioning_guidance = "" if tight or _is_local(persona.name) else """
 === CONVERSATION POSITIONING ===
 You are in an active conversation. Consider your physical positioning:
 - For casual chat: stay stationary, face your conversation partner(s)
@@ -1926,7 +1992,7 @@ a setback), add one short entry to "feelings" as in the FEELINGS section, also w
 continuing; not the same thing twice. Your body is not a feeling.
 
 Respond with JSON only."""
-    if PROVIDER == "openai":
+    if _is_local(persona.name):
         prompt = _local_slim(prompt)  # the static rules ride in the system message (hiz)
     elif tight:
         prompt = _slim(prompt, current_sector, current_arena)
@@ -2030,7 +2096,7 @@ def _recall_lines(persona, names) -> list[str]:
     lines = ["Aklına geldi: " + local_prompt._old_line(persona, n)[2:] for n in picked]
     if any(getattr(n, "source", None) for n in picked):
         lines.append(local_prompt.HEARSAY_NOTE)
-    if PROVIDER == "openai":
+    if _is_local(persona.name):
         return lines
     # The client table has no entry before the first call of a session: an entry that appears
     # later is that session, one that is gone (dropped) means the next call starts a new one
@@ -2640,7 +2706,7 @@ class UnifiedPersonaClient:
                     tools=[],
                     allowed_tools=[],
                     permission_mode="bypassPermissions",
-                    model=_claude_model(),
+                    model=profile_of(self.persona_name)["model"],
                 )
                 client = ClaudeSDKClient(options)
                 _session_cost_seen.pop(self.persona_name, None)
@@ -2703,8 +2769,8 @@ class UnifiedPersonaClient:
             # the budget is gone: this step's answer is already paid for)
             if (
                 check_compaction
-                and PROVIDER != "openai"  # stateless: nothing to compact
-                and not over_budget()
+                and not _is_local(self.persona_name)  # stateless: nothing to compact
+                and not _budget_out(self.persona_name)
                 and self._compaction_due(context_tokens, result_text)
             ):
                 now = getattr(getattr(self.persona, "scratch", None), "curr_time", None)
@@ -2725,9 +2791,9 @@ class UnifiedPersonaClient:
     ) -> ModelReply:
         """Budget, slot, one _call_model, slot released, counters + call log + last_error.
         `broke`: why the answer before this retry was dropped (kept in the call log)."""
-        if over_budget():
+        if _budget_out(self.persona_name):
             raise BudgetExceeded(f"${_spent_usd:.2f} of ${BUDGET_USD:.2f} spent")
-        sem = _slot_semaphore()
+        sem = _slot_semaphore(self.persona_name)
         if sem is not None:
             _stats["waiting"] += 1
             try:
@@ -2735,7 +2801,7 @@ class UnifiedPersonaClient:
             finally:
                 _stats["waiting"] -= 1
         try:
-            if over_budget():  # the budget may have run out while waiting for the slot
+            if _budget_out(self.persona_name):  # the budget may have run out while waiting for the slot
                 raise BudgetExceeded(f"${_spent_usd:.2f} of ${BUDGET_USD:.2f} spent")
             started = time.monotonic()
             reply = await self._call_model(prompt, timeout, kind, schema)
@@ -2753,7 +2819,7 @@ class UnifiedPersonaClient:
     ) -> ModelReply:
         """One model call, by provider. Never raises for a model fault: the fault
         comes back as ModelReply.error."""
-        if PROVIDER == "openai":
+        if _is_local(self.persona_name):
             return await self._call_openai(prompt, timeout, kind, schema)
         return await self._call_claude(prompt, timeout)
 
@@ -2764,13 +2830,19 @@ class UnifiedPersonaClient:
         prompt. One extra try when the answer is unusable or cut off (finish='length',
         max_tokens doubled); a call that failed (error set) is never retried."""
         timeout = max(timeout, LLM_LOCAL_TIMEOUT)
+        prof = profile_of(self.persona_name)
+        key = _api_key(prof)
+        if prof["key_env"] and not key:  # the name is set, the container has no such variable
+            cli.print_error(f"  ⚠ {self.persona_name}: {prof['key_env']} ortam değişkeni tanımlı "
+                            f"değil ({prof['name']} profili); docker-compose.yml ve .env'i kontrol et.")
+            return ModelReply("", None, None, "api")
         max_tokens = MAX_TOKENS.get(kind, MAX_TOKENS["text"])
         diary = getattr(getattr(self.persona, "scratch", None), "diary_yesterday", "")
 
         def build(limit: int):
             # The window depends on the answer limit, so a raised limit rebuilds the messages
             return local_prompt.build_messages(
-                self.persona, kind, prompt, LLM_CTX, limit,
+                self.persona, kind, prompt, prof["ctx"], limit,
                 diary if isinstance(diary, str) else "")
 
         messages = build(max_tokens)
@@ -2783,9 +2855,9 @@ class UnifiedPersonaClient:
 
         async def once(limit: int, msgs: list) -> ModelReply:
             r = await asyncio.to_thread(
-                llm_openai.chat, msgs, model=LLM_MODEL, base_url=LLM_BASE_URL,
-                max_tokens=limit, schema=schema, timeout=timeout)
-            return ModelReply(r.text, r.usage, r.finish, r.error)
+                llm_openai.chat, msgs, model=prof["model"], base_url=prof["base_url"],
+                max_tokens=limit, schema=schema, timeout=timeout, api_key=key)
+            return ModelReply(r.text, r.usage, r.finish, r.error, transient=r.transient)
 
         reply = await once(max_tokens, messages)
         cut = reply.finish == "length"
@@ -3316,7 +3388,7 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
 
     async def _ensure_initialized(self, present=None):
         """Ensure session has received initial prompt (present: who is nearby now)."""
-        if PROVIDER == "openai":  # stateless: every call carries its own context
+        if _is_local(self.persona_name):  # stateless: every call carries its own context
             return
         if not _persona_initialized.get(self.persona_name, False):
             if DEBUG_VERBOSITY >= 1:
@@ -3385,7 +3457,7 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         wasteful compaction right after initialization.
         """
         await self._dream()
-        if PROVIDER == "openai":
+        if _is_local(self.persona_name):
             return
 
         tokens = _persona_usage.get(self.persona_name, {}).get("context_tokens", 0)
@@ -3448,7 +3520,7 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         # The local model answers under a JSON schema (sectors and talk partners enumerated)
         # (Claude gets no schema; its call keeps the exact old signature)
         extra = ({"schema": local_prompt.step_schema(valid_sectors, [p[0] for p in nearby_personas])}
-                 if PROVIDER == "openai" else {})
+                 if _is_local(self.persona_name) else {})
         response_text, usage = await self._send_prompt(prompt, **extra)
         if not self.last_error and response_text:
             _sight_commit(self.persona)  # the section reached the model: now it is taken in
@@ -3465,7 +3537,7 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
 
         # Retry once on a real parse error, never after a failed call (last_error);
         # the local path has its own single retry inside _call_openai
-        if result.parse_errors and not self.last_error and PROVIDER != "openai":
+        if result.parse_errors and not self.last_error and not _is_local(self.persona_name):
             retry_prompt = build_retry_prompt(prompt, result.parse_errors)
             await self._ensure_initialized(nearby_personas)  # session may have been dropped
             response_text, usage = await self._send_prompt(retry_prompt)
@@ -3505,7 +3577,7 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
 
         # Ask once more if the plan is broken or the English template; a failed
         # call (last_error) is not asked again in this step
-        if errors and not self.last_error and PROVIDER != "openai":
+        if errors and not self.last_error and not _is_local(self.persona_name):
             retry_prompt = build_retry_prompt(prompt, errors)
             await self._ensure_initialized()  # session may have been dropped
             response_text, usage = await self._send_prompt(retry_prompt, kind="plan")

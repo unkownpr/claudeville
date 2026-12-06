@@ -109,6 +109,29 @@ run, so simulated hours are not spent on failed calls. Rate-limit and overload a
 only load and do not count. The pause stops the run and the panel shows Başlat again; there is no free
 probe for Claude, so fix the key or the connection and press Başlat once.
 
+## Several models: profiles and a model per resident
+
+The settings menu (⚙) has a **Modeller** list. A profile is a name, a kind (`Claude` or `OpenAI
+uyumlu`), a model name and, for an OpenAI-compatible server, an address, a context size, a call
+limit and an optional **key variable name**. **Sakin modelleri** picks a profile per resident;
+`genel` (the default) is the plain settings above. Each resident's calls go to its own profile,
+so one town can mix Claude, a local model and a remote provider. The card of a resident shows its
+profile as a small label, `/status` lists the profiles and who uses them, and every line of
+`llm_calls.jsonl` names the profile. The spend limit applies to Claude profiles only. Remote
+profiles follow the same rules as the local one (JSON schema, one answer per call, no session);
+a bad key (401/403) or a server fault (5xx) five times in a row pauses the run, a rate limit
+(429) does not.
+
+**The key never goes through the page.** A profile only names an environment variable of the
+container (it must end in `_API_KEY`, `_KEY` or `_TOKEN`); the server reads its value when it
+calls. Put the value in `.env` and pass it in `docker-compose.yml` (one line is there for
+`OPENCODE_API_KEY`). If the variable is missing Başlat answers with a Turkish message.
+
+**OpenCode.** The **OpenCode şablonu** button fills a profile for the OpenCode gateway's OpenAI
+Chat Completions endpoint (`https://opencode.ai/inference/openai/v1`, key from your OpenCode
+console as `Authorization: Bearer`, key variable `OPENCODE_API_KEY`). Change the model name to
+any model your OpenCode account lists; add one profile per model.
+
 ## Çınarlı
 
 The default town. Pick **6 kişi: Çınarlı** (fast, a good first run) or **16 kişi: tam kasaba, yavaş**

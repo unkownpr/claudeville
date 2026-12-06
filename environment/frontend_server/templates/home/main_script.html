@@ -612,6 +612,159 @@
 	llmLoad();
 	// ---- end model settings
 
+	// ---- model profiles (start panel): named models, who uses which; never a key value
+	const LLM_PROFILES_KEY = "claudeville.llm.profiles";
+	// OpenCode Zen gateway (OpenAI Chat Completions); the key rides in the container's variable
+	const OPENCODE_TEMPLATE = { name: "opencode", kind: "openai", base_url: "https://opencode.ai/inference/openai/v1",
+		model: "glm-5.3", ctx: 32768, concurrency: 4, key_env: "OPENCODE_API_KEY" };
+	let llmProfiles = [];
+	let llmAssign = {};
+
+	function pfEl(id) { return document.getElementById(id); }
+
+	function llmProfilesSave() {
+		try { localStorage.setItem(LLM_PROFILES_KEY, JSON.stringify({ profiles: llmProfiles, assignments: llmAssign })); } catch (err) {}
+	}
+
+	// The profile fields of /start "llm": always sent, so removing the last profile clears it.
+	function llmProfilesBody() {
+		return { profiles: llmProfiles.map(p => Object.assign({}, p)), assignments: Object.assign({}, llmAssign) };
+	}
+
+	function pfFormRead() {
+		const kind = pfEl("pf-kind").value;
+		const num = id => { const v = pfEl(id).value.trim(); return v ? Number(v) : null; };
+		const p = { name: pfEl("pf-name").value.trim(), kind: kind, model: pfEl("pf-model").value.trim() };
+		if (kind === "openai") {
+			p.base_url = pfEl("pf-base-url").value.trim();
+			const keyEnv = pfEl("pf-key-env").value.trim();
+			if (keyEnv) p.key_env = keyEnv;
+		}
+		const ctx = num("pf-ctx");
+		if (ctx !== null) p.ctx = ctx;
+		p.concurrency = num("pf-concurrency");
+		return p;
+	}
+
+	function pfFormFill(p) {
+		pfEl("pf-name").value = p.name || "";
+		pfEl("pf-kind").value = p.kind || "openai";
+		pfEl("pf-base-url").value = p.base_url || "";
+		pfEl("pf-model").value = p.model || "";
+		pfEl("pf-ctx").value = p.ctx === undefined || p.ctx === null ? "" : String(p.ctx);
+		pfEl("pf-concurrency").value = p.concurrency === undefined || p.concurrency === null ? "" : String(p.concurrency);
+		pfEl("pf-key-env").value = p.key_env || "";
+		pfSyncKind();
+	}
+
+	function pfSyncKind() {
+		const remote = pfEl("pf-kind").value === "openai";
+		for (const id of ["pf-base-url", "pf-key-env"]) pfEl(id).hidden = !remote;
+	}
+
+	function llmProfileLabel(p) {
+		return p.name + " · " + (p.kind === "claude" ? "Claude " : "") + p.model + (p.base_url ? " · " + p.base_url : "");
+	}
+
+	function llmRenderProfiles() {
+		const list = pfEl("llm-profile-list");
+		list.replaceChildren();
+		for (const p of llmProfiles) {
+			const li = document.createElement("li");
+			const text = document.createElement("span");
+			text.textContent = llmProfileLabel(p);
+			const del = document.createElement("button");
+			del.type = "button";
+			del.className = "pp-btn pf-del";
+			del.textContent = "Sil";
+			del.addEventListener("click", () => llmProfileRemove(p.name));
+			li.appendChild(text);
+			li.appendChild(del);
+			list.appendChild(li);
+		}
+		const names = llmProfiles.map(p => p.name);
+		for (const sel of document.querySelectorAll(".llm-assign")) {
+			const who = sel.getAttribute("data-persona-name");
+			sel.replaceChildren();
+			for (const n of ["genel"].concat(names)) {
+				const o = document.createElement("option");
+				o.value = n;
+				o.textContent = n;
+				sel.appendChild(o);
+			}
+			sel.value = names.includes(llmAssign[who]) ? llmAssign[who] : "genel";
+		}
+	}
+
+	function llmProfileAdd() {
+		const p = pfFormRead();
+		if (!p.name || p.name.toLowerCase() === "genel" || !p.model) {
+			showStartMessage("Profil için ad (genel olmayan) ve model adı gerekli.");
+			return false;
+		}
+		const i = llmProfiles.findIndex(q => q.name === p.name);
+		if (i >= 0) llmProfiles[i] = p; else llmProfiles.push(p);
+		pfFormFill({});
+		llmRenderProfiles();
+		llmProfilesSave();
+		return true;
+	}
+
+	function llmProfileRemove(name) {
+		llmProfiles = llmProfiles.filter(p => p.name !== name);
+		for (const who of Object.keys(llmAssign)) if (llmAssign[who] === name) delete llmAssign[who];
+		llmRenderProfiles();
+		llmProfilesSave();
+	}
+
+	function llmAssignSet(who, name) {
+		if (name === "genel") delete llmAssign[who]; else llmAssign[who] = name;
+		llmProfilesSave();
+	}
+
+	// The small label on the card: the selected resident's profile and model
+	function llmCardModel(who) {
+		const el = document.getElementById("sel-model");
+		if (!el) return;
+		const p = llmProfiles.find(q => q.name === llmAssign[who]);
+		el.textContent = p ? p.name + " · " + p.model : "genel";
+	}
+
+	// v: {profiles, assignments} of the saved choice, or the /status llm block (extra fields dropped)
+	function llmProfilesFill(v) {
+		if (!v || !Array.isArray(v.profiles)) return;
+		const keep = ["name", "kind", "model", "base_url", "ctx", "concurrency", "key_env"];
+		llmProfiles = v.profiles.map(p => {
+			const o = {};
+			for (const k of keep) if (p[k] !== undefined && p[k] !== null && p[k] !== "") o[k] = p[k];
+			if (p.concurrency === null) o.concurrency = null;
+			return o;
+		});
+		llmAssign = {};
+		const a = v.assignments && typeof v.assignments === "object" ? v.assignments : {};
+		for (const who of Object.keys(a)) llmAssign[who] = a[who];
+		llmRenderProfiles();
+	}
+
+	async function llmProfilesLoad() {
+		let saved = null;
+		try { saved = JSON.parse(localStorage.getItem(LLM_PROFILES_KEY) || "null"); } catch (err) {}
+		if (saved && typeof saved === "object") { llmProfilesFill(saved); return; }
+		try {
+			const st = await (await fetch(LLM_STATUS_URL)).json();
+			if (st && st.llm) llmProfilesFill(st.llm);
+		} catch (err) {}
+	}
+
+	pfEl("pf-kind").addEventListener("change", pfSyncKind);
+	pfEl("pf-add").addEventListener("click", llmProfileAdd);
+	pfEl("pf-opencode").addEventListener("click", () => pfFormFill(OPENCODE_TEMPLATE));
+	for (const sel of document.querySelectorAll(".llm-assign")) {
+		sel.addEventListener("change", () => llmAssignSet(sel.getAttribute("data-persona-name"), sel.value));
+	}
+	llmProfilesLoad();
+	// ---- end model profiles
+
 	document.getElementById("start-form").addEventListener("submit", async function(e) {
 		e.preventDefault();
 		const stopping = webStarted;
@@ -627,7 +780,7 @@
 			if (base) body.base = base;
 			body.budget_usd = Number(document.getElementById("start-budget").value);
 			if (document.getElementById("start-fresh").checked) body.fresh = true;
-			body.llm = llmBody();
+			body.llm = Object.assign(llmBody(), llmProfilesBody());
 			if (body.llm.provider === "openai") delete body.budget_usd;  // no dollars on a local model
 		}
 		try {
@@ -2043,6 +2196,7 @@
 		openCard('person');
 		syncCard('person', name);  // outside_script: tabs, Konuş lines, diary
 		for (const n in nameLabels) paintNameLabel(nameLabels[n], n === name);
+		if (typeof llmCardModel === 'function') llmCardModel(name);  // model profiles block
 		paintChips();
 		const chip = chipOf(name);
 		if (chip && chip.scrollIntoView) chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });

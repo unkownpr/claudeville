@@ -278,10 +278,11 @@ class HomeTemplatesTest(unittest.TestCase):
         self.assertIn("document.body.classList.toggle('video-mode', on)", js)
         self.assertIn("const CAPTION_MS = 6000;", js)
         # not remembered: the only localStorage uses are the model settings block (the user's model choice)
-        # and the balloons block (the "Balonlar" checkbox)
+        # (the profiles block beside it holds the named models, never a key) and the balloons block (the "Balonlar" checkbox)
         block = js.split("// ---- model settings")[1].split("// ---- end model settings")[0]
+        profiles = js.split("// ---- model profiles")[1].split("// ---- end model profiles")[0]
         balloons = js.split("// ---- balloons")[1].split("// ---- end balloons")[0]
-        self.assertNotIn("localStorage", js.replace(block, "").replace(balloons, ""))
+        self.assertNotIn("localStorage", js.replace(block, "").replace(profiles, "").replace(balloons, ""))
         caption = self.js_body(js, "showCaption")
         self.assertIn("el.textContent =", caption)
         self.assertNotIn("innerHTML", caption)

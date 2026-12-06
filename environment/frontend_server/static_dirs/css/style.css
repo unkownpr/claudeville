@@ -350,6 +350,45 @@ html, body {
   display: none !important;
 }
 
+/* Model profiles (start panel) */
+.pf-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pf-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.pf-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pf-assign-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The small model label on the resident card */
+.sc-model {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.sc-model:empty {
+  display: none;
+}
+
 /* A local model is picked in the form (no dollars there), before the backend says so */
 #settings-pop.pick-local #start-budget-field {
   display: none !important;

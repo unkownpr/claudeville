@@ -134,7 +134,8 @@ class OutageCounterTest(SeamBase):
         stats = cs.llm_stats()
         self.assertEqual(set(stats), {"provider", "model", "calls", "failed", "waiting",
                                       "down", "last_error", "claude_model", "base_url",
-                                      "local_model", "ctx", "concurrency"})
+                                      "local_model", "ctx", "concurrency", "profiles",
+                                      "assignments"})
         self.assertEqual((stats["calls"], stats["failed"], stats["waiting"]), (2, 1, 0))
         self.assertEqual(stats["last_error"], "api")
         cs.llm_reset()
@@ -154,8 +155,9 @@ class CallLogTest(SeamBase):
                 raw = f.read()
         rows = [json.loads(line) for line in raw.splitlines()]
         self.assertEqual(len(rows), 2)
-        self.assertEqual(set(rows[0]), {"ts", "persona", "kind", "provider", "model", "ms", "ok",
-                                        "error", "finish", "in_tokens", "out_tokens"})
+        self.assertEqual(set(rows[0]), {"ts", "persona", "kind", "provider", "profile", "model", "ms",
+                                        "ok", "error", "finish", "in_tokens", "out_tokens"})
+        self.assertEqual(rows[0]["profile"], "genel")
         self.assertEqual((rows[0]["persona"], rows[0]["kind"], rows[0]["ok"]), (NAME, "plan", True))
         self.assertEqual((rows[0]["in_tokens"], rows[0]["out_tokens"]), (10, 5))
         self.assertEqual((rows[1]["ok"], rows[1]["error"]), (False, "timeout"))
