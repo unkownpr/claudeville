@@ -113,6 +113,9 @@ ASKS_RE = re.compile(r"\?|\b(davet|gelir|gelsen|gelebilir|uğra)", re.I)
 # One line takes a person about two steps (10 s each): three lines in one
 # step made talk sound like a chat room.
 LINE_GAP = datetime.timedelta(seconds=20)
+# The same two do not open a new talk within this long of one that ended (hiz): Hasan and
+# Halil greeted again in the step their talk ended and said the same lines four times
+TALK_GAP = datetime.timedelta(minutes=20)
 # Others' lines we were asked about this often without answering are not asked
 # about again (run 13: 44 calls in 7 minutes over the same lines)
 UNHEARD_ASKS, UNHEARD_KEPT = 2, 100
@@ -1146,6 +1149,9 @@ class Persona:
         self._prompted_for = asked_about
         self._note_unheard_asked()
 
+        # A line that would loop the talk is not said (and a repeated one ends it)
+        gate = None if farewell else self._speech_gate(step_response.social)
+
         # Process the step response (with nearby_personas for validation). The goodbye
         # step, and a line to us from the talk we are walking out of, only add a line
         # (run 16, 13:32-13:41: "kütüphane koltuğuna oturup dinleniyor", two goodbyes)
@@ -1156,6 +1162,8 @@ class Persona:
             result = self._process_step_response(
                 step_response, maze, personas, nearby_personas
             )
+        if gate == "end" and self.scratch.chatting_with:
+            self._leaving_talk = True  # the server ends our part of the talk (Step 4b)
         if arrived and (step_response.continuing or not step_response.action):
             result = self._arrived_doing(result)
         step = self._greet_named_on_the_way(step_response, nearby_personas, personas, maze)
@@ -2828,6 +2836,49 @@ class Persona:
                 return True
 
         return False
+
+    def _talked_lately(self, names) -> bool:
+        """Every one of `names` had a talk with us that ended less than TALK_GAP ago (the end of a
+        talk is its chat node in memory, so this also holds after a restart)."""
+        now = getattr(self.scratch, "curr_time", None)
+        if not names or not now:
+            return False
+        chats = getattr(getattr(self, "a_mem", None), "seq_chat", None) or []
+        lately = {getattr(n, "object", None) for n in chats
+                  if getattr(n, "created", None) and datetime.timedelta(0) <= now - n.created < TALK_GAP}
+        return all(name in lately for name in names)
+
+    def _speech_gate(self, social):
+        """The talk line of this answer, held against the loop it could start (hiz). Mutates the
+        decision (no line, no wish to talk). Returns "end" when the talk should end now, else None.
+
+        - a line that is a near copy of one of our last two lines in this talk: said again, it
+          ends the talk (nothing new is left to say); not said
+        - a second line in a row, with nobody having answered: not said (the turn is theirs)
+        - a new talk with someone we talked with less than TALK_GAP ago: not started
+        A goodbye always goes through."""
+        line = getattr(social, "conversation_line", None)
+        if not isinstance(line, str) or not line.strip() or emotions.is_farewell(line):
+            return None
+        s = self.scratch
+        was_with = s.chatting_with
+        chat = [e for e in (s.chat or []) if len(e) >= 2]
+        targets = social.target if isinstance(social.target, list) else \
+            [social.target] if social.target else []
+        verdict = None
+        if was_with:
+            own = [e[1] for e in chat if e[0] == self.name][-2:]
+            if any(recall.near_copy(line, said) for said in own):
+                verdict = "end"
+            elif chat and chat[-1][0] == self.name:
+                verdict = "wait"
+        elif social.wants_to_talk and self._talked_lately(targets):
+            verdict = "wait"
+        if verdict:
+            cli.print_info(f"  {self.name}: line held back ({verdict}): {line[:40]}")
+            social.conversation_line = None
+            social.wants_to_talk = False
+        return "end" if verdict == "end" else None
 
     def _note_unheard_asked(self):
         """The lines of others this call was about were asked about once more."""

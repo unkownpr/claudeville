@@ -17,7 +17,7 @@ from persona import character, stance
 from persona.persona import Persona
 from persona.prompt_template import claude_structure as cs
 from persona.prompt_template import local_prompt as lp
-from tests.fakes import FakeLLM, fail
+from tests.fakes import FakeLLM
 from tests.test_kisi import ASSISTANT
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -159,41 +159,28 @@ class VoiceLength(unittest.TestCase):
         self.assertFalse(character.too_long(LONG, None))
         self.assertFalse(character.too_long(LONG, []))
 
-    def test_a_long_line_is_asked_again_once_and_the_short_one_is_used(self):
-        with FakeLLM([step_json(LONG), step_json(SHORT)]) as llm:
+    def test_a_long_line_is_cut_in_code_not_asked_again(self):
+        with FakeLLM([step_json(LONG)]) as llm:
             text, _ = self.send()
-        self.assertEqual(self.line(text), SHORT)
-        self.assertEqual(len(llm.calls), 2)
-        self.assertTrue(llm.calls[1][0].endswith(cs.LENGTH_NUDGE))
+        self.assertEqual(len(llm.calls), 1, "no second call for a long line (hiz)")
+        line = self.line(text)
+        self.assertFalse(character.too_long(line, VOICE))
+        self.assertTrue(LONG.startswith(line.rstrip(".")))
         self.assertEqual(cs.parse_coercions["voice_long"], 1)
         self.assertEqual(cs.parse_coercions["character_break"], 0)
 
-    def test_still_long_after_the_retry_is_accepted_with_its_speech(self):
-        with FakeLLM([step_json(LONG), step_json(LONG), step_json(LONG)]) as llm:
+    def test_the_visitor_reply_is_cut_too(self):
+        with FakeLLM([step_json(reply=LONG)]) as llm:
             text, _ = self.send()
-        self.assertEqual(len(llm.calls), 2, "one retry, no loop")
-        self.assertEqual(self.line(text), LONG)
+        self.assertFalse(character.too_long(json.loads(text)["visitor_reply"], VOICE))
+        self.assertEqual(len(llm.calls), 1)
 
-    def test_a_failed_retry_keeps_the_long_answer_whole(self):
-        with FakeLLM([step_json(LONG), fail("timeout")]) as llm:
-            text, _ = self.send()
-        self.assertEqual(len(llm.calls), 2)
-        self.assertEqual(self.line(text), LONG)
-        self.assertIsNone(self.client.last_error)
-
-    def test_the_visitor_reply_is_measured_too(self):
-        with FakeLLM([step_json(reply=LONG), step_json(reply=SHORT)]) as llm:
-            text, _ = self.send()
-        self.assertEqual(json.loads(text)["visitor_reply"], SHORT)
-        self.assertEqual(len(llm.calls), 2)
-
-    def test_the_retry_is_shared_with_the_character_gate(self):
+    def test_assistant_mode_and_long_share_the_one_retry(self):
         bad = step_json(line=ASSISTANT[5] + " " + LONG)  # assistant mode AND long
         with FakeLLM([bad, bad, bad]) as llm:
             self.send()
-        self.assertEqual(len(llm.calls), 2, "one shared retry")
+        self.assertEqual(len(llm.calls), 2, "one retry for the character gate, none for length")
         self.assertEqual(cs.parse_coercions["character_break"], 2)
-        self.assertEqual(cs.parse_coercions["voice_long"], 0)
 
     def test_short_answers_and_a_town_without_cards_cost_nothing_extra(self):
         with FakeLLM([step_json(SHORT)]) as llm:

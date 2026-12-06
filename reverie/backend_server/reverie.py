@@ -1978,11 +1978,7 @@ class ReverieServer:
             if not group:
                 # Trust the LLM's decision to initiate - it validated proximity when deciding
                 # Don't re-check distance here as positions may have changed during parallel execution
-                group = ConversationGroup(
-                    participants={name},
-                    location_tile=self.personas_tile.get(name, (0, 0)),
-                    started_at=self.curr_time,
-                )
+                group = self._open_group(name)
                 self.active_conversations[group.id] = group
                 persona_to_group[name] = group.id
                 group_id = group.id
@@ -2278,6 +2274,46 @@ class ReverieServer:
                 self._store_group(group)
 
         self._nudge_silent_pairs()
+
+    def _stored_talks(self) -> dict:
+        """{talk id: (lines written, started)} from <run>/conversations.jsonl (a talk may span
+        several records with one id; see _store_group)."""
+        found: dict = {}
+        try:
+            with open(f"{fs_storage_runs}/{self.sim_code}/conversations.jsonl",
+                      encoding="utf-8") as f:
+                for raw in f:
+                    try:
+                        rec = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if not isinstance(rec, dict) or not rec.get("id"):
+                        continue
+                    count, started = found.get(rec["id"], (0, rec.get("started")))
+                    found[rec["id"]] = (count + len(rec.get("lines") or []), started)
+        except OSError:
+            pass
+        return found
+
+    def _open_group(self, name) -> "ConversationGroup":
+        """A new conversation group for `name`. A talk saved mid-way (the persona still carries
+        its group id and chat after a restart) continues under that id with the lines already in
+        conversations.jsonl marked written: it was recorded again under a new id, every line
+        stamped with the restart time (hiz)."""
+        group = ConversationGroup(
+            participants={name},
+            location_tile=self.personas_tile.get(name, (0, 0)),
+            started_at=self.curr_time,
+        )
+        saved = self.personas[name].scratch.conversation_group_id if name in self.personas else None
+        written = self._stored_talks().get(saved) if saved else None
+        if written and saved not in self.active_conversations:
+            group.id, group.stored = saved, written[0]
+            try:
+                group.started_at = datetime.datetime.strptime(str(written[1]), "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                pass
+        return group
 
     def _walked_off(self, group, name) -> bool:
         """`name` walks and is no longer in the room of the talk's seated members: their
