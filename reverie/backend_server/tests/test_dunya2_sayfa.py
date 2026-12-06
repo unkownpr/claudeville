@@ -36,6 +36,11 @@ def block(name):
     return js.split(f"// ---- {name}:")[1].split(f"// ---- end {name}")[0].split("\n", 1)[1]
 
 
+def _night_curve():
+    js = (TEMPLATES / "main_script.html").read_text(encoding="utf-8")
+    return "\n" + js.split("const NIGHT_CURVE")[1].split("const TR_MONTHS")[0].join(["const NIGHT_CURVE", ""])
+
+
 class PanelTest(unittest.TestCase):
     def test_the_world_pane_has_the_new_controls(self):
         html = render("outside_panel.html")
@@ -43,7 +48,7 @@ class PanelTest(unittest.TestCase):
                       "world-clear", "sel-carry"):
             self.assertIn(f'id="{ident}"', html)
         for label in ('data-world-mode="carry"', "Sakini taşı", "Bir sakini tutup sürükle",
-                      "Kendi eşyan", "Elektrik kesintisi", "Son değişikliği geri al", "Hepsini temizle",
+                      "Kendi eşyan", "Elektrik kesintisi", "Geri al", "Hepsini temizle",
                       "Duvar yık", ">Taşı<"):
             self.assertIn(label, html)
 
@@ -111,6 +116,15 @@ const out = {};
   out.card_flag = sandbox.window.carryMode;
   out.card_click = sandbox.window.worldClick(7, 7); await tick(); await tick();
   out.card_after = [settled[settled.length - 1], sandbox.window.carryMode, sandbox.window.worldClick(8, 8)];
+  // a slow reply to Elektrik kesintisi must not overwrite the line the next click wrote
+  let release; const gate = new Promise(r => { release = r; });
+  const realFetch = sandbox.fetch;
+  sandbox.fetch = async (url, opts) => (opts && opts.method === "POST"
+    ? (await gate, { ok: true, status: 200, json: async () => ({ message: "Elektrik geldi." }) }) : realFetch(url, opts));
+  click(byId("world-power")); await tick();
+  click(modes[3]);
+  release(); await tick(); await tick();
+  out.race = byId("world-msg").textContent;
   out.posts = posts;
   console.log(JSON.stringify(out));
 })();
@@ -134,6 +148,9 @@ class WorldTabRunTest(unittest.TestCase):
         self.assertEqual(g["fence"], [["🪵", "çit"], "çit (yolu kapatır)"])
         self.assertEqual(g["picked"], ["çit"])
         self.assertEqual(g["closed"], [True, True])
+
+    def test_a_late_reply_does_not_overwrite_the_latest_users_message(self):
+        self.assertEqual(self.got["race"], "Bir sakine, sonra gideceği kareye tıkla")
 
     def test_carry_mode_picks_a_resident_then_a_tile(self):
         g = self.got
@@ -165,48 +182,90 @@ class WorldTabRunTest(unittest.TestCase):
 
 class WorldDrawRunTest(unittest.TestCase):
     """main_script's world block: things drawn as their icon, a knocked-down wall as bare ground
-    with rubble, and the night layer masked where a light burns or a room is lit."""
+    with rubble, and the night layer (a RenderTexture) with a soft hole where a light burns or a
+    room is lit; the night strength by hour."""
 
     DRIVER = r"""
 const vm = require("vm"), fs = require("fs");
 const code = fs.readFileSync("w.js", "utf8");
-const T = 32, texts = [], shapes = [];
+const T = 32, texts = [], shapes = [], rts = [], textures = {};
 const chain = (log) => new Proxy({ calls: log }, { get: (t, k) => (k in t ? t[k] : (...a) => { log.push([k, ...a]); return chain(log); }) });
-let mask = null, masked = null;
-const overlay = { alpha: 0.35, setMask(m) { masked = m; return this; } };
+const rt = () => { const o = { log: [], alpha: 1, width: 0, height: 0 };
+  for (const k of ["setOrigin", "setScale", "setDepth", "setBlendMode", "fill", "clear", "erase", "draw"])
+    o[k] = (...a) => { o.log.push([k, ...a]); return o; };
+  o.setAlpha = (a) => { o.alpha = a; return o; };
+  o.texture = { setFilter() {} };
+  return o; };
+const img = () => { const i = { width: 256, a: 1 };
+  i.setOrigin = () => i; i.setScale = (s) => { i.scale = s; return i; }; i.setAlpha = (a) => { i.a = a; return i; };
+  i.setTint = () => i; i.destroy = () => {}; return i; };
 const sb = {
   tile_width: T, mapBounds: { width: 140 * T, height: 100 * T }, NIGHT_DEPTH: 2.5, LABEL_DEPTH: 4,
-  nightOverlay: overlay, setInterval() {}, console,
+  nightOverlay: null, zoomLevel: 1, console,
+  Phaser: { BlendModes: { ADD: 1 }, Textures: { FilterMode: { LINEAR: 1 } } },
   document: { getElementById: () => null, querySelector: () => null, createElement: () => ({}) },
   gameScene: {
     add: { graphics: () => { const log = []; shapes.push(log); return chain(log); },
-      text: (x, y, s, st) => { const o = { x, y, s, st, setOrigin() { return o; }, setDepth() { return o; }, destroy() {} }; texts.push(o); return o; } },
-    make: { graphics: () => { const log = []; const g = chain(log); g.createGeometryMask = () => (mask = { inverted: false, setInvertAlpha(v) { this.inverted = v; } }); g.log = log; sb.lightLog = log; return g; } },
+      renderTexture: (...a) => { const o = rt(); o.size = a; rts.push(o); return o; },
+      text: (x, y, s, st) => { const o = { x, y, s, st, vis: true, setOrigin() { return o; }, setDepth() { return o; }, setVisible(v) { o.vis = v; return o; }, destroy() {} }; texts.push(o); return o; } },
+    make: { image: () => img() },
+    textures: { exists: (k) => k in textures, remove: (k) => { delete textures[k]; },
+      createCanvas: (k, w, h) => { textures[k] = [w, h]; return { getContext: () => chain([]), refresh() {} }; } },
   },
 };
-vm.runInNewContext(code + "\n;this.api = { setWorld };", sb);
+vm.runInNewContext(code + "\n;this.api = { setWorld, makeNightLayers, calculateNightOpacity, worldLabelShow, worldHover };", sb);
+sb.api.makeNightLayers(sb.gameScene, 140 * T, 100 * T);
+const [night, glow] = rts;
+const out = {
+  size: night.size.slice(2), scale: night.log.find(c => c[0] === "setScale")[1], night_alpha0: night.alpha,
+  curve: [0, 3, 6.5, 12, 18, 19, 21, 23.5].map(h => sb.api.calculateNightOpacity(Math.floor(h), (h % 1) * 60)),
+};
 sb.api.setWorld({ blocks: [[1, 1]], breaks: [[3, 4]], props: [{ x: 5, y: 6, name: "fener", icon: "🏮", walk: true, light: 2 }],
   lights: [[5, 6, 2]], rooms: [[10, 10, 14, 12]], now: null });
-const out = {
-  icons: texts.map(t => t.s),
-  rubble: shapes[0].filter(c => c[0] === "fillRect").map(c => c.slice(1)),
-  mask: [masked === mask, mask && mask.inverted],
-  holes: sb.lightLog.filter(c => c[0] === "fillCircle" || c[0] === "fillRect").map(c => c.slice(1)),
-};
+out.icons = texts.map(t => t.s);
+const lab = () => texts[1].vis;
+out.label = [lab()];                                 // zoom 1, pointer elsewhere: the name is hidden
+sb.api.worldHover(5 * T + 3, 6 * T + 3); out.label.push(lab());   // pointer on its tile
+sb.api.worldHover(0, 0); out.label.push(lab());
+sb.zoomLevel = 2; sb.api.worldLabelShow(); out.label.push(lab());  // zoomed in: every name shows
+sb.zoomLevel = 1; sb.api.worldLabelShow();
+out.boxes = shapes[0].filter(c => c[0] === "fillStyle" && c[1] === 0 && c[2] === 0.25).length;
+out.rubble = shapes[0].filter(c => c[0] === "fillRect").map(c => c.slice(1));
+out.erased = night.log.filter(c => c[0] === "erase").map(c => c.slice(2));
+out.glowed = glow.log.filter(c => c[0] === "draw").length;
+out.filled = night.log.filter(c => c[0] === "fill").length;
+sb.nightOverlay.setAlpha(0.7);
 sb.api.setWorld({ blocks: [], breaks: [], props: [], lights: [], rooms: [], now: null, power: false });
-out.cut = sb.lightLog.filter(c => c[0] === "clear").length;
-out.after = sb.lightLog.slice(sb.lightLog.map(c => c[0]).lastIndexOf("clear") + 1).filter(c => c[0] === "fillCircle" || c[0] === "fillRect").length;
+out.erased_cut = night.log.slice(night.log.map(c => c[0]).lastIndexOf("fill")).filter(c => c[0] === "erase").length;
 console.log(JSON.stringify(out));
 """
 
-    def test_icons_rubble_and_light_holes(self):
-        g = run_node(self.DRIVER, {"w.js": block("world")})
+    @classmethod
+    def setUpClass(cls):
+        cls.g = run_node(cls.DRIVER, {"w.js": block("world") + _night_curve()})
+
+    def test_icons_rubble_and_soft_light_holes(self):
+        g = self.g
         self.assertEqual(g["icons"], ["🏮", "fener"])
         self.assertIn([3 * 32, 4 * 32, 32, 32], g["rubble"])  # the bare ground of the opening
-        self.assertEqual(g["mask"], [True, True])
-        self.assertEqual(g["holes"], [[10 * 32, 10 * 32, 5 * 32, 3 * 32], [5 * 32 + 16, 6 * 32 + 16, 2.5 * 32]])
-        self.assertGreaterEqual(g["cut"], 2)
-        self.assertEqual(g["after"], 0)  # a power cut with no lantern: no hole, all dark
+        # half-resolution night layer drawn 2x; the room and the lamp are each erased once, at half scale
+        self.assertEqual(g["size"], [2240, 1600])
+        self.assertEqual(g["scale"], 2)
+        self.assertEqual(g["erased"], [[(10 * 32 - 38.4) / 2, (10 * 32 - 38.4) / 2], [(5 * 32 + 16) / 2, (6 * 32 + 16) / 2]])
+        self.assertEqual(g["glowed"], 2)
+        self.assertEqual(g["label"], [False, True, False, True])  # name on hover or zoom >= 1.5 only
+        self.assertEqual(g["boxes"], 0)  # no dark box behind a thing that blocks the way
+        self.assertEqual(g["erased_cut"], 0)  # a power cut with no lantern: nothing erased, all dark
+
+    def test_night_is_dark_at_midnight_and_soft_at_dusk_and_dawn(self):
+        c = dict(zip([0, 3, 6.5, 12, 18, 19, 21, 23.5], self.g["curve"]))
+        self.assertAlmostEqual(c[0], 0.7)
+        self.assertAlmostEqual(c[3], 0.7)
+        self.assertEqual(c[12], 0)
+        self.assertAlmostEqual(c[18], 0.35 * (0.5 / 1.5))
+        self.assertAlmostEqual(c[19], 0.35)
+        self.assertTrue(0 < c[6.5] < 0.3 and 0.55 < c[23.5] < 0.7)
+        self.assertEqual(self.g["night_alpha0"], 0)
 
 
 DRAG = test_tasima.DragScriptRunTest.DRIVER.split("const px = ")[0] + r"""

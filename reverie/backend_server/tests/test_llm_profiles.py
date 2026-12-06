@@ -54,6 +54,13 @@ class CheckProfileTest(unittest.TestCase):
                     self.assertEqual(out, {})
                     self.assertTrue(message)
 
+    def test_the_voice_key_is_not_a_model_profiles_key_env(self):
+        out, message = reverie.check_profile({**OPENCODE, "key_env": "ELEVENLABS_API_KEY"})
+        self.assertEqual(out, {})
+        self.assertIn("ELEVENLABS_API_KEY", message)
+        self.assertIn("ses", message)
+        self.assertIsNone(reverie.check_profile(OPENCODE)[1])  # another name still passes
+
     def test_claude_profile_has_no_address_or_key(self):
         claude = {"name": "uzman", "kind": "claude", "model": "sonnet"}
         self.assertEqual(reverie.check_profile(claude)[1], None)

@@ -10,6 +10,7 @@ import os
 import stat
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -330,6 +331,54 @@ class VoiceChoiceTest(VoiceCase):
         self.voices_reply = (500, b"")
         self.assertEqual(self.v.voice_for("Nermin Şahin"), voice.FALLBACK["female"])
         self.assertEqual(self.v.voice_for("Hasan Yılmaz"), voice.FALLBACK["male"])
+
+
+class VoiceListFailureTest(VoiceCase):
+    def test_a_failed_voice_list_is_not_asked_for_again_for_five_minutes(self):
+        self.voices_reply = (500, b"")
+        self.assertEqual(self.v.voices(), [])
+        asked = len(self.list_calls)
+        for _ in range(3):
+            self.v.voice_for("Nermin Şahin")
+        self.assertEqual(len(self.list_calls), asked)  # one failed fetch only, not one per line
+        later = voice.time.monotonic() + voice.VOICES_FAIL_TTL + 1
+        with mock.patch.object(voice.time, "monotonic", return_value=later):
+            self.v.voices()
+        self.assertGreater(len(self.list_calls), asked)  # asked again after the pause
+
+    def test_the_list_call_counts_against_the_concurrency_limit(self):
+        for _ in range(voice.CONCURRENCY):
+            self.v.sem.acquire()
+        with mock.patch.object(voice, "TIMEOUT", 0.05):
+            self.assertEqual(self.v.voices(), [])
+        self.assertEqual(self.list_calls, [])  # no slot, no call, and no negative cache either
+        for _ in range(voice.CONCURRENCY):
+            self.v.sem.release()
+        self.v.voices()
+        self.assertTrue(self.list_calls)
+
+
+class VoiceSameLineTest(VoiceCase):
+    def test_two_parallel_requests_for_one_line_pay_once(self):
+        gate = threading.Event()
+
+        def slow(method, url, body, timeout, headers):
+            self.calls.append((method, url, body, headers))
+            gate.wait(0.3)
+            return 200, MP3
+
+        lid = self.line("Merhaba komşu")
+        out = []
+        with mock.patch.object(voice, "_http", slow):
+            threads = [threading.Thread(target=lambda: out.append(self.v.audio("A", lid))) for _ in range(2)]
+            for t in threads:
+                t.start()
+            gate.set()
+            for t in threads:
+                t.join(5)
+        self.assertEqual(out, [(200, MP3), (200, MP3)])
+        self.assertEqual(len(self.tts_calls()), 1)
+        self.assertEqual(self.v.status()["spent_chars"], len("Merhaba komşu"))
 
 
 class StepPayloadTest(VoiceCase):

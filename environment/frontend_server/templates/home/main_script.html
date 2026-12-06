@@ -107,29 +107,16 @@
 		return { hour, minute };
 	}
 
+	// Night strength by hour (linear between the points): clear day 7:00-17:30, a long dusk, deepest
+	// 0.70 from midnight to 3:00, a slow dawn. The layer is a dark navy, lights erase it softly.
+	const NIGHT_CURVE = [[0, 0.7], [3, 0.7], [5, 0.55], [6, 0.3], [7, 0], [17.5, 0], [19, 0.35], [21, 0.55], [24, 0.7]];
 	function calculateNightOpacity(hour, minute = 0) {
-		// Returns opacity 0-0.6 based on time of day with smooth 1-hour transitions
-		// Full day (no overlay): 7am - 6pm
-		// Transition (dawn): 6am - 7am (smooth fade)
-		// Transition (dusk): 6pm - 7pm (smooth fade)
-		// Full night: 7pm - 6am
-
-		const maxNight = 0.35;  // Maximum darkness at night, kept light so personas stay visible
-		const hourFloat = hour + minute / 60;  // Include minutes for smooth transitions
-
-		if (hourFloat >= 7 && hourFloat < 18) {
-			// Daytime: no overlay
-			return 0;
-		} else if (hourFloat >= 6 && hourFloat < 7) {
-			// Dawn: fade from maxNight to 0 over 1 hour
-			return maxNight * (1 - (hourFloat - 6));
-		} else if (hourFloat >= 18 && hourFloat < 19) {
-			// Dusk: fade from 0 to maxNight over 1 hour
-			return maxNight * (hourFloat - 18);
-		} else {
-			// Night: full darkness
-			return maxNight;
+		const h = (hour + minute / 60) % 24;
+		for (let i = 1; i < NIGHT_CURVE.length; i++) {
+			const [h1, a1] = NIGHT_CURVE[i], [h0, a0] = NIGHT_CURVE[i - 1];
+			if (h <= h1) return a0 + (a1 - a0) * (h - h0) / (h1 - h0);
 		}
+		return NIGHT_CURVE[NIGHT_CURVE.length - 1][1];
 	}
 
 	const TR_MONTHS = {January: "Ocak", February: "Şubat", March: "Mart", April: "Nisan",
@@ -152,6 +139,7 @@
 		const { hour, minute } = parseTimeString(timeStr);
 		const targetOpacity = calculateNightOpacity(hour, minute);
 		nightOverlay.setAlpha(targetOpacity);
+		syncGlow();
 	}
 
 	// Persona related variables
@@ -793,6 +781,19 @@
 	let worldKey = "";
 	let worldItems = [];
 	let worldSky = null;      // { tint, drops, timer, kind, points }
+	let propLabels = [];      // { x, y, label } per thing
+	let hoverTile = "";       // "x,y" of the tile under the pointer
+	const LABEL_ZOOM = 1.5;   // from this zoom on every thing's name shows
+	function worldLabelShow() {
+		const all = (typeof zoomLevel === "number" ? zoomLevel : 1) >= LABEL_ZOOM;
+		for (const p of propLabels) p.label.setVisible(all || hoverTile === p.x + "," + p.y);
+	}
+	function worldHover(wx, wy) {
+		const t = Math.floor(wx / tile_width) + "," + Math.floor(wy / tile_width);
+		if (t === hoverTile) return;
+		hoverTile = t;
+		worldLabelShow();
+	}
 
 	function setWorld(w) {
 		if (!gameScene || !w) return;
@@ -816,55 +817,102 @@
 			g.fillStyle(0x7d6b55, 1);
 			for (const [a, b, r] of RUBBLE) g.fillCircle(x * T + a * T, y * T + b * T, r * T);
 		}
-		// things: their icon (an emoji as Phaser text) and their name above it
+		// things: their icon (an emoji as Phaser text, straight on the ground) and their name above it,
+		// the name only while the pointer is on the tile or the map is zoomed in (worldLabelShow)
+		propLabels = [];
 		for (const p of w.props || []) {
-			if (!p.walk) g.fillStyle(0x000000, 0.25).fillRect(p.x * T + 2, p.y * T + 2, T - 4, T - 4);
 			const icon = gameScene.add.text(p.x * T + T / 2, p.y * T + T / 2, String(p.icon || "📍"), {
 				fontFamily: "sans-serif", fontSize: Math.round(T * 0.7) + "px" })
 				.setOrigin(0.5, 0.5).setDepth(WORLD_DEPTH);
 			const label = gameScene.add.text(p.x * T + T / 2, p.y * T - 2, String(p.name), {
 				fontFamily: "sans-serif", fontSize: "11px", color: "#ffffff",
-				backgroundColor: "rgba(0,0,0,0.55)", padding: { x: 3, y: 1 } })
+				stroke: "#000000", strokeThickness: 3 })
 				.setOrigin(0.5, 1).setDepth(WORLD_DEPTH);
 			worldItems.push(icon, label);
+			propLabels.push({ x: p.x, y: p.y, label });
 		}
+		worldLabelShow();
 		setSky(w.now ? w.now[0] : null, w.now ? w.now[1] : null);
 		setLights(w);
 	}
 
-	// Light at night: the night layer gets holes where a lamp or a lantern burns and over the
-	// rooms with someone awake in them (the server leaves both out in a power cut), with a faint
-	// warm glow on top. One inverted geometry mask on the night layer: cheap, no per-frame work.
+	// Light at night: the night layer is a RenderTexture (half resolution, drawn 2x, linear filter)
+	// filled dark navy once per light change; each lamp is a radial-gradient texture ERASEd out of
+	// it (soft, no hard edge) and each awake room a blurred box. A second additive layer lays a warm
+	// yellow over the same spots. Nothing runs per frame: the layers are redrawn only when the
+	// lights change, the camera moves them for free. In a power cut the server leaves the electric
+	// lights out; a lantern stays.
 	const RUBBLE = [[0.25, 0.3, 0.09], [0.6, 0.25, 0.07], [0.45, 0.6, 0.11], [0.78, 0.7, 0.08], [0.2, 0.78, 0.06]];
-	let lightShape = null, lightGlow = null;
+	const NIGHT_RGB = 0x0b1233, NIGHT_RES = 2, GLOW_RGB = 0xffb84d;
+	const LIGHT_KEY = "cv-light";
+	let lightGlow = null, roomKeys = [];
+	function makeNightLayers(scene, w, h) {
+		const mk = () => scene.add.renderTexture(0, 0, Math.ceil(w / NIGHT_RES), Math.ceil(h / NIGHT_RES))
+			.setOrigin(0, 0).setScale(NIGHT_RES);
+		nightOverlay = mk().setDepth(NIGHT_DEPTH);
+		lightGlow = mk().setDepth(NIGHT_DEPTH + 0.01).setBlendMode(Phaser.BlendModes.ADD);
+		for (const rt of [nightOverlay, lightGlow]) {
+			if (rt.texture && rt.texture.setFilter) rt.texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
+		}
+		nightOverlay.fill(NIGHT_RGB);
+		nightOverlay.setAlpha(0);
+		lightGlow.setAlpha(0);
+		if (worldKey) setLights(JSON.parse(worldKey));
+	}
+	// a white radial falloff: opaque in the middle, smooth to nothing at the rim
+	function lightTexture(scene) {
+		if (scene.textures.exists(LIGHT_KEY)) return;
+		const c = scene.textures.createCanvas(LIGHT_KEY, 256, 256), ctx = c.getContext();
+		const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+		[[0, 1], [0.25, 0.85], [0.5, 0.5], [0.75, 0.18], [1, 0]].forEach(([o, a]) => g.addColorStop(o, "rgba(255,255,255," + a + ")"));
+		ctx.fillStyle = g;
+		ctx.fillRect(0, 0, 256, 256);
+		c.refresh();
+	}
+	// a room's box with a blurred rim, so the light leaks a little past the walls like a window
+	function roomTexture(scene, key, wpx, hpx, pad) {
+		const S = 1 / NIGHT_RES, cw = Math.ceil((wpx + 2 * pad) * S), ch = Math.ceil((hpx + 2 * pad) * S);
+		const c = scene.textures.createCanvas(key, cw, ch), ctx = c.getContext();
+		ctx.filter = "blur(" + Math.round(pad * S * 0.5) + "px)";
+		ctx.fillStyle = "#fff";
+		ctx.fillRect(pad * S, pad * S, wpx * S, hpx * S);
+		c.refresh();
+	}
 	function setLights(w) {
-		if (!gameScene || !nightOverlay) return;
-		const T = tile_width;
-		if (!lightShape) {
-			lightShape = gameScene.make.graphics({ add: false });
-			const mask = lightShape.createGeometryMask();
-			mask.setInvertAlpha(true);
-			nightOverlay.setMask(mask);
-			lightGlow = gameScene.add.graphics().setDepth(NIGHT_DEPTH + 0.01);
-		}
-		lightShape.clear();
+		if (!gameScene || !nightOverlay || !lightGlow) return;
+		const T = tile_width, S = 1 / NIGHT_RES;
+		for (const k of roomKeys) if (gameScene.textures.exists(k)) gameScene.textures.remove(k);
+		roomKeys = [];
+		lightTexture(gameScene);
+		nightOverlay.fill(NIGHT_RGB);
 		lightGlow.clear();
-		lightShape.fillStyle(0xffffff, 1);
-		for (const [x0, y0, x1, y1] of w.rooms || []) {
-			lightShape.fillRect(x0 * T, y0 * T, (x1 - x0 + 1) * T, (y1 - y0 + 1) * T);
-		}
+		const stamp = (key, cx, cy, size, clear, warm) => {
+			const img = gameScene.make.image({ key, add: false }).setOrigin(0.5, 0.5);
+			img.setScale(size * S / img.width);
+			nightOverlay.erase(img.setAlpha(clear), cx * S, cy * S);
+			lightGlow.draw(img.setAlpha(warm).setTint(GLOW_RGB), cx * S, cy * S);
+			img.destroy();
+		};
+		(w.rooms || []).forEach(([x0, y0, x1, y1], i) => {
+			const key = "cv-room-" + i, pad = T * 1.2, rw = (x1 - x0 + 1) * T, rh = (y1 - y0 + 1) * T;
+			roomTexture(gameScene, key, rw, rh, pad);
+			roomKeys.push(key);
+			const img = gameScene.make.image({ key, add: false }).setOrigin(0, 0);
+			img.setScale(NIGHT_RES);
+			nightOverlay.erase(img.setAlpha(0.8), (x0 * T - pad) * S, (y0 * T - pad) * S);
+			lightGlow.draw(img.setAlpha(0.12).setTint(GLOW_RGB), (x0 * T - pad) * S, (y0 * T - pad) * S);
+			img.destroy();
+		});
 		for (const [x, y, r] of w.lights || []) {
-			const cx = x * T + T / 2, cy = y * T + T / 2, rad = (r + 0.5) * T;
-			lightShape.fillCircle(cx, cy, rad);
-			lightGlow.fillStyle(0xffd27a, 0.06).fillCircle(cx, cy, rad);
-			lightGlow.fillStyle(0xffd27a, 0.08).fillCircle(cx, cy, rad * 0.5);
+			const cx = x * T + T / 2, cy = y * T + T / 2, size = (r + 1.5) * 2 * T;
+			stamp(LIGHT_KEY, cx, cy, size, 0.95, 0.2);
 		}
+		syncGlow();
 	}
-	// the glow follows the night layer (no glow by day)
-	function lightTick() {
-		if (lightGlow && nightOverlay) lightGlow.setAlpha(nightOverlay.alpha > 0.05 ? 1 : 0);
+	// the glow shows only while the night layer does (no glow by day)
+	function syncGlow() {
+		if (lightGlow && nightOverlay) lightGlow.setAlpha(nightOverlay.alpha > 0.05 ? Math.min(1, nightOverlay.alpha / 0.5) : 0);
 	}
-	setInterval(lightTick, 1000);
 
 	function setSky(kind, feel) {
 		let icon = document.getElementById("weather-icon");
@@ -2404,6 +2452,7 @@
 
 	  // Mouse drag panning
 	  this.input.on('pointerdown', function(pointer) {
+	    worldHover(pointer.worldX, pointer.worldY);  // a tap on a thing shows its name
 	    if (pointer.button === 0) {  // Left mouse button
 	      isDragging = true;
 	      dragStart.x = pointer.x;
@@ -2415,6 +2464,7 @@
 	  });
 
 	  this.input.on('pointermove', function(pointer) {
+	    worldHover(pointer.worldX, pointer.worldY);
 	    if (dragMove(pointer)) return;  // a resident is being carried: the map stays
 	    if (isDragging && pointer.isDown) {
 	      // Dragging the map releases a followed persona
@@ -2452,6 +2502,7 @@
 
 	    camera.setZoom(zoomLevel);
 	    fitBounds();
+	    worldLabelShow();
 
 	    const zoomIndicator = document.getElementById('zoom-indicator');
 	    if (zoomIndicator) {
@@ -2559,13 +2610,8 @@
 	    repeat: -1 });
 
 	  // Day/night overlay: darkens every tile layer incl. foreground, but stays
-	  // below personas so they remain visible at night.
-	  const graphics = this.add.graphics();
-	  graphics.fillStyle(0x0a0a20, 1);  // Darker blue-purple night color
-	  graphics.fillRect(0, 0, map.widthInPixels, map.heightInPixels);
-	  nightOverlay = graphics;
-	  nightOverlay.setDepth(NIGHT_DEPTH);
-	  nightOverlay.setAlpha(0);   // Start with no overlay (daytime)
+	  // below personas so they remain visible at night (see makeNightLayers).
+	  makeNightLayers(this, map.widthInPixels, map.heightInPixels);
 
 	  // Start the camera on the first persona instead of the empty map center
 	  const firstPersona = Object.values(personas)[0];

@@ -125,6 +125,7 @@
     </div>
     <!-- Dünya: the owner's weather, walls and things on the map (outside_script: world) -->
     <div id="pane-world" class="sc-pane" hidden>
+      <div class="pp-weather">
       <div class="pp-field">
         <label class="pp-label" for="world-weather">Hava</label>
         <select id="world-weather">
@@ -149,6 +150,7 @@
         </select>
       </div>
       <button id="world-weather-send" type="button" class="pp-btn primary">Havayı uygula</button>
+      </div>
       <div id="world-mode" class="pp-seg pp-modes" role="group" aria-label="Haritaya tıklayınca">
         <button type="button" class="pp-btn small" data-world-mode="block" aria-pressed="false">Engel koy</button>
         <button type="button" class="pp-btn small" data-world-mode="prop" aria-pressed="false">Eşya koy</button>
@@ -161,9 +163,9 @@
         <label class="pp-label" for="world-prop">Kendi eşyan</label>
         <input id="world-prop" maxlength="60" placeholder="ör. eski bir bisiklet" autocomplete="off">
       </div>
-      <div class="pp-seg pp-modes">
+      <div class="pp-seg pp-modes pp-acts">
         <button id="world-power" type="button" class="pp-btn small" aria-pressed="false">Elektrik kesintisi</button>
-        <button id="world-undo" type="button" class="pp-btn small">Son değişikliği geri al</button>
+        <button id="world-undo" type="button" class="pp-btn small" title="Son değişikliği geri al">Geri al</button>
         <button id="world-clear" type="button" class="pp-btn small">Hepsini temizle</button>
       </div>
       <div id="world-msg" class="pp-note" role="status"></div>
