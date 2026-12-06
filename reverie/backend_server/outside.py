@@ -137,10 +137,33 @@ def _say_apply(desk, reverie, cmd):
     _take_word(persona, reverie, text)
     now = getattr(s, "curr_time", None) or reverie.curr_time
     if channel == visitor.VOICE:
+        s.voice_scene = _voice_scene(reverie, name)
         _unseen_voice(persona, text, now)
     else:
         _overheard(desk, reverie, name, text, now)
     desk.feed_add({"type": "say", "name": name, "text": text, "channel": channel})
+
+
+def _voice_scene(reverie, name):
+    """Where the resident hears the voice and who (awake, in sight) stands near: the voice's
+    situation line names them (visitor.situation). Live 2026-12-06: "Bu bir işaret,
+    dinliyorum." to a bare "a voice you cannot place"."""
+    tiles = getattr(reverie, "personas_tile", None) or {}
+    maze, tile = getattr(reverie, "maze", None), tiles.get(name)
+    if tile is None:
+        return {}
+    near = []
+    for other, at in sorted(tiles.items()):
+        persona = reverie.personas.get(other)
+        if other == name or at is None or persona is None or needs.is_asleep(persona.scratch):
+            continue
+        if _in_view(maze, tuple(at), tuple(tile), NOTICE_R):
+            near.append(other.split()[0])
+    try:
+        where = _sector_at(maze, tuple(tile))
+    except (AttributeError, IndexError, KeyError, TypeError):
+        where = None
+    return {"where": where, "near": near}
 
 
 def _unseen_voice(persona, text, now):
@@ -155,7 +178,9 @@ def _unseen_voice(persona, text, now):
     mem = getattr(persona, "a_mem", None)
     if mem is None or not now:
         return
-    memo = f"Etrafımda kimse yokken kaynağını göremediğim bir ses duydum: «{visitor.plain(text)[:80]}»"
+    alone = not (getattr(s, "voice_scene", None) or {}).get("near")
+    memo = (f"{'Etrafımda kimse yokken' if alone else 'Yanımdakiler duymadan'} kaynağını göremediğim "
+            f"bir ses duydum: «{visitor.plain(text)[:80]}»")
     mem.add_thought(now, now + datetime.timedelta(days=30), s.name, "thought", memo[:50], memo,
                     {"thought", "ses"}, 6, memo, None)
 

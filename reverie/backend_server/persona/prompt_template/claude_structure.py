@@ -1616,7 +1616,7 @@ def build_step_prompt(
     if scratch.player_inbox:
         scratch.player_heard = scratch.player_inbox
         scratch.player_inbox = []
-    visitor_section = _sight_block(persona) + visitor.block(scratch)
+    visitor_section = _sight_block(persona) + visitor.block(scratch, _visitor_repeat_note(scratch))
 
     # Format perceptions
     if perceptions:
@@ -5771,8 +5771,9 @@ _REPEAT_STOP = {w[:5] for w in (
     "sefer").split()}
 
 
-def _repeated_words(lines, name) -> list[tuple[str, int]]:
-    """[(word, lines)] for words `name` keeps using in these talk lines, most first."""
+def _repeated_words(lines, name, at_least=REPEAT_LINES) -> list[tuple[str, int]]:
+    """[(word, lines)] for words `name` keeps using (in at_least of these talk lines), most
+    first."""
     from persona.persona import _low  # persona.persona imports this module
 
     names = {_low(part)[:5] for entry in lines or [] if entry for part in
@@ -5789,8 +5790,25 @@ def _repeated_words(lines, name) -> list[tuple[str, int]]:
         for stem in stems:
             counts[stem] = counts.get(stem, 0) + 1
     out = [(min(forms[s], key=lambda w: (-forms[s][w], len(w))), n)
-           for s, n in counts.items() if n >= REPEAT_LINES]
+           for s, n in counts.items() if n >= at_least]
     return sorted(out, key=lambda x: (-x[1], x[0]))[:2]
+
+
+# The resident's own last replies to the owner: a word in two of the last three is named
+# (live 2026-12-06: Halime's every reply to the stranger turned on "kader"). Named, not
+# forbidden; the lines are already in scratch.player_talk (no model call).
+VISITOR_REPEAT_LAST, VISITOR_REPEAT_AT = 3, 2
+
+
+def _visitor_repeat_note(scratch) -> str:
+    said = [line for line in visitor._talk(scratch) if line[0] == scratch.name][-VISITOR_REPEAT_LAST:]
+    them = fold(visitor.known_name(scratch) or "")[:5]  # their name said back is no habit
+    repeats = [(w, n) for w, n in _repeated_words(said, scratch.name, at_least=VISITOR_REPEAT_AT)
+               if not them or fold(w)[:5] != them]
+    if not repeats:
+        return ""
+    words = ", ".join(f'"{w}" sözünü {n} kez' for w, n in repeats)
+    return f"(Ona son {len(said)} sözünde {words} kullandın.)"
 
 
 def _topic_words(text, names) -> list[tuple[str, str]]:

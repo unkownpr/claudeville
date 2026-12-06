@@ -134,6 +134,35 @@ def _name_part(scratch):
     return f"Sana adının {name} olduğunu söyledi; onun dışında onu tanımıyorsun."
 
 
+def address_form(scratch):
+    """"sen" or "siz" to the owner now: the resident's one choice for a stranger
+    (soul.stranger_form), warmed to "sen" once the stranger has told their name and a whole
+    talk (TALK_LINES) has gone by, unless the resident is suspicious. Chosen in code."""
+    from persona import soul  # leaf: soul has no imports of its own
+    form = soul.stranger_form(scratch)
+    if form == "siz" and known_name(scratch) and len(_talk(scratch)) >= TALK_LINES \
+            and soul.temper(scratch) != "şüpheci":
+        return "sen"
+    return form
+
+
+def _voice_text(scratch):
+    """The unseen voice, concrete (outside._voice_scene): where, who is near, first time or
+    again. Live 2026-12-06 the bare line got a bare "Bu bir işaret, dinliyorum."."""
+    from persona.turkce import locative
+    scene = getattr(scratch, "voice_scene", None) or {}
+    where = scene.get("where")
+    near = [str(n) for n in scene.get("near") or []][:3]
+    count = getattr(scratch, "voice_count", 0) or 0
+    place = f"Şu an {locative(where)} bulunuyorsun. " if where else ""
+    around = (f"Yanında {', '.join(near)} var ama onlar bir şey duymuş gibi değil. " if near
+              else "Etrafında kimse yok. ")
+    again = "Bu sesi ilk kez duyuyorsun." if count <= 1 else \
+        f"Bu sesi daha önce de duydun; bu {count}. kez."
+    return (f"{place}{around}O sırada kaynağını göremediğin bir ses duydun; nereden geldiği belli "
+            f"değil, tanıdığın birinin sesi de değil. {again}")
+
+
 def situation(scratch):
     """The Turkish sentence of what is happening, by channel (named in code, never guessed)."""
     from persona import soul  # leaf: soul has no imports of its own
@@ -144,13 +173,14 @@ def situation(scratch):
     elif ch == PHONE:
         who = f"kendini {known_name(scratch)} diye tanıtan birinden" if known_name(scratch) \
             else "tanımadığın bir numaradan"
-        text = (f"Telefonuna {who} mesaj geldi; numaranı nereden bulduğunu bilmiyorsun. "
+        # The phone's state named (live 2026-12-06: a message marked "görüldü" was answered
+        # "henüz okumadım")
+        text = (f"Telefonuna {who} mesaj geldi; telefonunu açıp mesajı okudun, gönderen de "
+                "okuduğunu görüyor. Numaranı nereden bulduğunu bilmiyorsun. "
                 "Cevap yazmak zorunda değilsin.")
     else:
-        count = getattr(scratch, "voice_count", 0) or 0
-        again = f" Bu, duyduğun {count}. ses." if count > 1 else ""
-        text = ("Etrafında konuşan kimseyi göremiyorsun: kaynağını göremediğin bir ses duydun. "
-                f"Bu bir tanıdığın sesi değil; nereden geldiğini bilmiyorsun.{again}")
+        text = _voice_text(scratch)
+    text += f' Ona "{address_form(scratch)}" diye hitap ediyorsun.'
     return f"{text} {temper}".rstrip()
 
 
@@ -160,10 +190,11 @@ def _talk(scratch):
         if isinstance(talk, list) else []
 
 
-def block(scratch):
-    """The Turkish section of the waiting lines, by channel: MARK, what is happening, the last
-    talk lines and the waiting lines. '' without a waiting line. At most MAX_BLOCK chars; the
-    oldest talk lines go first. The owner's internal name never appears in it."""
+def block(scratch, note=""):
+    """The Turkish section of the waiting lines, by channel: MARK, what is happening (and the
+    note, a line from code), the last talk lines and the waiting lines. '' without a waiting
+    line. At most MAX_BLOCK chars; the oldest talk lines go first. The owner's internal name
+    never appears in it."""
     heard = [line for line in (getattr(scratch, "player_heard", None) or [])][-2:]
     if not heard:
         return ""
@@ -171,7 +202,7 @@ def block(scratch):
     def row(who, text):
         return f'{speaker(scratch, who)}: "{_short(text, MAX_REPLY)}"'
 
-    head = f"\n{MARK}\n{situation(scratch)}\n"
+    head = f"\n{MARK}\n{situation(scratch)}\n" + (f"{note}\n" if note else "")
     tail = ("Şimdi duyduğun:\n" + "\n".join(row(w, t) for w, t in heard) + "\n"
             + _ANSWER[channel(scratch)] + "\n")
     room = MAX_BLOCK - len(head) - len(tail) - len("Daha önce:\n")
