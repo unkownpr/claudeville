@@ -3519,7 +3519,9 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         current_sector = self._current_sector()
         # The local model answers under a JSON schema (sectors and talk partners enumerated)
         # (Claude gets no schema; its call keeps the exact old signature)
-        extra = ({"schema": local_prompt.step_schema(valid_sectors, [p[0] for p in nearby_personas])}
+        extra = ({"schema": local_prompt.step_schema(
+                      valid_sectors, [p[0] for p in nearby_personas],
+                      visitor="=== ZİYARETÇİ ===" in prompt)}
                  if _is_local(self.persona_name) else {})
         response_text, usage = await self._send_prompt(prompt, **extra)
         if not self.last_error and response_text:

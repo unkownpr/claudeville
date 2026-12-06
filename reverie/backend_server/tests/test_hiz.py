@@ -86,15 +86,67 @@ class StepSchemaTest(unittest.TestCase):
     def test_numbers_are_bounded(self):
         item = lp.step_schema([], [])["properties"]["feelings"]["items"]["properties"]
         self.assertEqual((item["valence"]["minimum"], item["valence"]["maximum"]), (-1, 1))
-        for key in ("intensity", "relevance"):
-            self.assertEqual((item[key]["minimum"], item[key]["maximum"]), (0, 1))
+        self.assertEqual((item["intensity"]["minimum"], item["intensity"]["maximum"]), (0, 1))
 
     def test_what_the_parser_reads_is_still_there(self):
         schema = lp.step_schema(["Çınar Fırın"], ["Ali Usta"])
-        self.assertEqual(schema["required"], ["continuing", "social"])
         social = schema["properties"]["social"]["properties"]
         self.assertEqual(set(social), {"wants_to_talk", "target", "conversation_line", "stance"})
         self.assertIn("visitor_reply", schema["properties"])
+
+
+class CompactAnswerTest(unittest.TestCase):
+    """hiz 2: a step answer is one line with only the fields it fills (a measured answer was ~300
+    tokens: pretty-printed, two thoughts, empty feelings/visitor_reply, seven feeling fields)."""
+
+    def test_only_continuing_is_required(self):
+        schema = lp.step_schema(["Çınar Fırın"], ["Ali Usta"])
+        self.assertEqual(schema["required"], ["continuing"])
+
+    def test_one_thought_and_a_short_feeling(self):
+        props = lp.step_schema([], [])["properties"]
+        self.assertEqual(props["thoughts"]["maxItems"], 1)
+        self.assertEqual(set(props["feelings"]["items"]["properties"]),
+                         {"event", "summary", "valence", "intensity", "target"})
+
+    def test_rules_ask_for_one_line_without_empty_fields(self):
+        rules = lp.system_message("step")
+        self.assertIn("tek satırlık", rules)
+        self.assertIn('{"continuing":true}', rules)
+        self.assertLessEqual(len(rules), lp.RULES_MAX_CHARS)
+
+    def test_the_rules_example_is_one_line_json_of_schema_fields(self):
+        rules = lp.system_message("step")
+        line = next(x for x in rules.splitlines() if "Biçim örneği" in x)
+        example = json.loads(line.split(": ", 1)[1])
+        self.assertLessEqual(set(example), set(lp.step_schema([], [])["properties"]))
+        self.assertLessEqual(len(line.split(": ", 1)[1]), 220)
+
+    def test_no_visitor_no_visitor_reply_field(self):
+        """A measured answer put a line to Recep into visitor_reply with no visitor around."""
+        self.assertNotIn("visitor_reply", lp.step_schema([], [], visitor=False)["properties"])
+        self.assertIn("visitor_reply", lp.step_schema([], [], visitor=True)["properties"])
+        with TownRun(http=True, start="December 8, 2026, 08:00:00") as town:
+            town.step(40)
+            schemas = [b["response_format"]["json_schema"]["schema"] for b in town.requests
+                       if "continuing" in (((b.get("response_format") or {}).get("json_schema")
+                                            or {}).get("schema") or {}).get("properties", {})
+                       and "ZİYARETÇİ" not in b["messages"][-1]["content"]]
+        self.assertTrue(schemas)
+        for schema in schemas:
+            self.assertNotIn("visitor_reply", schema["properties"])
+
+    def test_bare_answers_parse_without_repairs(self):
+        for text in ('{"continuing":true}',
+                     '{"continuing":false,"action":{"description":"tezgâhı siliyor",'
+                     '"duration_minutes":10,"location":{"sector":"Çınar Fırın","arena":"salon",'
+                     '"object":"tezgâh"},"emoji":"🧽"}}'):
+            got = cs.parse_step_response(text, "Hasan Yılmaz", ["Çınar Fırın"],
+                                         {"Çınar Fırın": ["salon"]}, {})
+            self.assertEqual((got.parse_errors, got.coercions), ([], []), text)
+            self.assertFalse(got.social.wants_to_talk)
+            self.assertEqual((got.thoughts, got.feelings), ([], []))
+        self.assertTrue(cs._answer_usable("step", '{"continuing":true}'))
 
 
 class ShortenTest(unittest.TestCase):
@@ -338,3 +390,37 @@ class ResumeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArrivalLoopTest(unittest.TestCase):
+    """hiz 2 madde 4: asked on arrival, the model wrote the same walk again with a new start; the
+    next step asked again (run n6 09:22, Hasan 177-179 and 91-93: three calls a step apart)."""
+
+    def walker(self, start):
+        from tests.test_persona import make_persona as mp
+        from tests.test_yasam_tur3 import MARIA
+        p = mp(MARIA, (7, 1))
+        s = p.scratch
+        s.act_description, s.act_start_time = "kafeye yürüyor", start
+        s.act_address, s.planned_path = "w:cafe:kitchen:coffee machine", []
+        s.curr_time = start
+        return p
+
+    def test_same_walk_answered_on_arrival_is_not_asked_again(self):
+        from tests.test_persona import T0, Grid
+        maze = Grid({(7, 1), (8, 1)})
+        p = self.walker(T0)
+        self.assertTrue(p._walk_is_over(maze))
+        p.scratch.act_start_time = p.scratch.curr_time = T0 + datetime.timedelta(seconds=10)
+        self.assertFalse(p._walk_is_over(maze))
+
+    def test_another_walk_or_a_later_one_is_asked(self):
+        from tests.test_persona import T0, Grid
+        maze = Grid({(7, 1), (8, 1)})
+        p = self.walker(T0)
+        self.assertTrue(p._walk_is_over(maze))
+        p.scratch.act_start_time = p.scratch.curr_time = T0 + datetime.timedelta(hours=3)
+        self.assertTrue(p._walk_is_over(maze))  # the same walk hours later is a new walk
+        p.scratch.act_description = "eve yürüyor"
+        p.scratch.act_start_time = p.scratch.curr_time = T0 + datetime.timedelta(hours=3, seconds=10)
+        self.assertTrue(p._walk_is_over(maze))
