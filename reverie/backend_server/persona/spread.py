@@ -26,6 +26,11 @@ WEATHER_NEWS = {
     "sisli": ("Sis çöktü", None),
     "fırtınalı": ("Fırtına çıktı", ("fear", -0.45, 0.45, "Fırtına çıktı")),
 }
+# The owner's power cut (outside.py): on -> (news text, seed as in KINDS)
+POWER_NEWS = {
+    False: ("Elektrikler kesildi", ("fear", -0.3, 0.35, "Elektrikler kesildi")),
+    True: ("Elektrikler geldi", ("relief", 0.25, 0.25, "Elektrikler geldi")),
+}
 HEARD_FACTOR = 0.7   # a feeling from hearsay is weaker than one from the sight
 
 

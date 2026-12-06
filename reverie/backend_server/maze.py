@@ -546,6 +546,21 @@ class Maze:
     def clear_blocks(self):
         for tile in list(self.__dict__.get("owner_blocks", {})):
             self.set_block(tile, False)
+        for tile in list(self.__dict__.get("owner_breaks", {})):
+            self.set_break(tile, False)
+
+    def set_break(self, tile, on):
+        """The owner knocks the map's own wall on a tile down (on: walkable, sight goes through)
+        or puts it back with the tile's own value."""
+        x, y = tile
+        breaks = self.__dict__.setdefault("owner_breaks", {})
+        if on and tile not in breaks:
+            breaks[tile] = self.collision_maze[y][x]
+            self.collision_maze[y][x] = "0"
+            self.tiles[y][x]["collision"] = False
+        elif not on and tile in breaks:
+            self.collision_maze[y][x] = breaks.pop(tile)
+            self.tiles[y][x]["collision"] = self.collision_maze[y][x] != "0"
 
     def cuts_off(self, tile):
         """Walling this tile would cut walkable tiles off from each other: its walkable

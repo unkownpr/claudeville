@@ -40,6 +40,7 @@ WARM_AFFECTION = 0.2
 RESENT_AT = 0.2          # the same line belief.relation_phrase draws for "ona kırgınsın"
 AWAY_BLOCK_H = 3         # the keep-away draw is made again every few hours
 CARRY_SHOWN = datetime.timedelta(hours=3)
+DARK_BOLD = 0.9         # negative_sensitivity under this: the dark does not frighten
 AMENDS_KEPT = datetime.timedelta(hours=3)  # after an amends line the grudge rules leave the pair be
 
 BAD_WEATHER = {"yağmurlu": "Yağmurda dışarıdasın, ıslandın.",
@@ -114,6 +115,19 @@ def seed_moved(persona, where):
     return seed(persona, f"moved@{persona.scratch.curr_time:%H%M}",
                 _item("surprise", f"Birden {where} bulundun; buraya nasıl geldiğini bilmiyorsun",
                       -0.35, 0.55))
+
+
+def seed_dark(persona):
+    """Night with no light near (outside.py decides): uneasy, by temperament. A bold resident
+    (negative_sensitivity under DARK_BOLD) is not frightened; a touchy one more."""
+    s = persona.scratch
+    if not places.active().sectors or not s.curr_time:
+        return False
+    touchy = float((getattr(s, "temperament", None) or {}).get("negative_sensitivity") or 1.0)
+    if touchy < DARK_BOLD:
+        return False
+    return seed(persona, "dark", _item("fear", "Etraf karanlık, tedirginsin", -0.25,
+                                       min(0.5, 0.25 * touchy)))
 
 
 def _sector(scratch):

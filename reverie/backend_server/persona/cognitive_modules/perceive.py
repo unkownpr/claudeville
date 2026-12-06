@@ -30,6 +30,7 @@ BASE_EVENT, IDLE, BASE_CHAT = 2, 1, 4
 PERSON, KNOWN, TOWARD_ME, MONEY, VISITOR, TOWN = 2, 1, 2, 2, 3, 1
 EXCHANGE, LONG_TALK = 1, 6  # LONG_TALK: lines from which a talk counts as long
 MONEY_WINDOW = datetime.timedelta(minutes=5)
+DARK_VISION = 2  # tiles one sees around oneself in the dark (outside.py: in_dark)
 VISITOR_NAMES = ("ziyaretci", "visitor")
 
 
@@ -128,9 +129,11 @@ def perceive(persona, maze):
     # PERCEIVE SPACE
     # We get the nearby tiles given our current tile and the persona's vision
     # radius.
-    nearby_tiles = maze.get_nearby_tiles(
-        persona.scratch.curr_tile, persona.scratch.vision_r
-    )
+    # In the dark (outside.py sets in_dark each step) one sees only DARK_VISION tiles.
+    vision_r = persona.scratch.vision_r
+    if getattr(persona.scratch, "in_dark", False):
+        vision_r = min(vision_r, DARK_VISION)
+    nearby_tiles = maze.get_nearby_tiles(persona.scratch.curr_tile, vision_r)
 
     # We then store the perceived space. Note that the s_mem of the persona is
     # in the form of a tree constructed using dictionaries.

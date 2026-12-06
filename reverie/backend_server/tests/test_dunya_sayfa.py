@@ -149,14 +149,15 @@ const out = {};
         self.assertEqual(got["pressed"], ["true", "false", "false"])
         self.assertTrue(got["block_click"])
         self.assertEqual(got["msg"], "Engel kondu.")
-        self.assertEqual(got["no_name"], [1, "Önce eşyanın adını yaz"])
-        self.assertEqual(got["nothing"], "Bu karede senin koyduğun bir şey yok")
+        self.assertEqual(got["no_name"], [1, "Önce bir eşya seç ya da adını yaz"])
+        self.assertEqual(got["nothing"], "Engel kondu.")  # a map wall: the server's own answer
         self.assertEqual(got["off"], [["false", "false", "false"], False])
         self.assertEqual(got["posts"], [
             {"type": "block", "x": 5, "y": 6, "on": True},
             {"type": "prop", "x": 9, "y": 9, "name": "çiçek saksısı"},
             {"type": "block", "x": 3, "y": 4, "on": False},
             {"type": "prop", "x": 7, "y": 8, "on": False},
+            {"type": "break", "x": 1, "y": 1, "on": True},  # nothing of the owner's: knock the wall down
             {"type": "weather", "weather": "fırtınalı", "feel": "serin"},
             {"type": "weather", "weather": None, "feel": None},
         ])

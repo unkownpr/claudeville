@@ -809,17 +809,62 @@
 			g.lineStyle(2, 0x4a3018, 1).strokeRect(x * T + 1, y * T + 1, T - 2, T - 2);
 			g.lineStyle(1, 0x4a3018, 0.8).lineBetween(x * T + 2, y * T + T / 2, x * T + T - 2, y * T + T / 2);
 		}
+		// a knocked-down wall: bare ground with rubble, so the opening reads as made, not drawn over
+		for (const [x, y] of w.breaks || []) {
+			g.fillStyle(0xc9b38a, 1).fillRect(x * T, y * T, T, T);
+			g.lineStyle(1, 0x8a7350, 0.9).strokeRect(x * T + 0.5, y * T + 0.5, T - 1, T - 1);
+			g.fillStyle(0x7d6b55, 1);
+			for (const [a, b, r] of RUBBLE) g.fillCircle(x * T + a * T, y * T + b * T, r * T);
+		}
+		// things: their icon (an emoji as Phaser text) and their name above it
 		for (const p of w.props || []) {
-			g.fillStyle(0xf2c14e, 1).fillCircle(p.x * T + T / 2, p.y * T + T / 2, T / 4);
-			g.lineStyle(2, 0x6b4f12, 1).strokeCircle(p.x * T + T / 2, p.y * T + T / 2, T / 4);
+			if (!p.walk) g.fillStyle(0x000000, 0.25).fillRect(p.x * T + 2, p.y * T + 2, T - 4, T - 4);
+			const icon = gameScene.add.text(p.x * T + T / 2, p.y * T + T / 2, String(p.icon || "📍"), {
+				fontFamily: "sans-serif", fontSize: Math.round(T * 0.7) + "px" })
+				.setOrigin(0.5, 0.5).setDepth(WORLD_DEPTH);
 			const label = gameScene.add.text(p.x * T + T / 2, p.y * T - 2, String(p.name), {
 				fontFamily: "sans-serif", fontSize: "11px", color: "#ffffff",
 				backgroundColor: "rgba(0,0,0,0.55)", padding: { x: 3, y: 1 } })
 				.setOrigin(0.5, 1).setDepth(WORLD_DEPTH);
-			worldItems.push(label);
+			worldItems.push(icon, label);
 		}
 		setSky(w.now ? w.now[0] : null, w.now ? w.now[1] : null);
+		setLights(w);
 	}
+
+	// Light at night: the night layer gets holes where a lamp or a lantern burns and over the
+	// rooms with someone awake in them (the server leaves both out in a power cut), with a faint
+	// warm glow on top. One inverted geometry mask on the night layer: cheap, no per-frame work.
+	const RUBBLE = [[0.25, 0.3, 0.09], [0.6, 0.25, 0.07], [0.45, 0.6, 0.11], [0.78, 0.7, 0.08], [0.2, 0.78, 0.06]];
+	let lightShape = null, lightGlow = null;
+	function setLights(w) {
+		if (!gameScene || !nightOverlay) return;
+		const T = tile_width;
+		if (!lightShape) {
+			lightShape = gameScene.make.graphics({ add: false });
+			const mask = lightShape.createGeometryMask();
+			mask.setInvertAlpha(true);
+			nightOverlay.setMask(mask);
+			lightGlow = gameScene.add.graphics().setDepth(NIGHT_DEPTH + 0.01);
+		}
+		lightShape.clear();
+		lightGlow.clear();
+		lightShape.fillStyle(0xffffff, 1);
+		for (const [x0, y0, x1, y1] of w.rooms || []) {
+			lightShape.fillRect(x0 * T, y0 * T, (x1 - x0 + 1) * T, (y1 - y0 + 1) * T);
+		}
+		for (const [x, y, r] of w.lights || []) {
+			const cx = x * T + T / 2, cy = y * T + T / 2, rad = (r + 0.5) * T;
+			lightShape.fillCircle(cx, cy, rad);
+			lightGlow.fillStyle(0xffd27a, 0.06).fillCircle(cx, cy, rad);
+			lightGlow.fillStyle(0xffd27a, 0.08).fillCircle(cx, cy, rad * 0.5);
+		}
+	}
+	// the glow follows the night layer (no glow by day)
+	function lightTick() {
+		if (lightGlow && nightOverlay) lightGlow.setAlpha(nightOverlay.alpha > 0.05 ? 1 : 0);
+	}
+	setInterval(lightTick, 1000);
 
 	function setSky(kind, feel) {
 		let icon = document.getElementById("weather-icon");
@@ -896,19 +941,32 @@
 	// move: a ghost copy follows the pointer and the tile under it is green (the map says yes) or
 	// red, a hint only, the server decides. A refused drop leaves the resident where they were and
 	// shows the server's message. The pointer hooks (dragPress/dragMove/dragRelease) sit in create().
+	// The owner's own walls and things drag the same way (thing: [x, y]); the server's shift moves
+	// them, or they stay. In the Dünya tab's Sakini taşı mode the cursor grabs over residents.
 	const DRAG_PX = 4;
-	let dragCand = null;  // { name, x, y }: pressed on a resident, not moved far enough yet
-	let dragNow = null;   // { name, ghost, mark, tile, ok }
+	let dragCand = null;  // { name | thing, x, y }: pressed on a resident or a thing, not moved far enough yet
+	let dragNow = null;   // { name | thing, ghost, mark, tile, ok }
+	let pressedName = null;  // the resident under the last press (outside_script's carry mode)
+	function pressedResident() { return pressedName; }
 
+	function dragWorld() { return worldKey ? JSON.parse(worldKey) : {}; }
 	function dragTileOk(name, x, y) {
 		if (x < 0 || y < 0 || (x + 1) * tile_width > mapBounds.width || (y + 1) * tile_width > mapBounds.height) return false;
-		if (blockedAt(x, y)) return false;
+		const w = dragWorld();
+		const at = t => t[0] === x && t[1] === y;
+		if (blockedAt(x, y) && !(w.breaks || []).some(at)) return false;
 		for (const n in personaTile) {
-			if (n !== name && personaTile[n][0] === x && personaTile[n][1] === y) return false;
+			if (name !== null && n !== name && personaTile[n][0] === x && personaTile[n][1] === y) return false;
+			if (name === null && personaTile[n][0] === x && personaTile[n][1] === y) return false;
 		}
-		const w = worldKey ? JSON.parse(worldKey) : {};
-		return !(w.blocks || []).some(t => t[0] === x && t[1] === y) &&
-			!(w.props || []).some(p => p.x === x && p.y === y);
+		return !(w.blocks || []).some(at) && !(w.props || []).some(p => p.x === x && p.y === y);
+	}
+	// the owner's wall or thing on a tile: { tile, prop } or null
+	function thingAt(x, y) {
+		const w = dragWorld();
+		const p = (w.props || []).find(q => q.x === x && q.y === y);
+		if (p) return { tile: [x, y], prop: p };
+		return (w.blocks || []).some(t => t[0] === x && t[1] === y) ? { tile: [x, y], prop: null } : null;
 	}
 
 	function dragMsg(text) {
@@ -930,27 +988,53 @@
 
 	function dragPress(pointer) {
 		dragCand = null;
+		pressedName = personaAtPoint(pointer.worldX, pointer.worldY);
 		if (pointer.button !== 0 || !webStarted) return;  // before the run starts nobody can be moved
-		const name = personaAtPoint(pointer.worldX, pointer.worldY);
-		if (name) dragCand = { name, x: pointer.x, y: pointer.y };
+		const name = pressedName;
+		if (name) { dragCand = { name, x: pointer.x, y: pointer.y }; return; }
+		const thing = thingAt(Math.floor(pointer.worldX / tile_width), Math.floor(pointer.worldY / tile_width));
+		if (thing) dragCand = { name: null, thing, x: pointer.x, y: pointer.y };
+	}
+
+	// Sakini taşı mode: the grab cursor over a resident
+	function dragCursor(pointer) {
+		const canvas = gameScene && gameScene.game && gameScene.game.canvas;
+		if (!canvas) return;
+		const want = window.carryMode && personaAtPoint(pointer.worldX, pointer.worldY) ? "grab" : "";
+		if (want || canvas.dataset.carryCursor) {
+			canvas.style.cursor = want;
+			canvas.dataset.carryCursor = want ? "1" : "";
+		}
 	}
 
 	// true = the drag has this pointer move (the map must not pan)
 	function dragMove(pointer) {
 		if (!dragNow) {
+			dragCursor(pointer);
 			if (!dragCand || !pointer.isDown ||
 				Math.hypot(pointer.x - dragCand.x, pointer.y - dragCand.y) < DRAG_PX) return false;
-			const s = personas[dragCand.name];
 			if (mainCamera) { mainCamera.scrollX = scrollStart.x; mainCamera.scrollY = scrollStart.y; }  // undo the pan so far
-			const ghost = gameScene.add.sprite(s.x, s.y, s.texture.key, s.frame.name)
-				.setOrigin(0.5, 1).setScale(s.scaleX, s.scaleY).setDepth(LABEL_DEPTH + 2).setAlpha(0.85);
+			let ghost;
+			if (dragCand.thing) {
+				const p = dragCand.thing.prop, T = tile_width;
+				ghost = p ? gameScene.add.text(0, 0, String(p.icon || "📍"), { fontFamily: "sans-serif", fontSize: Math.round(T * 0.8) + "px" })
+					.setOrigin(0.5, 0.5)
+					: gameScene.add.rectangle(0, 0, T - 2, T - 2, 0x7a5230, 0.9);
+				ghost.setDepth(LABEL_DEPTH + 2);
+			} else {
+				const s = personas[dragCand.name];
+				ghost = gameScene.add.sprite(s.x, s.y, s.texture.key, s.frame.name)
+					.setOrigin(0.5, 1).setScale(s.scaleX, s.scaleY).setDepth(LABEL_DEPTH + 2).setAlpha(0.85);
+				s.setAlpha(0.35);
+			}
 			const mark = gameScene.add.graphics().setDepth(LABEL_DEPTH + 1);
-			s.setAlpha(0.35);
-			dragNow = { name: dragCand.name, ghost, mark, tile: null, ok: false };
+			dragNow = { name: dragCand.name, thing: dragCand.thing || null, ghost, mark, tile: null, ok: false };
 		}
 		const x = Math.floor(pointer.worldX / tile_width), y = Math.floor(pointer.worldY / tile_width);
 		dragNow.tile = [x, y];
-		dragNow.ok = dragTileOk(dragNow.name, x, y);
+		dragNow.ok = dragNow.thing
+			? !(x === dragNow.thing.tile[0] && y === dragNow.thing.tile[1]) && dragTileOk(null, x, y)
+			: dragTileOk(dragNow.name, x, y);
 		dragNow.ghost.setPosition(pointer.worldX, pointer.worldY);
 		dragNow.mark.clear();
 		dragNow.mark.fillStyle(dragNow.ok ? 0x2ecc71 : 0xe74c3c, 0.45)
@@ -966,6 +1050,10 @@
 		if (!d) return false;
 		d.ghost.destroy();
 		d.mark.destroy();
+		if (d.thing) {
+			shiftSettle(d.thing.tile, d.tile);
+			return true;
+		}
 		personas[d.name].setAlpha(1);
 		dragSettle(d.name, d.tile[0], d.tile[1]);
 		return true;
@@ -975,6 +1063,15 @@
 		const r = await moveSend({ type: "move", name, x, y });  // outside_script
 		dragMsg(r.message);
 		if (r.ok) dragPlace(name, [x, y]);
+		return r;
+	}
+
+	// A wall or thing dropped on a tile: the map redraws from the next /feed world
+	async function shiftSettle(from, to) {
+		if (from[0] === to[0] && from[1] === to[1]) return null;
+		const r = await moveSend({ type: "shift", x: from[0], y: from[1], to_x: to[0], to_y: to[1] });
+		dragMsg(r.message);
+		return r;
 	}
 
 	// The server put the resident there: show them there at once and drop the steps already

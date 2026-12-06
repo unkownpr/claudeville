@@ -233,7 +233,8 @@ class BlockTest(WorldCase):
         desk = outside.Desk(self.dir, self.server)
         x, y = self.tile
         self.assertEqual(fresh.collision_maze[y][x], collision_block_id)
-        self.assertEqual(desk.public_world()["props"], [{"x": x + 1, "y": y + 1, "name": "çiçek saksısı"}])
+        self.assertEqual(desk.public_world()["props"], [{"x": x + 1, "y": y + 1, "name": "çiçek saksısı",
+                                                         "icon": "🪴", "walk": True, "light": 0}])
         self.assertEqual(desk.public_world()["blocks"], [[x, y]])
 
     def test_a_thing_is_seen_by_those_near_it_once(self):
@@ -244,7 +245,7 @@ class BlockTest(WorldCase):
             self.do(type="prop", x=x, y=y, name="pankart")
             self.desk.apply_pending(self.server)
         self.assertEqual([i["text"] for i in a.scratch.sightings],
-                         ["Yakında daha önce olmayan bir şey duruyor: pankart"])
+                         ["Yakında bir pankart asılı"])
         self.assertEqual(b.scratch.sightings, [])
 
 

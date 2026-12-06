@@ -13,6 +13,7 @@ resident may do.
 """
 
 from persona import almanac, places
+from persona.turkce import fold
 
 GAP_FROM = 14 * 60 + 30     # the plan-free gap starts between 14:30 ...
 GAP_TO = 16 * 60 + 30       # ... and 16:30, on the quarter hour
@@ -22,6 +23,19 @@ LUNCH_OUT = (0.75, 0.3)     # chance of eating out: work away from home / no wor
 SUNDAY_LATE_MIN = 60
 BAD_WEATHER = almanac.ROUGH
 STAY_IN = {"yağmurlu": 0.6, "karlı": 0.6, "fırtınalı": 1.0}  # chance an outing outdoors is given up
+NIGHT_FROM, NIGHT_TO = 19, 6  # dark hours, as the page's night layer
+DARK_STAY = 0.5             # chance an outing at night to an open-air place with no light is given up
+_lit = None                 # folded open-air sectors with a light burning; None: no owner's desk
+
+
+def set_lit(sectors):
+    """outside.Desk, every step: the open-air places a lamp or a lantern lights (None: off)."""
+    global _lit
+    _lit = None if sectors is None else set(sectors)
+
+
+def is_night(now) -> bool:
+    return bool(now) and (now.hour >= NIGHT_FROM or now.hour < NIGHT_TO)
 
 
 def _u(name, day, key):
@@ -67,7 +81,12 @@ def weather_keeps_in(name, now, sector, registry=None) -> str:
         return ""
     weather = almanac.weather_of(now.date(), registry.town)[0]
     chance = STAY_IN.get(weather, 0.0)
-    return weather if chance and _u(name, now.date(), f"stay-in-{now.hour}") < chance else ""
+    if chance and _u(name, now.date(), f"stay-in-{now.hour}") < chance:
+        return weather
+    if _lit is not None and is_night(now) and fold(sector) not in _lit \
+            and _u(name, now.date(), f"dark-{now.hour}") < DARK_STAY:
+        return "karanlık"  # "Hava karanlık; Arasta'ya gitmekten vazgeçiyor."
+    return ""
 
 
 def plan_line(scratch) -> str:
