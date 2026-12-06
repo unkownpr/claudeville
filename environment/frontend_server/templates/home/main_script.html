@@ -821,6 +821,52 @@
 		setSky(w.now ? w.now[0] : null, w.now ? w.now[1] : null);
 	}
 
+	// ---- the owner's body on the map (outside_script's Kasaba tab): a stranger to everyone.
+	// setVisitorBody(tile) follows /feed (null: not in town); walkVisitorBody(path) draws a walk
+	let visitorSprite = null, visitorLabel = null, visitorTween = null;
+	const visitorLabelDy = () => tile_width + 4; // tile_width is set once the map loads
+	function setVisitorBody(tile) {
+		if (!gameScene) return;
+		if (!tile) {
+			if (visitorTween) { visitorTween.stop(); visitorTween = null; }
+			if (visitorSprite) { visitorSprite.destroy(); visitorLabel.destroy(); }
+			visitorSprite = visitorLabel = null;
+			return;
+		}
+		const [x, y] = tileFeet(tile);
+		if (!visitorSprite) {
+			visitorSprite = gameScene.add.sprite(x, y, "atlas", MISA_IDLE.d).setOrigin(0.5, 1).setDepth(PERSONA_DEPTH);
+			visitorLabel = gameScene.add.text(x, y - visitorLabelDy(), "Sen", {
+				fontFamily: "sans-serif", fontSize: "12px", color: "#ffffff",
+				backgroundColor: "rgba(30,90,170,0.9)", padding: { x: 4, y: 1 } })
+				.setOrigin(0.5, 1).setDepth(LABEL_DEPTH);
+			visitorSprite.tile = tile.slice();
+			return;
+		}
+		if (visitorTween) return;  // a walk is being drawn; the next poll catches up
+		if (visitorSprite.tile && visitorSprite.tile[0] === tile[0] && visitorSprite.tile[1] === tile[1]) return;
+		visitorSprite.tile = tile.slice();
+		visitorSprite.setPosition(x, y);
+		visitorLabel.setPosition(x, y - visitorLabelDy());
+	}
+	function walkVisitorBody(path) {
+		if (!gameScene || !visitorSprite || !Array.isArray(path) || !path.length) return;
+		if (visitorTween) visitorTween.stop();
+		const steps = path.length > 1 ? path.slice(1) : path;
+		const per = Math.max(30, Math.min(140, 3000 / steps.length));  // a long walk is drawn faster
+		visitorSprite.tile = path[path.length - 1].slice();
+		let i = 0;
+		const next = () => {
+			if (i >= steps.length || !visitorSprite) { visitorTween = null; return; }
+			const [x, y] = tileFeet(steps[i++]);
+			visitorTween = gameScene.tweens.add({ targets: visitorSprite, x, y, duration: per,
+				onUpdate: () => visitorLabel && visitorLabel.setPosition(visitorSprite.x, visitorSprite.y - visitorLabelDy()),
+				onComplete: next });
+		};
+		next();
+	}
+	// ---- end the owner's body
+
 	function setSky(kind, feel) {
 		let icon = document.getElementById("weather-icon");
 		const bar = document.querySelector("#control-bar .time-display");

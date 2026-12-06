@@ -32,11 +32,12 @@ TR_LETTERS = re.compile("[şıçğöüŞİÇĞÖÜ]")
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 # Digest of every file under each tree (relative path + bytes), taken before WP12 wrote anything
+# the_ville sets the start panel offers carry soul_parts (persona/soul.py, 2026-12-06)
 THE_VILLE_TREES = {
-    "storage/base/the_ville_n10": "f30b5390a01ce54d81811b8e69a35f29516fe0591cf9a406a659923b24437037",
+    "storage/base/the_ville_n10": "313a30b1b537d300100d527a588b34d8dc898428bc8696046bc9f11a4ee70f16",
     "storage/base/the_ville_n25": "1e8928c67840628c80e33eadfc4d2b6cd5010da136a5a68391d7086257cff3ce",
     "storage/base/the_ville_isabella_maria_klaus":
-        "52ff3043e75046281515ec0f42b2840f8c6db8b18918a3f5fec6a5ebe38d5d8a",
+        "1334e222abafe644f4686f5cc4f935552feb67e44a7c74e952abc973b1e13ed3",
     "static_dirs/assets/the_ville": "a2bc027009f672b223f3063da34b44520299188a7248461cd58fe967a4fe850f",
 }
 # The 25 sprite sheets that existed before WP12 (name + bytes)

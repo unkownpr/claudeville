@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
-from persona import belief, diary, emotions, needs, recall, stance
+from persona import belief, diary, emotions, needs, recall, soul, stance
 from persona.turkce import is_idle
 
 RULES_MAX_CHARS = 3000
@@ -36,7 +36,7 @@ _KIND_RULES = {
 - Yeni bir eylemde "continuing": false ve "action" yaz. "description" üçüncü tekil kişiyle, şimdiki zamanda olur ("kahvaltı yapıyor"); asla "ben" deme.
 - Yalnızca yakındaki biriyle konuşacaksan "social" yaz ("wants_to_talk": true, "target", "conversation_line"); bir söze karşılığını "stance" ile ver: kabul, ertele, hayır, şaka ya da soğuk, ruh haline ve aranızdaki duruma göre.
 - Aklından önemli bir şey geçtiyse "thoughts"a tek kısa cümle yaz.
-- Karşındaki ziyaretçiye "visitor_reply" alanıyla, en çok iki cümleyle cevap ver; ona "social" ile konuşma. Ziyaretçi yoksa bu alanı yazma.
+- "SANA SÖYLENEN" bölümüne "visitor_reply" alanıyla, en çok iki cümleyle karşılık ver; "social" ile değil. O bölüm yoksa bu alanı yazma.
 - Biçim örneği: {"continuing":false,"action":{"description":"tezgâhı siliyor","duration_minutes":10,"location":{"sector":"<listedeki yer>","arena":"<oda>","object":"<eşya>"},"emoji":"🧽"},"thoughts":[{"content":"Bugün işler yavaş."}]}
 
 GERÇEKLİK KISITLARI (her adımda geçerli)
@@ -109,6 +109,9 @@ def identity_block(persona) -> str:
     voice = voice_line(sc)
     if voice:
         lines.append(voice)
+    temper = soul.core_line(sc)
+    if temper:
+        lines.append(temper)
     return "\n".join(lines)
 
 

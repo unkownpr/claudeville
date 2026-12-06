@@ -99,9 +99,9 @@ class PanelTest(unittest.TestCase):
         self.assertRegex(html, r'<select id="outside-action" hidden')
         tabs = re.findall(r'<button type="button" class="sc-tab" role="tab" data-for="(\w+)" data-tab="(\w+)"[^>]*>([^<]+)</button>', html)
         self.assertEqual(tabs, [
-            ("person", "say", "Konuş"), ("person", "give", "Ver"), ("person", "diary", "Günlük"),
-            ("person", "rel", "İlişkiler"),
-            ("visitor", "order", "Sipariş"), ("visitor", "event", "Olay"),
+            ("person", "say", "Konuş"), ("person", "phone", "Mesaj"), ("person", "give", "Ver"),
+            ("person", "diary", "Günlük"), ("person", "rel", "İlişkiler"),
+            ("visitor", "body", "Kasaba"), ("visitor", "order", "Sipariş"), ("visitor", "event", "Olay"),
             ("visitor", "world", "Dünya"), ("visitor", "feed", "Akış"),
         ])
         self.assertNotIn('data-tab="event_cancel"', html)  # cancel = button in the open-events list

@@ -3176,7 +3176,7 @@ class Persona:
         """One thought node for a visitor line the resident did not answer (the answer was
         given up, or the visitor left): the resident remembers having been spoken to."""
         now = self.scratch.curr_time
-        text = f"Bir ziyaretçi bana bir şey söyledi, ona cevap veremedim: \"{line[:80]}\""
+        text = visitor.unanswered_text(self.scratch, line)
         self.a_mem.add_thought(now, now + datetime.timedelta(days=30), self.scratch.name,
                                "thought", text[:50], text, {"thought", "visitor"}, 3, text, None)
 

@@ -72,7 +72,7 @@ class GiveTest(ActionsBase):
         reply = self.run_cmd({"type": "give", "name": "Bora", "amount": 40})
         self.assertTrue(reply[0])
         self.assertEqual((self.B.scratch.money, self.desk.visitor["money"]), (140, 960))
-        self.assertEqual(self.B.a_mem.thoughts, ["Bir ziyaretçi bana 40 TL verdi"])
+        self.assertEqual(self.B.a_mem.thoughts, ["Tanımadığım biri bana 40 TL verdi"])
         item = self.feed("give")[0]
         self.assertEqual((item["name"], item["amount"]), ("Bora", 40))
 

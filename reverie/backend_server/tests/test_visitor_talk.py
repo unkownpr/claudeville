@@ -1,6 +1,6 @@
 """WP08: the visitor's talk. The answer comes only from the step JSON's top-level
 visitor_reply (never from social.conversation_line), the visitor block is the last block of
-the step prompt (<= 1200 chars), an unusable answer puts the line back twice then gives
+the step prompt (<= visitor.MAX_BLOCK chars), an unusable answer puts the line back twice then gives
 "(cevap vermedi)", a failed call spends no try, town news is in the prompt and a due town
 wake asks the model. FakeLLM only; no real calls."""
 
@@ -120,8 +120,8 @@ class BlockTest(unittest.TestCase):
 
     def test_block_is_capped_and_turkish(self):
         text = visitor.block(self.scratch())
-        self.assertLessEqual(len(text), 1200)
-        self.assertIn("ZİYARETÇİ", text)
+        self.assertLessEqual(len(text), visitor.MAX_BLOCK)
+        self.assertIn(visitor.MARK, text)
         self.assertIn(VISITOR[1], text)
         self.assertIn("visitor_reply", text)
 
@@ -143,7 +143,7 @@ class BlockTest(unittest.TestCase):
                 prompt = cs.build_step_prompt(p, [], [], {"S": {"A": ["o"]}})
             cs._persona_usage.pop(NAME, None)
             head = prompt.rfind("\n=== ")
-            self.assertTrue(prompt[head:].startswith("\n=== ZİYARETÇİ ==="), tight)
+            self.assertTrue(prompt[head:].startswith("\n" + visitor.MARK), tight)
             self.assertTrue(prompt.rstrip().endswith("Respond with JSON only."))
 
 

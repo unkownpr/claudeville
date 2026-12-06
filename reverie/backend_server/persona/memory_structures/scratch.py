@@ -174,6 +174,9 @@ class Scratch:
 
         # Free-text inner life: desires, fears, secrets, inner voice.
         self.soul = None
+        # The soul in parts (persona/soul.py): past, values, fears, ... and the temper toward
+        # the unknown; code picks at most two parts per step prompt.
+        self.soul_parts = {}
         self.goals = []  # long-term goals from the town file (persona/goals.py)
         # Example lines of how the resident talks (tone only), from the town file.
         self.voice = None
@@ -193,6 +196,14 @@ class Scratch:
         self.player_reply = None
         self.player_talk = []  # last visitor exchange lines [speaker, text]
         self.player_tries = 0  # times a waiting visitor line was put back
+        # How the waiting lines reach the resident (persona/visitor.py CHANNELS), what the
+        # resident learned of the owner, and the phone messages not read yet (outside.py)
+        self.player_channel = None
+        self.player_reply_channel = None
+        self.phone_inbox = []
+        self.visitor_name = None
+        self.visitor_name_from = None
+        self.voice_count = 0
 
         if os.path.exists(f_saved):
             # If we have a bootstrap file, load that here.
@@ -251,6 +262,7 @@ class Scratch:
 
             self.needs = scratch_load.get("needs", self.needs)
             self.soul = scratch_load.get("soul")
+            self.soul_parts = scratch_load.get("soul_parts") or {}
             self.goals = scratch_load.get("goals", [])
             self.voice = scratch_load.get("voice")
             self.temperament = scratch_load.get("temperament", {})
@@ -337,6 +349,8 @@ class Scratch:
 
         scratch["needs"] = self.needs
         scratch["soul"] = self.soul
+        if self.soul_parts:
+            scratch["soul_parts"] = self.soul_parts
         if self.goals:
             scratch["goals"] = self.goals
         if self.voice:

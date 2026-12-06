@@ -260,6 +260,8 @@ def _scratch(person, extra, src, members=(), base=""):
     )
     if person.get("voice"):  # tone examples; absent in older town files
         s["voice"] = person["voice"]
+    if person.get("soul_parts"):  # the soul in parts (persona/soul.py)
+        s["soul_parts"] = person["soul_parts"]
     # long-term goals; one about a person outside a smaller set could never be reached there
     # (a money goal may carry `targets`: {set: amount}, for a set whose town earns less or more)
     kept = []

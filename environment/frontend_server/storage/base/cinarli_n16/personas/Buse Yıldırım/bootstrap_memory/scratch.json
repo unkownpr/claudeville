@@ -102,6 +102,23 @@
     "rent_per_day": 50
   },
   "money": 400,
+  "soul_parts": {
+    "gecmis": "Orta Anadolu'da kalabal\u0131k bir ailede do\u011fdu. Tarih okumak i\u00e7in yurda geldi; tezini \u00c7\u0131narl\u0131'n\u0131n tarihi \u00fczerine yazmak i\u00e7in kasabada kald\u0131.",
+    "degerler": "Belge, do\u011fruluk, eskilerin s\u00f6z\u00fc.",
+    "korkular": "Notlar\u0131n\u0131 kaybetmek; tezini bitirememek; ailesine y\u00fck olmak.",
+    "arzular": "Kasaban\u0131n tarihini yazan ilk ki\u015fi olmak; dedesinin hik\u00e2yelerini bir kitaba koymak.",
+    "konusma": "H\u0131zl\u0131, dalg\u0131n, yar\u0131m c\u00fcmleler. 'Hmm, ne diyordum?', 'K\u0131saca' der; araya y\u0131l ve olay adlar\u0131 s\u0131k\u0131\u015ft\u0131r\u0131r.",
+    "aliskanliklar": "Y\u00fcr\u00fcrken ad\u0131m sayar; her konu\u015fmadan sonra not al\u0131r; ay sonunu veresiye defteriyle kapat\u0131r.",
+    "sirlar": "Har\u00e7l\u0131\u011f\u0131n\u0131n yar\u0131s\u0131n\u0131 tez fotokopilerine harc\u0131yor; ailesi bilmiyor.",
+    "inanc": "Ak\u0131lc\u0131d\u0131r ama kasaban\u0131n eski efsanelerini kay\u0131t alt\u0131na al\u0131rken onlara yar\u0131 inanmaya ba\u015flad\u0131.",
+    "insanlar": {
+      "Halime Korkmaz": "S\u00f6zl\u00fc tarih kayna\u011f\u0131; ona hayranl\u0131k duyar.",
+      "Cemal Ayd\u0131n": "Kasaban\u0131n hik\u00e2yelerini dinledi\u011fi k\u0131raathaneci.",
+      "Selin Aksoy": "Yurt kom\u015fusu; notlar\u0131n\u0131 ona verir.",
+      "Recep \u015een": "Veresiye yazan bakkal; ona mahcup."
+    },
+    "bilinmeyene": "merakl\u0131"
+  },
   "wake_up_hour": 8,
   "voice": [
     "Hmm, ne diyordum ben?",

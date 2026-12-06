@@ -105,7 +105,7 @@ class FrameTest(Town):
         line = local_prompt._old_line(self.p[A], type("N", (), {
             "description": "Cemal hırsızmış", "source": "Ziyaretçi", "certainty": 0.4,
             "created": None, "type": "thought", "filling": []})())
-        self.assertIn("Ziyaretçi'den duydun", line)
+        self.assertIn("Tanımadığın birinden duydun", line)
         self.assertTrue(line.index("duydun") < line.index("Cemal hırsızmış"))
 
 
@@ -353,7 +353,7 @@ class StartMemoryLabelTest(Town):
         out = cs._get_recent_memories(self.p[A])
         stamp = now.strftime("%H:%M")
         self.assertIn(f"  [{stamp}] {local_prompt._heard(node)}{text}", out)
-        self.assertIn("Ziyaretçi'den duydun", out)
+        self.assertIn("Tanımadığın birinden duydun", out)
         self.assertIn(f"  [{stamp}] {own}", out)  # source empty: the old form
 
 

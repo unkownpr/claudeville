@@ -1,6 +1,6 @@
 <!-- The one card (bottom right, above the strip). Two modes, never both:
-     person  = the selected resident: Konuş / Ver / Günlük / İlişkiler
-     visitor = the owner's own actions: Sipariş / Olay / Dünya / Akış
+     person  = the selected resident: Konuş / Mesaj / Ver / Günlük / İlişkiler
+     visitor = the owner's own actions: Kasaba / Sipariş / Olay / Dünya / Akış
      The tabs Konuş, Ver, Sipariş, Olay drive the hidden #outside-action select (it keeps the
      values the page posts). Styles: style.css (.side-card). Script: outside_script.html. -->
 <div id="side-card" class="ui-overlay side-card" data-mode="" role="region" aria-label="Kart">
@@ -29,9 +29,11 @@
   </div>
   <div id="card-tabs" class="sc-tabs" role="tablist" aria-label="Eylem">
     <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="say" aria-selected="false" tabindex="-1">Konuş</button>
+    <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="phone" aria-selected="false" tabindex="-1">Mesaj</button>
     <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="give" aria-selected="false" tabindex="-1">Ver</button>
     <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="diary" aria-selected="false" tabindex="-1">Günlük</button>
     <button type="button" class="sc-tab" role="tab" data-for="person" data-tab="rel" aria-selected="false" tabindex="-1">İlişkiler</button>
+    <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="body" aria-selected="false" tabindex="-1">Kasaba</button>
     <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="order" aria-selected="false" tabindex="-1">Sipariş</button>
     <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="event" aria-selected="false" tabindex="-1">Olay</button>
     <button type="button" class="sc-tab" role="tab" data-for="visitor" data-tab="world" aria-selected="false" tabindex="-1">Dünya</button>
@@ -39,6 +41,7 @@
   </div>
   <div class="sc-body">
     <form id="outside-form" class="sc-pane" data-action="say">
+      <div id="say-mode" class="pp-note" role="status"></div>
       <div id="talk-log" class="sc-talk" aria-live="polite"></div>
       <select id="outside-action" hidden tabindex="-1" aria-hidden="true">
         <option value="say">Konuş</option>
@@ -114,6 +117,24 @@
       <div id="outside-error" role="alert"></div>
       <div id="outside-events" class="pp-events"></div>
     </form>
+    <!-- Mesaj: the owner's phone messages to the selected resident (an unknown number to them) -->
+    <div id="pane-phone" class="sc-pane" hidden>
+      <div class="pp-note">Bilinmeyen bir numaradan yazıyorsun; seni tanımıyor.</div>
+      <div id="phone-log" class="sc-talk" aria-live="polite"></div>
+      <div class="pp-field">
+        <label class="pp-label" for="phone-text">Mesaj</label>
+        <input id="phone-text" maxlength="200" placeholder="Ne yazmak istersin?" autocomplete="off">
+      </div>
+      <button id="phone-send" type="button" class="pp-btn primary">Mesaj at</button>
+      <div id="phone-msg" class="pp-note" role="status"></div>
+    </div>
+    <!-- Kasaba: the owner's own body on the map; residents see a stranger -->
+    <div id="pane-body" class="sc-pane" hidden>
+      <button id="body-toggle" type="button" class="pp-btn primary">Kasabaya gir</button>
+      <div id="body-state" class="pp-note" role="status"></div>
+      <div class="pp-hint">Kasabadayken haritaya tıkla: oraya yürürsün. Ok tuşları bir kare yürütür; duvardan geçilmez.</div>
+      <div id="body-msg" class="pp-note" role="status"></div>
+    </div>
     <div id="pane-rel" class="sc-pane" hidden>
       <div id="rel-list" class="sc-rels"></div>
       <div id="rel-empty" class="pp-note pp-empty">Henüz kimseyle arası belli değil</div>

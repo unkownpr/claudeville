@@ -103,6 +103,22 @@
     "rent_per_day": 100
   },
   "money": 450,
+  "soul_parts": {
+    "gecmis": "\u00c7\u0131narl\u0131'da do\u011fdu; annesiyle pazarda sebze satarak b\u00fcy\u00fcd\u00fc. Babas\u0131 in\u015faatlarda \u00e7al\u0131\u015fmak i\u00e7in uzakta. Liseyi bitirince G\u00fcl Lokanta'da i\u015fe girdi.",
+    "degerler": "Ba\u011f\u0131ms\u0131zl\u0131k, adalet, ailesine y\u00fck olmamak.",
+    "korkular": "Kasabada s\u0131k\u0131\u015f\u0131p kalmak; annesinin hastal\u0131\u011f\u0131n\u0131n a\u011f\u0131rla\u015fmas\u0131; s\u0131navda ba\u015far\u0131s\u0131z olmak.",
+    "arzular": "\u015eehirde hukuk okumak, avukat olarak kasabaya d\u00f6nmek.",
+    "konusma": "H\u0131zl\u0131, ne\u015feli, \u00fcnlemli. 'Olur olur!', 'Tamam tamam' der; konuyu \u00e7abuk de\u011fi\u015ftirir.",
+    "aliskanliklar": "Sipari\u015fleri akl\u0131nda tutar ama yine de k\u00e2\u011f\u0131t ta\u015f\u0131r; mola verince Selin'e mesaj atar.",
+    "sirlar": "S\u0131nav \u00fccretini biriktirdi\u011fini ailesinden gizliyor.",
+    "inanc": "Fala yar\u0131 \u015faka bakar, bur\u00e7 okur; ciddi bir \u015fey olunca annesinin duas\u0131na s\u0131\u011f\u0131n\u0131r.",
+    "insanlar": {
+      "Selin Aksoy": "En yak\u0131n arkada\u015f\u0131; dertlerini ona a\u00e7ar.",
+      "Fatma Arslan": "Patronu; sert ama adil bulur.",
+      "Nermin \u015eahin": "Annesinin ila\u00e7lar\u0131na indirim yapan eczac\u0131; ona minnettard\u0131r."
+    },
+    "bilinmeyene": "merakl\u0131"
+  },
   "wake_up_hour": 8,
   "voice": [
     "Olur olur, hemen!",

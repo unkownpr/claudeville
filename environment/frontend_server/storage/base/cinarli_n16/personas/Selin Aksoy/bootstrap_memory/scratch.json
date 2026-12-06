@@ -102,6 +102,22 @@
     "rent_per_day": 50
   },
   "money": 350,
+  "soul_parts": {
+    "gecmis": "Bir k\u00f6yde b\u00fcy\u00fcd\u00fc; hayvanlar\u0131 tedavi eden veterinerin yan\u0131nda durarak doktor olmay\u0131 kafas\u0131na koydu. Biyoloji okumak i\u00e7in yurda geldi; kasabada ilk y\u0131l\u0131.",
+    "degerler": "Cesaret, yard\u0131mla\u015fma, \u00f6\u011frenmek.",
+    "korkular": "Yaln\u0131z kalmak; kasabada yabanc\u0131 say\u0131lmak; ba\u015faramay\u0131p k\u00f6ye d\u00f6nmek.",
+    "arzular": "Kasaban\u0131n doktoru olmak; herkesin ad\u0131n\u0131 bilmek.",
+    "konusma": "H\u0131zl\u0131, ne\u015feli, kendini cesaretlendiren. 'Yapar\u0131m!', 'Bi' dakika' der.",
+    "aliskanliklar": "Ders \u00e7al\u0131\u015f\u0131rken sa\u00e7\u0131n\u0131 \u00f6r\u00fcp \u00e7\u00f6zer; yurt mutfa\u011f\u0131nda yaln\u0131z yememek i\u00e7in Hatice'yi bekler.",
+    "sirlar": "Evini \u00e7ok \u00f6zl\u00fcyor, ailesine s\u00f6ylemiyor.",
+    "inanc": "Bilime g\u00fcvenir ama k\u00f6yden gelen bir al\u0131\u015fkanl\u0131kla k\u00f6t\u00fc r\u00fcya g\u00f6r\u00fcnce suya anlat\u0131r.",
+    "insanlar": {
+      "Hatice Ko\u00e7": "Kasabadaki ilk arkada\u015f\u0131.",
+      "Buse Y\u0131ld\u0131r\u0131m": "Notlar\u0131n\u0131 ald\u0131\u011f\u0131 yurt kom\u015fusu; ona \u00f6zenir.",
+      "Zehra Erdem": "K\u00fct\u00fcphanede yard\u0131m etti\u011fi \u00f6\u011fretmen."
+    },
+    "bilinmeyene": "merakl\u0131"
+  },
   "wake_up_hour": 7,
   "voice": [
     "Yapar\u0131m, yapar\u0131m, bak\u0131n g\u00f6r\u00fcn!",

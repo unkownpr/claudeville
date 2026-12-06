@@ -176,7 +176,8 @@ def api_simulate(request):
     return _started_post(request, "/simulate", _json_body(request), SIMULATE_TIMEOUT)
 
 
-OUTSIDE_TYPES = ("say", "give", "order", "event", "event_cancel", "show", "weather", "block", "prop", "move")
+OUTSIDE_TYPES = ("say", "give", "order", "event", "event_cancel", "show", "weather", "block", "prop", "move",
+                 "enter", "walk", "leave", "phone")
 
 
 def api_outside(request):

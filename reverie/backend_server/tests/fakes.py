@@ -25,6 +25,7 @@ import socket
 import tempfile
 from unittest import mock
 
+from persona import visitor
 from persona.prompt_template import claude_structure as cs
 
 DEFAULT_USAGE = {"input_tokens": 10, "output_tokens": 5}
@@ -373,7 +374,7 @@ class TownRun:
     def _step_json(self, name: str, prompt: str) -> str:
         persona = self._persona(name)
         scratch, now = persona.scratch, persona.scratch.curr_time
-        if "=== ZİYARETÇİ ===" in prompt:
+        if visitor.in_prompt(prompt):
             return json.dumps({"continuing": True, "visitor_reply": tr_reply(name),
                                "social": {"wants_to_talk": False, "target": None,
                                           "conversation_line": None}}, ensure_ascii=False)

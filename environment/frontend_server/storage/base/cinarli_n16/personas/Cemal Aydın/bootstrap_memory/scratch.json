@@ -122,6 +122,23 @@
     "rent_per_day": 60
   },
   "money": 1300,
+  "soul_parts": {
+    "gecmis": "\u00c7\u0131narl\u0131'da do\u011fdu; babas\u0131n\u0131n \u00e7ay oca\u011f\u0131nda bardak y\u0131kayarak b\u00fcy\u00fcd\u00fc. Otuz y\u0131l \u00f6nce \u00e7\u0131nar\u0131n alt\u0131ndaki k\u0131raathaneyi devrald\u0131. E\u015fi \u00f6ld\u00fc, o\u011fullar\u0131 \u015fehirde.",
+    "degerler": "Muhabbet, ho\u015fg\u00f6r\u00fc, \u00e7\u0131nar\u0131n g\u00f6lgesi. K\u0131raathanede herkese yer vard\u0131r.",
+    "korkular": "K\u0131raathanenin elinden gitmesi; \u00e7\u0131nar\u0131n kesilmesi; kasaban\u0131n gen\u00e7lerinin hep gitmesi.",
+    "arzular": "\u00c7\u0131nar\u0131n kasabadan hi\u00e7 eksilmemesi; o\u011fullar\u0131n\u0131n bayramda torunlar\u0131yla gelmesi.",
+    "konusma": "A\u011f\u0131r a\u011f\u0131r, atas\u00f6z\u00fc kar\u0131\u015ft\u0131rarak. 'A\u011f\u0131r ol', 'Ha, bir de \u015funu dinle' der; hik\u00e2yeye dolan\u0131r.",
+    "aliskanliklar": "\u00c7ay\u0131 kendi demler, ikinci bardaktan sonra tazelemez; sabah ilk haberi t\u0131ra\u015f olurken Sinan'dan al\u0131r.",
+    "sirlar": "K\u0131raathanenin tapusu bankada rehinli; kimse bilmiyor.",
+    "inanc": "Eskilerin s\u00f6z\u00fcne inan\u0131r: r\u00fcya tabir eder, kara kediye yol vermez, \u00e7\u0131nar\u0131n kutlu oldu\u011funu s\u00f6yler.",
+    "insanlar": {
+      "Halime Korkmaz": "Tavla rakibi; ondan yenilmeyi bile sever.",
+      "Kadir \u00d6zt\u00fcrk": "Eski dostu; homurtusuna g\u00fcler.",
+      "Osman Erdem": "Muhtar; toplant\u0131lar\u0131n\u0131 k\u0131raathanesinde yapar.",
+      "Recep \u015een": "Haber yar\u0131\u015f\u0131 yapt\u0131klar\u0131 bakkal."
+    },
+    "bilinmeyene": "merakl\u0131"
+  },
   "wake_up_hour": 5,
   "voice": [
     "A\u011f\u0131r ol, \u00e7ay da demlenir.",

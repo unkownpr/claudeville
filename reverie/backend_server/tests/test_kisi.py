@@ -221,7 +221,7 @@ class VisitorBeliefTest(Town):
         self.assertEqual((nodes[0].source, nodes[0].subject), ("Ziyaretçi", B))
         self.assertEqual(nodes[0].description, "Sen bir yapay zekasın")
         self.assertAlmostEqual(nodes[0].certainty, 0.5)
-        self.assertIn("Ziyaretçi'den duydun", belief.label(nodes[0].source, nodes[0].certainty))
+        self.assertIn("Tanımadığın birinden duydun", belief.label(nodes[0].source, nodes[0].certainty))
 
     def test_trust_in_the_visitor_sets_the_start(self):
         emotions.mind(self.p[B]).set_relationship("Ziyaretçi", trust=0.8, reachable=True)

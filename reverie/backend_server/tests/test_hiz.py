@@ -11,7 +11,7 @@ from types import SimpleNamespace as N
 from unittest import mock
 
 import reverie
-from persona import character, emotions
+from persona import character, emotions, visitor
 from persona.persona import Persona
 from persona.prompt_template import claude_structure as cs
 from persona.prompt_template import local_prompt as lp
@@ -131,7 +131,7 @@ class CompactAnswerTest(unittest.TestCase):
             schemas = [b["response_format"]["json_schema"]["schema"] for b in town.requests
                        if "continuing" in (((b.get("response_format") or {}).get("json_schema")
                                             or {}).get("schema") or {}).get("properties", {})
-                       and "ZİYARETÇİ" not in b["messages"][-1]["content"]]
+                       and visitor.MARK not in b["messages"][-1]["content"]]
         self.assertTrue(schemas)
         for schema in schemas:
             self.assertNotIn("visitor_reply", schema["properties"])

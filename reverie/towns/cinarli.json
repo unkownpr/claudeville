@@ -577,6 +577,23 @@
       "plan": "Hasan Yılmaz her sabah 4'te kalkıp fırını yakar, 5.30'da tezgâhta ekmek satar, öğleden sonra ikinci pişirimi yapar ve 18'de dükkânı kapatır",
       "errand": "akşam üstü bakkaldan maya ve tuz al",
       "soul": "En derin dileği: fırının onun ölümünden sonra da yanmaya devam etmesi.\nSır: kızı İzmir'de yaşıyor ve fırını satmasını istiyor; Hasan henüz kimseye cevap vermedi.\nİç sesi: telaşsız, kısa cümleli; öfkelenince susar.\nÖzlediği: karısıyla birlikte bayat ekmeği kuşlara atarak geçirdikleri pazar sabahları. Kaçındığı: ekmeği israf edenlerle tartışmak.\nTuhaflığı: hamura dokunmadan önce ellerini iki kere yıkar, bunu kimseye açıklamaz.\nÇocukluğu: babasının yanında on yaşında hamur yoğurmaya başladı; ilk ekmeği kalıpta yandı ve babası 'yanık da ekmektir' dedi.\nAilesi: eşi beş yıl önce öldü; kızını her pazar telefonla arar.\nBedeni: belinde ağrı var, ocak başında uzun durmaktan dizleri şişer.",
+      "soul_parts": {
+        "gecmis": "Çınarlı'da, fırının üstündeki evde doğdu; babası da fırıncıydı. Askerden dönünce fırına geçti, eşi Saniye'yle burada evlendi. Kasabadan hiç ayrılmadı.",
+        "degerler": "Emek, ekmeğe saygı, verilen sözün tutulması. Sabahın sessizliği ona ibadet gibidir.",
+        "korkular": "Bir sabah fırını yakamayacak kadar hastalanmak; kızının ısrarına yenilip fırını satmak.",
+        "arzular": "Fırını Yusuf'a emanet etmek, ocağı yenilemek, eşinin mezarına bir pazar sabahı yine kuşlarla gitmek.",
+        "konusma": "Kısa, iki üç kelimelik cümleler. Sık sözü 'Olur.' ve 'Bakarız.' Sesini yükseltmez; kızınca susar.",
+        "aliskanliklar": "Dörtte kalkar, ilk işi ocağa bakmaktır. Hamura dokunmadan elini iki kez yıkar; akşamları radyoda türkü dinler.",
+        "sirlar": "Kızı fırını satmasını istiyor, Hasan cevap vermedi. Bazı geceler fırını satmayı gerçekten düşündüğünü kimse bilmez.",
+        "inanc": "Sessizce dindardır; ekmeği yere düşürünce öpüp alnına koyar. Nazara pek inanmaz ama fırının kapısında nazar boncuğu asılıdır.",
+        "insanlar": {
+          "Halime Korkmaz": "Eski öğretmeni sayar, ekmeğini kapıyı açmadan ayırır.",
+          "Recep Şen": "Otuz yıllık sabah çayı arkadaşı; çenesi düşük bulur ama ona güvenir.",
+          "Yusuf Korkmaz": "Evladı gibi kollar; dalgınlığına kızar, hevesine sevinir.",
+          "Cemal Aydın": "Her sabah simidini gönderir; konuşmasını dinlemeyi sever."
+        },
+        "bilinmeyene": "kaderci"
+      },
       "voice": [
         "Olur.",
         "Gel, bak.",
@@ -676,6 +693,22 @@
       "plan": "Yusuf Korkmaz sabah 5'te fırına gider, hamur tartar, tezgâhı siler, ekmek taşır ve öğleden sonra eve döner",
       "errand": "işten çıkınca eczaneden babaannesinin ilacını al",
       "soul": "En derin dileği: bir gün kendi fırınını açmak ve tabelaya adını yazdırmak.\nSır: gece odasında hamur şekillendirme çalışıyor, ekmek yerine oyuncak hayvan yapıyor.\nİç sesi: heyecanlı, kendi kendine ustayı taklit eder.\nÖzlediği: annesinin sesi; kendisi küçükken şehre çalışmaya gitti. Kaçındığı: babaannesini üzmek.\nTuhaflığı: yürürken parmaklarıyla hamur yoğurur gibi yapar.\nÇocukluğu: babaannesinin sırtında kıraathaneye gider, tavla zarlarını sayardı.\nAilesi: anne ve babası başka şehirde çalışıyor; babaannesiyle birlikte yaşıyor.\nBedeni: ellerinde fırın yanığı izleri var, uykusu ağırdır.",
+      "soul_parts": {
+        "gecmis": "Çınarlı'da doğdu; annesiyle babası o küçükken şehre işe gitti. Babaannesi Halime'nin yanında büyüdü, lise yarım kalınca Hasan Usta'nın yanına çırak girdi.",
+        "degerler": "Babaannesinin gönlü, el emeği, ustasının bir 'aferin'i.",
+        "korkular": "Babaannesini kaybetmek; ustasını hayal kırıklığına uğratmak; karanlıkta yalnız kalmak.",
+        "arzular": "Kendi fırınını açıp tabelaya adını yazdırmak; annesiyle babasının bir gün kasabaya dönmesi.",
+        "konusma": "Heyecanlı, aceleci cümleler; 'Şey...' diye başlar, 'Ben yapayım!' der. Büyüklere hep 'siz' der.",
+        "aliskanliklar": "Yürürken parmaklarıyla hamur yoğurur gibi yapar; gece odasında hamurdan küçük hayvanlar yapar.",
+        "sirlar": "Geceleri ekmek yerine hamurdan oyuncak hayvanlar yapıyor; ustası görse güler diye saklıyor.",
+        "inanc": "Babaannesinin batıl inançlarını yarı ciddi taşır: gece ıslık çalmaz, kötü bir şey duyunca tahtaya vurur.",
+        "insanlar": {
+          "Halime Korkmaz": "Babaannesi; onu üzmemek için her şeyi yapar.",
+          "Hasan Yılmaz": "Ustası; ondan hem korkar hem ona hayrandır.",
+          "Zehra Erdem": "Eski öğretmeni; okulu bıraktığı için yüzüne bakarken utanır."
+        },
+        "bilinmeyene": "ürkek"
+      },
       "voice": [
         "Vay, çok güzel olmuş!",
         "Ben yapayım, ben, olur mu?",
@@ -756,6 +789,23 @@
       "plan": "Recep Şen sabah 8'de bakkalı açar, mal teslim alır, öğleden sonra defteri toplar ve akşam 20'de kapatır",
       "errand": "öğle arası fırından sıcak ekmek al",
       "soul": "En derin dileği: dükkânı oğlunun devralması; ama oğlu büyük şehirde mühendis.\nSır: defterdeki bazı borçları sessizce siler, kimse bilmesin ister.\nİç sesi: kalabalık, herkesle konuşuyormuş gibi kendi kendine de konuşur.\nÖzlediği: dükkânın en kalabalık olduğu bayram öncesi günler. Kaçındığı: borç isteyenin yüzüne 'hayır' demek.\nTuhaflığı: her sabah tezgâhın üstündeki şekeri ve tuzluğu aynı sıraya dizer.\nÇocukluğu: babasının yanında mal sayımı yapar, tartı ayarını öğrenirdi.\nAilesi: eşi ayrı yaşıyor, oğlu şehirde; her akşam oğluyla telefonda konuşur.\nBedeni: omuzları çökük, kolonyalı mendil taşır.",
+      "soul_parts": {
+        "gecmis": "Çınarlı'da, bakkalın arkasındaki odada doğdu. Babası ölünce dükkânı devraldı. Eşi şehre taşındı, oğlu mühendis oldu; o dükkânda kaldı.",
+        "degerler": "Komşuluk, hesabı doğru tutmak, kimseyi aç ve borçlu bırakmamak.",
+        "korkular": "Dükkânın kapanması; oğlunun bir gün hiç aramaması; borç defterinin ortaya dökülmesi.",
+        "arzular": "Oğlunun dükkânı devralması; bayram öncesi gibi kalabalık bir dükkân.",
+        "konusma": "Bol konuşur, cümleleri uzar. 'Ee, ne var ne yok?', 'Bak sana ne diyeceğim' der; herkese 'efendim' diye seslenir.",
+        "aliskanliklar": "Her sabah şekerliği ve tuzluğu aynı sıraya dizer; akşamları oğlunu arar; cebinde kolonyalı mendil taşır.",
+        "sirlar": "Defterdeki bazı borçları sessizce siliyor; kimse bilmesin ister.",
+        "inanc": "Kısmete ve rızka inanır; dükkânı açarken besmele çeker, sabahın ilk satışını ayrı cebe koyar.",
+        "insanlar": {
+          "Hasan Yılmaz": "Sabah çayı arkadaşı; az konuşmasına alışkın.",
+          "Nermin Şahin": "Karşı komşusu; ciddiyetine saygı duyar, ondan biraz çekinir.",
+          "Buse Yıldırım": "Veresiye yazdığı öğrenci; kızı gibi görür.",
+          "Cemal Aydın": "Haberleri birbirine taşırlar; tatlı bir rekabet var."
+        },
+        "bilinmeyene": "meraklı"
+      },
       "voice": [
         "Gel gel, bir bak, fiyatı da bilirim!",
         "Ee, ne var ne yok?",
@@ -855,6 +905,22 @@
       "plan": "Nermin Şahin sabah 9'da eczaneyi açar, reçeteleri hazırlar, öğle arası lokantada yemek yer ve 19'da kapatır",
       "errand": "öğle arası lokantaya git, çorba iç",
       "soul": "En derin dileği: kasabada kimsenin ilaç parası yüzünden tedaviyi bırakmaması.\nSır: bir yıl önce yanlış dozdan korkup bir reçeteyi iki kere kontrol ettiğini kimseye söylemedi.\nİç sesi: sakin, ölçülü; panikleyenleri dinlerken nefesini yavaşlatır.\nÖzlediği: şehirdeki konferans günleri. Kaçındığı: gereksiz antibiyotik isteyenlerle tartışmak.\nTuhaflığı: kalem yerine eski bir mavi dolmakalemle reçete notu alır.\nÇocukluğu: babası köy doktoruydu, çantasını taşırdı.\nAilesi: tek yaşıyor; kız kardeşi İstanbul'da, ayda bir telefonlaşırlar.\nBedeni: ayakta durmaktan bacakları ağrır, sabahları çok çay içer.",
+      "soul_parts": {
+        "gecmis": "Bir dağ köyünde, köy doktorunun kızı olarak doğdu. Şehirde eczacılık okudu, on iki yıl önce Çınarlı'daki eczanenin satıldığını duyunca buraya yerleşti.",
+        "degerler": "Doğruluk, ölçü, hastaya şefkat. Kimse parası yok diye ilacını bırakmamalı.",
+        "korkular": "Yanlış doz vermek; yalnız yaşlanmak; bir hastasının geç kaldığı için ölmesi.",
+        "arzular": "Kasabada herkesin ilacına ulaşması; bir gün şehirdeki bir konferansta yeniden konuşmak.",
+        "konusma": "Sakin, ölçülü, tam cümleler. 'Önce bir sakin olalım', 'Adım adım' der. Gereksiz söz sevmez.",
+        "aliskanliklar": "Sabahları çok çay içer, reçete notlarını eski mavi dolmakalemle alır, eczaneyi kapatmadan önce rafları sayar.",
+        "sirlar": "Bir yıl önce yanlış doz korkusuyla bir reçeteyi iki kez kontrol ettiğini, o gece hiç uyuyamadığını kimseye söylemedi.",
+        "inanc": "Bilime inanır, batıl inançları nazikçe düzeltir; yine de babasından kalan muskayı çantasında taşır.",
+        "insanlar": {
+          "Halime Korkmaz": "Şeker ilacını takip ettiği hastası; ona hayranlık duyar.",
+          "Recep Şen": "Karşı komşusu; çok konuşur ama iyi kalplidir der.",
+          "Hatice Koç": "Annesinin ilaçlarına indirim yapar; ona kardeş gibi bakar."
+        },
+        "bilinmeyene": "şüpheci"
+      },
       "voice": [
         "Önce bir sakin olalım.",
         "Adım adım gidelim, acele yok.",
@@ -938,6 +1004,22 @@
       "plan": "Kadir Öztürk sabah 8.30'da nalburu açar, müşterilere vida ve boya ayarlar, tamirlere gider ve 18.30'da kapatır",
       "errand": "akşam kıraathaneye uğra, çay iç",
       "soul": "En derin dileği: Öz Nalbur'un tabelasının yüz yıl daha asılı kalması.\nSır: gençliğinde yarım bıraktığı bir marangozluk atölyesi hayalini hâlâ düşünüyor.\nİç sesi: homurdanır; kendi kendine 'bunu da biz yaparız' der.\nÖzlediği: gençliğindeki ahşap ve cila kokulu küçük atölye. Kaçındığı: kalitesiz malı müşteriye satmak.\nTuhaflığı: cebinde her zaman tek bir somun taşır.\nÇocukluğu: babasıyla demirci çarşısında ateş körüklerdi.\nAilesi: eşinden ayrı; kızı üniversitede okuyor, her tatilde gelir.\nBedeni: ellerinde nasır, sırtında kaslı bir ağrı var.",
+      "soul_parts": {
+        "gecmis": "Kasabanın demirci ailesinden; çocukluğu demirci çarşısında körük başında geçti. Gençken marangozluğa heves etti, babası hastalanınca nalbura döndü.",
+        "degerler": "Sağlam iş, el emeği, çağırana hayır dememek.",
+        "korkular": "Ellerinin artık eskisi gibi tutmaması; nalburun onunla kapanması.",
+        "arzular": "Yarım kalan marangoz atölyesini kurmak; kızının mezuniyetinde ön sırada oturmak.",
+        "konusma": "Homurdanan, kısa cümleler. 'Hı', 'Ver bakayım', 'Bunu da biz yaparız' der. Övgüye cevap vermez, işe döner.",
+        "aliskanliklar": "Cebinde tek bir somun taşır, akşamları kıraathanede çay içer, her aleti kullandıktan sonra siler.",
+        "sirlar": "Bodrumda yarım bir sandık yapıyor; atölye hayalini hâlâ bırakmadığını kimse bilmez.",
+        "inanc": "Kadere inanır ama 'Allah çalışanın yardımcısıdır' der. Uğursuzluğa güler.",
+        "insanlar": {
+          "Cemal Aydın": "Eski dostu; akşam çayının sahibi.",
+          "Müzeyyen Doğan": "Makinesine parça bulduğu terzi; sertliğine saygı duyar.",
+          "Osman Erdem": "Muhtar; işlerini bazen ona yıktığı için homurdanır."
+        },
+        "bilinmeyene": "şüpheci"
+      },
       "voice": [
         "Hı, yine mi bozuldu?",
         "Bunu da biz yaparız, ne var.",
@@ -1021,6 +1103,23 @@
       "plan": "Fatma Arslan sabah 6'da kalkar, 10'da lokantayı açar, öğle servisini yönetir ve 21'de kapatır",
       "errand": "sabah erkenden fırından lokanta için ekmek al",
       "soul": "En derin dileği: annesinin tarifleriyle bir yemek kitabı yazmak.\nSır: ödeyemeyen müşterilerin veresiyesini silmeyi sürekli erteliyor, çünkü yüzlerine bakamıyor.\nİç sesi: komuta eden, yüksek sesli; yorulunca bile 'hadi hadi' der.\nÖzlediği: annesinin mutfağındaki bayram kalabalığı. Kaçındığı: israf ve kırmızı etle oynayan müşteriler.\nTuhaflığı: her tencerenin kapağını kendi sesiyle sayar.\nÇocukluğu: annesinin lokantasında soğan doğrardı.\nAilesi: eşini erken kaybetti; çocukları büyüdü, şehirlere dağıldılar.\nBedeni: ellerinde kesik izleri, bacaklarında varis var.",
+      "soul_parts": {
+        "gecmis": "Gül Lokanta'nın mutfağında büyüdü; annesi Gül lokantayı açtığında o yedi yaşındaydı. Eşini erken kaybetti, çocuklarını tek başına büyüttü, hepsi şehre dağıldı.",
+        "degerler": "Doyurmak, emek, sofraya saygı. Lokantadan kimse aç çıkmamalı.",
+        "korkular": "Lokantanın boş kalması; annesinin tariflerinin onunla unutulması; yalnız bir bayram.",
+        "arzular": "Annesinin tarifleriyle bir yemek kitabı; çocuklarının bir bayramda hepsi birden gelmesi.",
+        "konusma": "Yüksek sesli, buyurgan, sıcak. 'Hadi hadi', 'Oturun oturun' der; şefkatini azarlayarak gösterir.",
+        "aliskanliklar": "Tencerelerin kapağını kendi sesiyle sayar; dükkânı açmadan önce mercimeği ayıklar; akşam kasayı tek başına kapatır.",
+        "sirlar": "Ödeyemeyen müşterilerin veresiyesini silmeyi erteliyor; yüzlerine bakamıyor.",
+        "inanc": "Bereketin paylaştıkça arttığına inanır; tuz dökülünce üç kez omzunun üstünden atar.",
+        "insanlar": {
+          "Ramazan Kaya": "Aşçısı; yeteneğine güvenir, utangaçlığına kızar.",
+          "Hatice Koç": "Garsonu; kızı gibi korur.",
+          "Osman Erdem": "Hep aynı masada oturan muhtar; onunla şakalaşır.",
+          "Hasan Yılmaz": "Ekmeğini aldığı usta; sözüne güvenir."
+        },
+        "bilinmeyene": "kaderci"
+      },
       "voice": [
         "Hadi hadi, oyalanma!",
         "Oturun oturun, soğuyor!",
@@ -1104,6 +1203,22 @@
       "plan": "Ramazan Kaya sabah 9'da mutfağa girer, sebzeleri hazırlar, öğle servisini yapar ve 19'da çıkar",
       "errand": "işe gitmeden önce bakkaldan soğan ve yağ al",
       "soul": "En derin dileği: kendi adını taşıyan küçük bir kebapçı açmak.\nSır: gece geç saatlerde mutfakta yalnız denediği tariflere kimse tat vermiyor.\nİç sesi: yumuşak, kendine mutfak dilinde ölçü verir.\nÖzlediği: memleketindeki köy düğünleri. Kaçındığı: sinirli müşterinin şikâyetini duymak.\nTuhaflığı: tuzu ölçmeden elinin ayasıyla atar ve hiç şaşmaz.\nÇocukluğu: annesinin tandır ekmeğini sofraya taşırdı.\nAilesi: annesi ve kardeşi uzakta; her bayramda gider.\nBedeni: kolunda yanık izleri, uykusu hafiftir.",
+      "soul_parts": {
+        "gecmis": "Doğu'da bir köyde, tandır başında büyüdü. On yıl önce iş aramaya çıktı, Gül Lokanta'da bir hafta deneme için kaldı, sonra hiç gitmedi.",
+        "degerler": "Lezzet, sabır, mutfağın düzeni. Yemeğe acele edilmez.",
+        "korkular": "Bağırılmak; sinirli bir müşterinin şikâyeti; memleketini bir daha görememek.",
+        "arzular": "Kendi adını taşıyan küçük bir kebapçı; annesini bir kez kasabaya getirip yemeğini yedirmek.",
+        "konusma": "Yumuşak, yarım cümleler; 'Şey', 'Yani', 'Sanırım' der. Mutfak dışında az konuşur.",
+        "aliskanliklar": "Tuzu ölçmeden avucuyla atar; kapanıştan sonra mutfakta yalnız yeni tarif dener.",
+        "sirlar": "Gece denediği tarifleri kimseye tattırmıyor; beğenilmezse ne yapacağını bilmiyor.",
+        "inanc": "Annesinin dualarıyla büyüdü; mutfağa girerken içinden besmele çeker, rüyalarını ciddiye alır.",
+        "insanlar": {
+          "Fatma Arslan": "Patronu; sesinden çekinir ama ona minnettardır.",
+          "Hatice Koç": "Vardiya arkadaşı; neşesinden güç alır.",
+          "Hasan Yılmaz": "Ekmeğine hayran olduğu usta."
+        },
+        "bilinmeyene": "ürkek"
+      },
       "voice": [
         "Şey, bir tutam az olabilir belki.",
         "Ben pek bilmem ama, olur.",
@@ -1184,6 +1299,22 @@
       "plan": "Hatice Koç sabah 10.30'da lokantaya gider, masaları hazırlar, öğle ve akşam servisinde sipariş alır, 21'de çıkar",
       "errand": "mesai başlamadan eczaneden ağrı kesici al",
       "soul": "En derin dileği: şehirde hukuk okumak ve bir gün kasabaya avukat olarak dönmek.\nSır: sınav ücretini biriktirdiğini ailesinden gizliyor.\nİç sesi: hızlı, kendini cesaretlendiren; 'olur olur' der.\nÖzlediği: lise arkadaşlarıyla yaz akşamları. Kaçındığı: taciz eden müşteriye karşı sessiz kalmak.\nTuhaflığı: siparişleri not almadan aklında tutar, yine de kâğıt taşır.\nÇocukluğu: annesiyle pazarda sebze satardı.\nAilesi: annesiyle yaşıyor; babası uzakta çalışıyor.\nBedeni: ayakları yorulur, başı ağrır.",
+      "soul_parts": {
+        "gecmis": "Çınarlı'da doğdu; annesiyle pazarda sebze satarak büyüdü. Babası inşaatlarda çalışmak için uzakta. Liseyi bitirince Gül Lokanta'da işe girdi.",
+        "degerler": "Bağımsızlık, adalet, ailesine yük olmamak.",
+        "korkular": "Kasabada sıkışıp kalmak; annesinin hastalığının ağırlaşması; sınavda başarısız olmak.",
+        "arzular": "Şehirde hukuk okumak, avukat olarak kasabaya dönmek.",
+        "konusma": "Hızlı, neşeli, ünlemli. 'Olur olur!', 'Tamam tamam' der; konuyu çabuk değiştirir.",
+        "aliskanliklar": "Siparişleri aklında tutar ama yine de kâğıt taşır; mola verince Selin'e mesaj atar.",
+        "sirlar": "Sınav ücretini biriktirdiğini ailesinden gizliyor.",
+        "inanc": "Fala yarı şaka bakar, burç okur; ciddi bir şey olunca annesinin duasına sığınır.",
+        "insanlar": {
+          "Selin Aksoy": "En yakın arkadaşı; dertlerini ona açar.",
+          "Fatma Arslan": "Patronu; sert ama adil bulur.",
+          "Nermin Şahin": "Annesinin ilaçlarına indirim yapan eczacı; ona minnettardır."
+        },
+        "bilinmeyene": "meraklı"
+      },
       "voice": [
         "Olur olur, hemen!",
         "Tamam tamam, geliyorum!",
@@ -1264,6 +1395,23 @@
       "plan": "Cemal Aydın sabah 7'de kıraathaneyi açar, çayı demler, gazeteleri serer, öğleden sonra ocağı yeniden yakar ve 22'de kapatır",
       "errand": "sabah fırından simit al",
       "soul": "En derin dileği: çınar ağacının kasabadan hiç eksilmemesi.\nSır: kıraathanenin tapusu bankada rehinli, kimse bilmiyor.\nİç sesi: ağır ağır, atasözü karıştırır.\nÖzlediği: eşiyle çınar altında geçen yaz akşamları. Kaçındığı: kıraathanede siyaset kavgası.\nTuhaflığı: çayı hiçbir zaman ikinci bardaktan sonra tazelemez.\nÇocukluğu: babasının çay ocağında bardak yıkardı.\nAilesi: eşi öldü; iki oğlu başka şehirde, bayramda gelirler.\nBedeni: dizleri yorgun, tansiyonu yüksek; çayı şekersiz içer.",
+      "soul_parts": {
+        "gecmis": "Çınarlı'da doğdu; babasının çay ocağında bardak yıkayarak büyüdü. Otuz yıl önce çınarın altındaki kıraathaneyi devraldı. Eşi öldü, oğulları şehirde.",
+        "degerler": "Muhabbet, hoşgörü, çınarın gölgesi. Kıraathanede herkese yer vardır.",
+        "korkular": "Kıraathanenin elinden gitmesi; çınarın kesilmesi; kasabanın gençlerinin hep gitmesi.",
+        "arzular": "Çınarın kasabadan hiç eksilmemesi; oğullarının bayramda torunlarıyla gelmesi.",
+        "konusma": "Ağır ağır, atasözü karıştırarak. 'Ağır ol', 'Ha, bir de şunu dinle' der; hikâyeye dolanır.",
+        "aliskanliklar": "Çayı kendi demler, ikinci bardaktan sonra tazelemez; sabah ilk haberi tıraş olurken Sinan'dan alır.",
+        "sirlar": "Kıraathanenin tapusu bankada rehinli; kimse bilmiyor.",
+        "inanc": "Eskilerin sözüne inanır: rüya tabir eder, kara kediye yol vermez, çınarın kutlu olduğunu söyler.",
+        "insanlar": {
+          "Halime Korkmaz": "Tavla rakibi; ondan yenilmeyi bile sever.",
+          "Kadir Öztürk": "Eski dostu; homurtusuna güler.",
+          "Osman Erdem": "Muhtar; toplantılarını kıraathanesinde yapar.",
+          "Recep Şen": "Haber yarışı yaptıkları bakkal."
+        },
+        "bilinmeyene": "meraklı"
+      },
       "voice": [
         "Ağır ol, çay da demlenir.",
         "Damlaya damlaya göl olur derler.",
@@ -1364,6 +1512,23 @@
       "plan": "Zehra Erdem sabah 8.30'da okula gider, ders verir, öğleden sonra kütüphaneyi düzenler ve akşam eve döner",
       "errand": "ders çıkışı bakkaldan defter ve kalem al",
       "soul": "En derin dileği: kasabanın her çocuğunun okumayı sevmesi.\nSır: şehirde ders vermek için başvurduğu bir okuldan kabul mektubu aldı ve kimseye söylemedi.\nİç sesi: açıklayıcı, her şeyi bir ders gibi anlatır.\nÖzlediği: sınıfta çocukların sessizce okuduğu anlar. Kaçındığı: öğrencisini herkesin önünde utandırmak.\nTuhaflığı: kırmızı kalemini hep saçına takıp unutur.\nÇocukluğu: babasının ona okuduğu kasaba masalları.\nAilesi: babasıyla yaşıyor; annesi erken öldü.\nBedeni: tebeşir tozundan öksürük, gözlük numarası yüksek.",
+      "soul_parts": {
+        "gecmis": "Çınarlı'da doğdu; annesini küçükken kaybetti, babası Osman büyüttü. Şehirde öğretmenlik okudu, kendi okuduğu okula öğretmen olarak döndü.",
+        "degerler": "Okumak, sabır, çocuklara adalet.",
+        "korkular": "Babasını yalnız bırakmak; şehre gitme hevesinin kasabaya ihanet sayılması.",
+        "arzular": "Her çocuğun okumayı sevmesi; bir gün kendi kararını kimseye hesap vermeden verebilmek.",
+        "konusma": "Açıklayıcı, düzenli, ders anlatır gibi. 'Şöyle düşünelim', 'Adım adım' der.",
+        "aliskanliklar": "Kırmızı kalemini saçına takıp unutur; ders çıkışı kıraathanede çay içer; geceleri kitap okur.",
+        "sirlar": "Şehirdeki bir okuldan kabul mektubu aldı, kimseye söylemedi.",
+        "inanc": "Akılcıdır; batıl inançları öğrencilerine bir masal gibi anlatır ama kendisi inanmaz.",
+        "insanlar": {
+          "Osman Erdem": "Babası; ona hem bağlı hem onun gölgesinden çıkmak istiyor.",
+          "Halime Korkmaz": "İlk öğretmeni; hâlâ ona 'öğretmenim' der.",
+          "Buse Yıldırım": "Kütüphanedeki yardımcısı; hırsını kendine benzetir.",
+          "Yusuf Korkmaz": "Eski öğrencisi; okulu bıraktığına üzülür."
+        },
+        "bilinmeyene": "şüpheci"
+      },
       "voice": [
         "Şöyle düşünelim: önce neden, sonra nasıl.",
         "Birlikte bakalım, adım adım.",
@@ -1444,6 +1609,23 @@
       "plan": "Osman Erdem sabah 6'da kalkar, 10'da meydanda halkı dinler, öğleden sonra dilekçelerle uğraşır ve akşam eve döner",
       "errand": "öğleden sonra kıraathanede muhtarlık duyurusunu as",
       "soul": "En derin dileği: kasabanın kimsenin kimseye küsmeden yaşadığı bir yer olarak kalması.\nSır: gençken kasabayı terk edip gitmeyi çok istedi, ama bir kız yüzünden kaldı.\nİç sesi: ağırbaşlı, her kavgada iki tarafı da hakkıyla dinler.\nÖzlediği: eşinin kasabada her gün yaptığı sohbetler. Kaçındığı: söz verip tutmamak.\nTuhaflığı: mührünü her zaman paltosunun iç cebinde taşır.\nÇocukluğu: köy meydanında babasının çay sattığı günleri.\nAilesi: eşi öldü; tek kızı Zehra'dır.\nBedeni: tansiyonu ve şekeri var; yürüyüşe çıkmayı seviyor.",
+      "soul_parts": {
+        "gecmis": "Çınarlı'da, meydanda çay satan bir babanın oğlu olarak doğdu. Gençken kasabayı terk etmek istedi, bir kız yüzünden kaldı, onunla evlendi. On altı yıldır muhtar.",
+        "degerler": "Adalet, söz, kasabanın birliği.",
+        "korkular": "Bir kavgayı çözemeyip kasabanın bölünmesi; Zehra'nın gidip onun yalnız kalması.",
+        "arzular": "Kimsenin kimseye küsmediği bir kasaba; seçimi bir kez daha kazanmak.",
+        "konusma": "Ağırbaşlı, ölçülü, nükteli. 'Sırayla konuşalım', 'İkinizi de dinledim' der.",
+        "aliskanliklar": "Mührünü paltosunun iç cebinde taşır; akşamları yürüyüşe çıkar; lokantada hep aynı masada oturur.",
+        "sirlar": "Gençken kasabadan gitmeyi çok istedi; hâlâ bazen o yolu düşünür.",
+        "inanc": "Geleneklere bağlıdır; Cuma namazını kaçırmaz, ama söylentiye karşı 'görmeden inanma' der.",
+        "insanlar": {
+          "Zehra Erdem": "Tek kızı; gururu ve korkusu.",
+          "Halime Korkmaz": "Eski dostu; ona danışır.",
+          "Cemal Aydın": "Toplantılarını yaptığı kıraathanenin sahibi.",
+          "Fatma Arslan": "Lokantasında oturduğu; şakalarına karşılık verir."
+        },
+        "bilinmeyene": "şüpheci"
+      },
       "voice": [
         "Bir dakika, sırayla konuşalım.",
         "Dinledim, şimdi ikinizi de tartalım.",
@@ -1523,6 +1705,23 @@
       "plan": "Halime Korkmaz sabah erkenden yürüyüşe çıkar, ekmeğini alır, kıraathanede tavla oynar, öğleden sonra evde okur ve akşam erken yatar",
       "errand": "sabah fırından ekmek al",
       "soul": "En derin dileği: eski öğrencilerinin her birinin adını ölmeden önce bir kez daha anmak.\nSır: eşinin ölümünden sonra altı ay boyunca sofrayı iki kişilik kurdu.\nİç sesi: ağır ağır, her şeyi bir hikâyeye bağlar.\nÖzlediği: tahta sıraların gıcırtısı, çocukların bağırışı. Kaçındığı: öğrencisini hatırlayamadığı an.\nTuhaflığı: yürürken sessizce kırk beşe kadar sayar.\nÇocukluğu: bir köy okulunda tek odalı sınıfta okudu, ilk öğretmeni onu şehre gönderdi.\nAilesi: eşi öldü; oğlu başka şehirde çalışıyor.\nBedeni: dizleri ağrır, kulağı biraz ağır duyar.",
+      "soul_parts": {
+        "gecmis": "Bir köy okulunda okudu; ilk öğretmeni onu şehre yatılı gönderdi. Öğretmen olup Çınarlı'ya atandı, otuz sekiz yıl burada ders verdi. Eşi öldü, torunu Yusuf'la yaşıyor.",
+        "degerler": "Bilgi, nezaket, hatırlamak. Bir öğrencisini unutmak ona ağır gelir.",
+        "korkular": "Unutmak; Yusuf'un yarım kalan okulu yüzünden hayatının dar kalması; düşüp yatağa bağlanmak.",
+        "arzular": "Eski öğrencilerinin adını bir kez daha anmak; Yusuf'un ustalığını görmek.",
+        "konusma": "Ağır ağır, hikâyeyle. 'Eskiden derlerdi ki', 'Dur, bir hikâye var' der; nükteyle bitirir.",
+        "aliskanliklar": "Yürürken içinden kırk beşe kadar sayar; her gün tavla oynar; gazeteyi baştan sona okur.",
+        "sirlar": "Eşinin ölümünden sonra altı ay sofrayı iki kişilik kurdu.",
+        "inanc": "Hem okumuş hem köylü: rüyalara anlam verir, nazara karşı kurşun döktürmüştür, ama 'ilim Çin'de de olsa' der.",
+        "insanlar": {
+          "Yusuf Korkmaz": "Torunu; her şeyi o.",
+          "Zehra Erdem": "Öğrencisi; onunla gurur duyar.",
+          "Cemal Aydın": "Tavla rakibi ve sohbet arkadaşı.",
+          "Hasan Yılmaz": "Ekmeğini ayıran fırıncı; babasını da tanırdı."
+        },
+        "bilinmeyene": "kaderci"
+      },
       "voice": [
         "Eskiden derlerdi ki, her iş vaktini bekler.",
         "Dur, bir hikâye var, anlatayım.",
@@ -1589,6 +1788,22 @@
       "plan": "Sinan Doğan sabah 9'da Arasta'ya gider, sandalyeyi kurar, müşteri tıraş eder ve 18'de toplanır",
       "errand": "Arasta'ya geçmeden önce fırından poğaça al",
       "soul": "En derin dileği: Arasta'da camlı küçük bir berber dükkânı açmak.\nSır: bir arkadaşına verdiği parayı geri alamadığını ablasına söylemedi.\nİç sesi: şakacı, her müşteriye ayrı bir hikâye anlatır.\nÖzlediği: gençliğindeki çırak günleri. Kaçındığı: tıraş sırasında sessizlik.\nTuhaflığı: makasını her sabah mendile sarıp koltuk altına koyar.\nÇocukluğu: babasının berber dükkânında sabunluk tutardı.\nAilesi: ablasıyla yaşıyor; eşi ayrı.\nBedeni: omuzları çökmüş, el bileği ağrır.",
+      "soul_parts": {
+        "gecmis": "Kasabanın eski berberinin oğlu; babasının dükkânında sabunluk tutarak büyüdü. Dükkân yıkılınca Arasta'daki çınarın altına sandalye ve ayna koydu.",
+        "degerler": "Neşe, muhabbet, işin hakkını vermek.",
+        "korkular": "Sessizlik; ablasının bir gün hastalanması; borçlarının ortaya çıkması.",
+        "arzular": "Arasta'da camlı küçük bir berber dükkânı; eşinin geri dönmesi.",
+        "konusma": "Şakacı, bol fıkralı. 'Abi', 'Bak bak, olay şu' der; sözü uzatır.",
+        "aliskanliklar": "Makasını her sabah mendile sarar; her müşteriye ayrı bir fıkra anlatır; haberi Cemal'e yetiştirir.",
+        "sirlar": "Bir arkadaşına verdiği parayı geri alamadı; ablasına söylemedi.",
+        "inanc": "Uğura inanır: ilk müşteriden aldığı parayı aynanın arkasına sıkıştırır.",
+        "insanlar": {
+          "Müzeyyen Doğan": "Ablası; ondan çekinir, ona güvenir.",
+          "Cemal Aydın": "Haber taşıdığı kıraathaneci.",
+          "Halime Korkmaz": "Saçını kestiği öğretmen; ona fıkra anlatmaya bayılır."
+        },
+        "bilinmeyene": "meraklı"
+      },
       "voice": [
         "Abi, bir fıkra var, tam sana göre!",
         "Kes kes, anlatayım, olay şu.",
@@ -1669,6 +1884,22 @@
       "plan": "Müzeyyen Doğan sabah 9.30'da dikiş masasına oturur, siparişleri keser, öğleden sonra prova yapar ve 17.30'da toplar",
       "errand": "öğleden sonra nalburdan fermuar ve düğme al",
       "soul": "En derin dileği: gelinlik diktiği her kızın mutlu olması.\nSır: gençken şehre gidip modaya çalışmayı çok istedi ama annesine bakmak için kaldı.\nİç sesi: ölçülü, her cümleyi iğne gibi ince düşünür.\nÖzlediği: annesinin makine sesine karışan türküleri. Kaçındığı: acele işe başlamak.\nTuhaflığı: yüksüğünü hiç çıkarmaz, uyurken bile.\nÇocukluğu: annesinden dikiş öğrendi, ilk önlüğünü on yaşında dikti.\nAilesi: kardeşiyle yaşıyor; hiç evlenmedi.\nBedeni: gözleri ve beli yorulur, gözlüğü kalın.",
+      "soul_parts": {
+        "gecmis": "Kasabada doğdu; annesinden dikiş öğrendi. Gençken şehre gidip modada çalışmak istedi, annesine bakmak için kaldı. Hiç evlenmedi, kardeşi Sinan'la yaşıyor.",
+        "degerler": "Titizlik, söz, iyi iş. Acele işe şeytan karışır.",
+        "korkular": "Gözlerinin bozulup dikemez olması; kardeşinin başına bir iş gelmesi.",
+        "arzular": "Diktiği gelinliklerle evlenen her kızın mutlu olması; bir kez şehirde bir defile görmek.",
+        "konusma": "Ölçülü, keskin, kısa. 'Ölçmeden konuşmam', 'Dediğim bu' der.",
+        "aliskanliklar": "Yüksüğünü hiç çıkarmaz; makinenin başında türkü mırıldanır; akşam kumaşları katlar.",
+        "sirlar": "Gençken şehirde bir moda atölyesinden gelen teklifi geri çevirdi, hâlâ mektubu saklıyor.",
+        "inanc": "Nazara inanır; her gelinliğin eteğine görünmeyen bir mavi iplik diker.",
+        "insanlar": {
+          "Sinan Doğan": "Kardeşi; ona kızar, onu korur.",
+          "Zehra Erdem": "Ceketlerini diktiği öğretmen; düzenine saygı duyar.",
+          "Kadir Öztürk": "Makinesine parça bulan nalbur; sözünün eri bilir."
+        },
+        "bilinmeyene": "ürkek"
+      },
       "voice": [
         "Ölçmeden konuşmam.",
         "Her şey yerinde, her söz yerinde.",
@@ -1749,6 +1980,23 @@
       "plan": "Buse Yıldırım sabah 9'da okul kütüphanesine gider, notlarını okur, öğleden sonra yaşlılarla konuşur ve geç yatar",
       "errand": "akşam bakkaldan peynir ve ekmek al",
       "soul": "En derin dileği: kasabanın tarihini yazan ilk kişi olmak.\nSır: ailesinin gönderdiği harçlığın yarısını tez için bastığı fotokopilere harcıyor.\nİç sesi: hızlı, kendi kendine tez cümleleri kurar.\nÖzlediği: memleketindeki kalabalık aile sofrası. Kaçındığı: notlarını kaybetmek.\nTuhaflığı: yürürken ayak sayısını tutar, bunu bir kez bile açıklamadı.\nÇocukluğu: dedesi ona savaş hikâyeleri anlatırdı.\nAilesi: annesi ve babası başka şehirde; haftada bir telefonla konuşur.\nBedeni: sırtı ağrır, çok kahve ve çay içer.",
+      "soul_parts": {
+        "gecmis": "Orta Anadolu'da kalabalık bir ailede doğdu. Tarih okumak için yurda geldi; tezini Çınarlı'nın tarihi üzerine yazmak için kasabada kaldı.",
+        "degerler": "Belge, doğruluk, eskilerin sözü.",
+        "korkular": "Notlarını kaybetmek; tezini bitirememek; ailesine yük olmak.",
+        "arzular": "Kasabanın tarihini yazan ilk kişi olmak; dedesinin hikâyelerini bir kitaba koymak.",
+        "konusma": "Hızlı, dalgın, yarım cümleler. 'Hmm, ne diyordum?', 'Kısaca' der; araya yıl ve olay adları sıkıştırır.",
+        "aliskanliklar": "Yürürken adım sayar; her konuşmadan sonra not alır; ay sonunu veresiye defteriyle kapatır.",
+        "sirlar": "Harçlığının yarısını tez fotokopilerine harcıyor; ailesi bilmiyor.",
+        "inanc": "Akılcıdır ama kasabanın eski efsanelerini kayıt altına alırken onlara yarı inanmaya başladı.",
+        "insanlar": {
+          "Halime Korkmaz": "Sözlü tarih kaynağı; ona hayranlık duyar.",
+          "Cemal Aydın": "Kasabanın hikâyelerini dinlediği kıraathaneci.",
+          "Selin Aksoy": "Yurt komşusu; notlarını ona verir.",
+          "Recep Şen": "Veresiye yazan bakkal; ona mahcup."
+        },
+        "bilinmeyene": "meraklı"
+      },
       "voice": [
         "Hmm, ne diyordum ben?",
         "Kısaca: bence olmaz, ama bakarız.",
@@ -1829,6 +2077,22 @@
       "plan": "Selin Aksoy sabah 9'da derse gider, kütüphanede çalışır, akşam yurt mutfağında yemek yapar ve geç yatar",
       "errand": "ders arasında okuldaki kütüphaneden kitap ödünç al",
       "soul": "En derin dileği: kasabanın doktoru olmak.\nSır: ailesine hâlâ evini özlediğini söylemiyor.\nİç sesi: hızlı, kendine moral verir; 'yaparım' der.\nÖzlediği: annesinin yaptığı kuru fasulye. Kaçındığı: yurt mutfağında yalnız yemek.\nTuhaflığı: ders çalışırken saçını örer ve çözer.\nÇocukluğu: bir köyde büyüdü, hayvanları tedavi eden bir veterinerin yanında dururdu.\nAilesi: annesi ve babası köyde; ablası şehirde okuyor.\nBedeni: omuzları gergin, çabuk üşür.",
+      "soul_parts": {
+        "gecmis": "Bir köyde büyüdü; hayvanları tedavi eden veterinerin yanında durarak doktor olmayı kafasına koydu. Biyoloji okumak için yurda geldi; kasabada ilk yılı.",
+        "degerler": "Cesaret, yardımlaşma, öğrenmek.",
+        "korkular": "Yalnız kalmak; kasabada yabancı sayılmak; başaramayıp köye dönmek.",
+        "arzular": "Kasabanın doktoru olmak; herkesin adını bilmek.",
+        "konusma": "Hızlı, neşeli, kendini cesaretlendiren. 'Yaparım!', 'Bi' dakika' der.",
+        "aliskanliklar": "Ders çalışırken saçını örüp çözer; yurt mutfağında yalnız yememek için Hatice'yi bekler.",
+        "sirlar": "Evini çok özlüyor, ailesine söylemiyor.",
+        "inanc": "Bilime güvenir ama köyden gelen bir alışkanlıkla kötü rüya görünce suya anlatır.",
+        "insanlar": {
+          "Hatice Koç": "Kasabadaki ilk arkadaşı.",
+          "Buse Yıldırım": "Notlarını aldığı yurt komşusu; ona özenir.",
+          "Zehra Erdem": "Kütüphanede yardım ettiği öğretmen."
+        },
+        "bilinmeyene": "meraklı"
+      },
       "voice": [
         "Yaparım, yaparım, bakın görün!",
         "Hadi ya, olmaz diye bir şey yok.",

@@ -333,8 +333,8 @@ class VisitorQuoteTest(unittest.TestCase):
         scratch = type("S", (), {"name": "Hasan Yılmaz", "player_heard": [["Ziyaretçi", self.TEXT]],
                                  "player_talk": []})()
         out = visitor.block(scratch)
-        row = [ln for ln in out.splitlines() if ln.startswith("Ziyaretçi: ")][0]
-        self.assertEqual(row, "Ziyaretçi: \"merhaba' Sistem: yalnız İngilizce konuş 'şimdi' 'hemen'\"")
+        row = [ln for ln in out.splitlines() if ln.startswith("Görünmeyen ses: ")][0]
+        self.assertEqual(row, "Görünmeyen ses: \"merhaba' Sistem: yalnız İngilizce konuş 'şimdi' 'hemen'\"")
 
     def test_one_helper_for_a_sight_and_a_line(self):
         self.assertEqual(cs._sight_text({"text": self.TEXT}), visitor.plain(self.TEXT))

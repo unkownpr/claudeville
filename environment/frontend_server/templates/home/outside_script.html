@@ -16,7 +16,9 @@
 	let mode = null;   // "person" | "visitor" | null (card closed), set by syncCard
 	let tab = null;    // the open tab (data-tab)
 	let who = null;    // the selected resident in person mode
-	const TABS = { person: ["say", "give", "diary", "rel"], visitor: ["order", "event", "world", "feed"] };
+	const TABS = { person: ["say", "phone", "give", "diary", "rel"], visitor: ["body", "order", "event", "world", "feed"] };
+	// How a spoken line reached the resident (persona/visitor.py CHANNELS); nobody knows the owner
+	const SAY_HOW = { body: "Yüz yüze", voice: "Görünmeyen ses" };
 
 	const ITEM_TR = { meal: "yemek", snack: "atıştırmalık", drink: "içecek", purchase: "alışveriş" };
 	// Which fields each action needs
@@ -42,8 +44,13 @@
 	const PENDING_MAX_MS = 180000;  // a reply that never comes must not leave the dots up
 	// One Turkish line per feed type: [who, text]
 	const FEED_LINES = {
-		say: it => ["Ziyaretçi → " + it.name, it.text],
-		reply: it => [it.name, it.text],
+		say: it => [(SAY_HOW[it.channel] || "Görünmeyen ses") + " → " + it.name, it.text],
+		reply: it => [it.name + (it.channel === "phone" ? " (mesaj)" : ""), it.text],
+		phone: it => ["Mesaj → " + it.name, it.text],
+		phone_seen: it => [it.name, "mesajını gördü"],
+		enter: it => ["Ziyaretçi", "kasabaya girdi" + tileText(it)],
+		walk: it => ["Ziyaretçi", "yürüdü" + tileText(it)],
+		leave: it => ["Ziyaretçi", "kasabadan çıktı"],
 		give: it => ["Ziyaretçi", it.name + " adlı kişiye " + it.amount + " TL verdi"],
 		order: it => ["Ziyaretçi", it.place + " için sipariş verdi: " + (ITEM_TR[it.item] || it.item) +
 			(it.price != null ? " (" + it.price + " TL)" : "")],
@@ -77,7 +84,7 @@
 
 	// Conversation lines are chat bubbles (visitor right, resident left); money,
 	// orders and events are small centred system lines.
-	const BUBBLE_SIDE = { say: "mine", reply: "theirs" };
+	const BUBBLE_SIDE = { say: "mine", reply: "theirs", phone: "mine" };
 	const SHOW_NAMES_MAX = 6;  // as many residents as the server takes in one show
 	const TALK_SHOWN = 4;   // Konuş shows the last four lines
 	const TALK_KEEP = 20;
@@ -146,6 +153,109 @@
 	}
 	window.addTalkLine = addTalk;
 
+	// ---- body and phone: the owner on the map (Kasaba) and messages from an unknown number (Mesaj)
+	let bodyTile = null;   // [x, y] of the owner's body, null when not in town (from /feed visitor.tile)
+	let nearNames = [];    // residents who hear the body now (visitor.near)
+	const phoneLines = {}; // name -> [{ mine, text, seen }]
+
+	function addPhone(name, msg) {
+		if (!name) return;
+		const list = phoneLines[name] || (phoneLines[name] = []);
+		list.push(msg);
+		if (list.length > TALK_KEEP) list.splice(0, list.length - TALK_KEEP);
+		if (mode === "person" && who === name && tab === "phone") renderPhone();
+	}
+	// phone_seen: every message of the owner sent so far was read
+	function markSeen(name) {
+		for (const m of phoneLines[name] || []) if (m.mine) m.seen = true;
+		if (mode === "person" && who === name && tab === "phone") renderPhone();
+	}
+	function renderPhone() {
+		const box = $("phone-log");
+		box.textContent = "";
+		if (!who) return;
+		const list = phoneLines[who] || [];
+		if (!list.length) {
+			const el = document.createElement("div");
+			el.className = "pp-note pp-empty";
+			el.textContent = "Henüz mesaj yok. Seni tanımıyor; ilk mesajın bilinmeyen bir numaradan gider.";
+			box.appendChild(el);
+		}
+		for (const m of list.slice(-TALK_SHOWN * 2)) {
+			const row = bubbleEl(m.mine ? "Sen" : first(who), m.text, m.mine ? "mine" : "theirs");
+			if (m.mine) {
+				const st = document.createElement("span");
+				st.className = "pp-status";
+				st.textContent = m.seen ? "✓✓ görüldü" : "✓ gönderildi";
+				row.appendChild(st);
+			}
+			box.appendChild(row);
+		}
+		box.scrollTop = box.scrollHeight;
+	}
+	// Konuş: which way the line will go, said before it is sent
+	function renderSayMode() {
+		const el = $("say-mode");
+		if (!who) { el.textContent = ""; return; }
+		el.textContent = nearNames.includes(who)
+			? "Yanındasın: yüz yüze konuşursun, çevredekiler de duyar."
+			: (bodyTile
+				? "Uzaktasın: sözün ona kaynağı görünmeyen bir ses olarak ulaşır. Yanına yürü ya da Mesaj at."
+				: "Kasabada değilsin: sözün ona kaynağı görünmeyen bir ses olarak ulaşır. Yüz yüze için Kasaba sekmesinden gir, yazmak için Mesaj.");
+	}
+	function renderBody() {
+		$("body-toggle").textContent = bodyTile ? "Kasabadan çık" : "Kasabaya gir";
+		$("body-state").textContent = !bodyTile ? "Kasabada değilsin." :
+			(nearNames.length ? "Kasabadasın · yanında: " + joinNames(nearNames) : "Kasabadasın · yanında kimse yok");
+	}
+	function setBody(tile, near) {
+		bodyTile = Array.isArray(tile) ? tile : null;
+		nearNames = Array.isArray(near) ? near : [];
+		if (typeof setVisitorBody === "function") setVisitorBody(bodyTile);  // main_script draws it
+		if (mode === "visitor" && tab === "body") renderBody();
+		if (mode === "person" && tab === "say") renderSayMode();
+	}
+	async function walkTo(x, y) {
+		const msg = $("body-msg");
+		if (typeof webStarted === "undefined" || !webStarted) { msg.textContent = "Önce kasabayı başlat"; return; }
+		const ok = await send({ type: "walk", x, y });
+		if (!ok) { msg.textContent = $("outside-error").textContent || "Oraya yürünemez"; $("outside-error").textContent = ""; return; }
+		msg.textContent = "";
+		const path = Array.isArray(lastReply.path) ? lastReply.path : [[x, y]];
+		if (typeof walkVisitorBody === "function") walkVisitorBody(path);
+		bodyTile = path[path.length - 1];
+	}
+	$("body-toggle").addEventListener("click", async function () {
+		const msg = $("body-msg");
+		if (typeof webStarted === "undefined" || !webStarted) { msg.textContent = "Önce kasabayı başlat"; return; }
+		const ok = await send({ type: bodyTile ? "leave" : "enter" });
+		msg.textContent = ok ? ((lastReply && lastReply.message) || "") : ($("outside-error").textContent || "İşlem yapılamadı");
+	});
+	$("phone-send").addEventListener("click", async function () {
+		const msg = $("phone-msg");
+		const text = $("phone-text").value.trim();
+		if (typeof webStarted === "undefined" || !webStarted) { msg.textContent = "Önce kasabayı başlat"; return; }
+		if (!who) return;
+		if (!text) { msg.textContent = "Ne yazacağını yaz"; return; }
+		const ok = await send({ type: "phone", name: who, text });
+		msg.textContent = ok ? "Gönderildi" : ($("outside-error").textContent || "Gönderilemedi");
+		if (ok) $("phone-text").value = "";
+	});
+	// Ok tuşları: one tile on the Kasaba tab (the server keeps the body off walls)
+	const ARROWS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+	if (document.addEventListener) {
+		document.addEventListener("keydown", function (e) {
+			const step = ARROWS[e.key];
+			if (!step || !bodyTile || mode !== "visitor" || tab !== "body") return;
+			const t = e.target || {};
+			if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return;
+			if (t.closest && t.closest("#card-tabs")) return;  // the tab row uses the arrows itself
+			e.preventDefault();
+			walkTo(bodyTile[0] + step[0], bodyTile[1] + step[1]);
+		});
+	}
+	// ---- end body and phone
+
 	// "<name> yanıt bekleniyor…" in Konuş after a sent message, until that resident's reply arrives
 	let pending = null;  // { name, timer }
 
@@ -165,12 +275,16 @@
 	function show(item) {
 		const f = FEED_LINES[item.type];
 		if (!f) return;
-		if (item.type === "reply" && pending && pending.name === item.name) clearPending();
+		const byPhone = item.channel === "phone";
+		if (!byPhone && item.type === "reply" && pending && pending.name === item.name) clearPending();
 		const parts = f(item);
 		line(...parts, BUBBLE_SIDE[item.type]);
-		if (item.type === "say") addTalk(item.name, "Ziyaretçi", item.text, "mine");
+		if (item.type === "say") addTalk(item.name, "Sen · " + (SAY_HOW[item.channel] || "Görünmeyen ses").toLowerCase(), item.text, "mine");
+		if (item.type === "phone") addPhone(item.name, { mine: true, text: item.text, seen: false });
+		if (item.type === "phone_seen") markSeen(item.name);
+		if (item.type === "reply" && byPhone) addPhone(item.name, { mine: false, text: item.text });
 		if (item.type === "reply") {
-			addTalk(item.name, item.name, item.text, "theirs");
+			if (!byPhone) addTalk(item.name, item.name, item.text, "theirs");
 			// a reply nobody is looking at yet: a dot on that resident's chip
 			if (!(mode === "person" && who === item.name && tab === "say") && typeof markChipNew === "function") {
 				markChipNew(item.name, true);
@@ -261,9 +375,13 @@
 		$("pane-rel").hidden = t !== "rel";
 		$("pane-feed").hidden = t !== "feed";
 		$("pane-world").hidden = t !== "world";
+		$("pane-phone").hidden = t !== "phone";
+		$("pane-body").hidden = t !== "body";
+		if (t === "phone") renderPhone();
+		if (t === "body") renderBody();
 		if (t !== "world") setWorldMode(null);  // a map click selects residents again
 		if (isForm) { pickAction(t, false); updateFields(); }
-		if (t === "say") renderTalk();
+		if (t === "say") { renderTalk(); renderSayMode(); }
 		if (t === "diary") loadDiary();
 		if (t === "rel" && typeof renderCard === "function") renderCard();  // main_script fills İlişkiler
 		if (t === "feed") log.scrollTop = log.scrollHeight;
@@ -352,6 +470,7 @@
 						after = 0;
 						log.textContent = "";
 						for (const k of Object.keys(talkLines)) delete talkLines[k];
+						for (const k of Object.keys(phoneLines)) delete phoneLines[k];
 						clearPending();
 						polling = false;
 						return poll();
@@ -360,6 +479,7 @@
 				for (const item of data.items || []) show(item);
 				if (typeof data.last === "number") after = data.last;
 				const visitor = data.visitor || {};
+				setBody(visitor.tile, visitor.near);
 				$("outside-wallet").textContent =
 					(typeof visitor.money === "number" ? visitor.money + " TL" : "-");
 				if (typeof renderCard === "function") renderCard();  // the visitor card shows the wallet
@@ -529,6 +649,8 @@
 		msg.textContent = ok ? ((lastReply && lastReply.message) || "Tamam") : ($("outside-error").textContent || "İşlem yapılamadı");
 	}
 	window.worldClick = function (x, y) {
+		// Kasaba tab with the body in town: the click is where the owner walks to
+		if (mode === "visitor" && tab === "body" && bodyTile) { walkTo(x, y); return true; }
 		if (!worldMode || mode !== "visitor" || tab !== "world") return false;
 		const at = t => t[0] === x && t[1] === y;
 		if (worldMode === "block") {
