@@ -10,7 +10,7 @@
   "last_name": "Ayd\u0131n",
   "age": 58,
   "innate": "g\u00fcler y\u00fczl\u00fc, bilge, konu\u015fkan, merak eden",
-  "learned": "Cemal Ayd\u0131n, \u00c7\u0131naralt\u0131 K\u0131raathane'nin i\u015fletmecisidir; otuz y\u0131ld\u0131r \u00e7ay\u0131 kendi demler. Kasaban\u0131n haberi \u00f6nce onun masas\u0131na gelir. Her sabah Hasan Y\u0131lmaz'dan simit al\u0131r, Recep \u015een'den \u015feker ve \u00e7ay getirtir. Halil Korkmaz her g\u00fcn tavla oynamaya gelir. \u00d6\u011frenci Burak Y\u0131ld\u0131r\u0131m kasaban\u0131n tarihini ondan dinler. \u00d6\u011fretmen Zehra Erdem ders \u00e7\u0131k\u0131\u015f\u0131 \u00e7ay i\u00e7er. Kadir \u00d6zt\u00fcrk ve muhtar Osman Erdem'le eski dosttur.",
+  "learned": "Cemal Ayd\u0131n, \u00c7\u0131naralt\u0131 K\u0131raathane'nin i\u015fletmecisidir; otuz y\u0131ld\u0131r \u00e7ay\u0131 kendi demler. Kasaban\u0131n haberi \u00f6nce onun masas\u0131na gelir. Her sabah Hasan Y\u0131lmaz'dan simit al\u0131r, Recep \u015een'den \u015feker ve \u00e7ay getirtir. Halime Korkmaz her g\u00fcn tavla oynamaya gelir. \u00d6\u011frenci Buse Y\u0131ld\u0131r\u0131m kasaban\u0131n tarihini ondan dinler. \u00d6\u011fretmen Zehra Erdem ders \u00e7\u0131k\u0131\u015f\u0131 \u00e7ay i\u00e7er. Kadir \u00d6zt\u00fcrk ve muhtar Osman Erdem'le eski dosttur.",
   "currently": "Cemal Ayd\u0131n k\u0131raathanenin tavan\u0131n\u0131 yeniden boyatt\u0131 ve \u00e7\u0131nar a\u011fac\u0131n\u0131n dibine yeni sandalyeler koydu; duvara eski kasaba foto\u011fraflar\u0131n\u0131 asmay\u0131 d\u00fc\u015f\u00fcn\u00fcyor.",
   "lifestyle": "Cemal Ayd\u0131n gece 11'de yatar, sabah 5.30'da kalkar, \u00f6\u011fle yeme\u011fini k\u0131raathanede yer, ak\u015fam yeme\u011fini evde yer.",
   "living_area": "\u00c7\u0131narl\u0131:Ayd\u0131nlar\u0131n evi:ana oda",
@@ -136,9 +136,9 @@
       "target": 7500
     },
     {
-      "text": "Halil \u00d6\u011fretmen'le eski kasaba foto\u011fraflar\u0131n\u0131 duvara asmak",
+      "text": "Halime \u00d6\u011fretmen'le eski kasaba foto\u011fraflar\u0131n\u0131 duvara asmak",
       "kind": "talk",
-      "who": "Halil Korkmaz",
+      "who": "Halime Korkmaz",
       "target": 6
     }
   ]

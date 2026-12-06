@@ -90,12 +90,12 @@ def genitive(name):
 
 
 def locative(name):
-    """ "Hobbs Cafe'de", "Burak'ta": -de/-da/-te/-ta."""
+    """ "Hobbs Cafe'de", "Recep'te": -de/-da/-te/-ta."""
     return f"{name}'{'t' if low(name)[-1:] in _HARD else 'd'}{'a' if _back(name) else 'e'}"
 
 
 def ablative(name):
-    """ "Kemal'den", "Burak'tan": -den/-dan/-ten/-tan."""
+    """ "Kemal'den", "Recep'ten": -den/-dan/-ten/-tan."""
     return f"{locative(name)}n"
 
 

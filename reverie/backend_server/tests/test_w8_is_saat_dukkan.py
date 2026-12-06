@@ -76,7 +76,7 @@ class LateForShiftTest(Town):
         self.assertEqual(work.shift_lines(body("Hasan", BAKER_JOB, HOME, at(5, 0))), [])
         self.assertEqual(work.shift_lines(body("Hasan", BAKER_JOB, BAKERY, at(6, 10))), [])
         self.assertEqual(work.shift_lines(body("Hasan", BAKER_JOB, HOME, at(5, 36))), [])
-        self.assertEqual(work.shift_lines(body("Halil", {"shifts": []}, HOME, at(6, 10))), [])
+        self.assertEqual(work.shift_lines(body("Halime", {"shifts": []}, HOME, at(6, 10))), [])
 
     def test_a_holiday_has_no_shift_to_be_late_for(self):
         new_year = datetime.datetime(2027, 1, 1, 6, 10)
@@ -186,7 +186,7 @@ class OwnerAbsenceCostsIncomeTest(Town):
         self.assertEqual(round(s.money), 1000 + round(100 - 70 * 60 / 420) - 60)
 
     def test_a_shop_with_no_owner_present_is_no_income_story_for_the_rest(self):
-        s = body("Halil", {"shifts": [], "daily_income": 260, "rent_per_day": 40}, HOME, at(5))
+        s = body("Halime", {"shifts": [], "daily_income": 260, "rent_per_day": 40}, HOME, at(5))
         self.see(s)
         s.curr_time = DAY + datetime.timedelta(days=1)
         money.update(s, money.OWNERS)

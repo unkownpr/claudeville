@@ -17,7 +17,7 @@ from persona import visitor as visitor_mod
 from tests.fakes import DIARY_TEXT, TownRun, fail, tr_reply
 
 BAKER, GROCER, TEAHOUSE_KEEPER = "Hasan Yılmaz", "Recep Şen", "Cemal Aydın"
-TEACHER, RETIRED, STUDENT = "Zehra Erdem", "Halil Korkmaz", "Burak Yıldırım"
+TEACHER, RETIRED, STUDENT = "Zehra Erdem", "Halime Korkmaz", "Buse Yıldırım"
 TILLS_N6 = {"Şen Bakkal": GROCER, "Has Fırın": BAKER, "Çınaraltı Kıraathane": TEAHOUSE_KEEPER}
 LAG = datetime.timedelta(minutes=90)  # walking to a shift and the model's turn to ask
 

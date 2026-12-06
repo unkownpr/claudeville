@@ -114,7 +114,7 @@ ASKS_RE = re.compile(r"\?|\b(davet|gelir|gelsen|gelebilir|uğra)", re.I)
 # step made talk sound like a chat room.
 LINE_GAP = datetime.timedelta(seconds=20)
 # The same two do not open a new talk within this long of one that ended (hiz): Hasan and
-# Halil greeted again in the step their talk ended and said the same lines four times
+# Halime greeted again in the step their talk ended and said the same lines four times
 TALK_GAP = datetime.timedelta(minutes=20)
 # Others' lines we were asked about this often without answering are not asked
 # about again (run 13: 44 calls in 7 minutes over the same lines)

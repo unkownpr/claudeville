@@ -4,16 +4,16 @@
   "retention": 8,
   "curr_time": null,
   "curr_tile": null,
-  "daily_plan_req": "Burak Y\u0131ld\u0131r\u0131m sabah 9'da okul k\u00fct\u00fcphanesine gider, notlar\u0131n\u0131 okur, \u00f6\u011fleden sonra ya\u015fl\u0131larla konu\u015fur ve ge\u00e7 yatar. Bug\u00fcnk\u00fc i\u015f: ak\u015fam bakkaldan peynir ve ekmek al.",
-  "name": "Burak Y\u0131ld\u0131r\u0131m",
-  "first_name": "Burak",
+  "daily_plan_req": "Buse Y\u0131ld\u0131r\u0131m sabah 9'da okul k\u00fct\u00fcphanesine gider, notlar\u0131n\u0131 okur, \u00f6\u011fleden sonra ya\u015fl\u0131larla konu\u015fur ve ge\u00e7 yatar. Bug\u00fcnk\u00fc i\u015f: ak\u015fam bakkaldan peynir ve ekmek al.",
+  "name": "Buse Y\u0131ld\u0131r\u0131m",
+  "first_name": "Buse",
   "last_name": "Y\u0131ld\u0131r\u0131m",
   "age": 20,
   "innate": "merakl\u0131, h\u0131rsl\u0131, dalg\u0131n, sayg\u0131l\u0131",
-  "learned": "Burak Y\u0131ld\u0131r\u0131m, \u00c7\u0131narl\u0131 Okulu'nun yurdunda kalan ve tarih okuyan bir \u00fcniversite \u00f6\u011frencisidir. Bitirme tezini \u00c7\u0131narl\u0131'n\u0131n tarihi \u00fczerine yaz\u0131yor ve s\u00f6zl\u00fc tarih i\u00e7in Halil Korkmaz ile Cemal Ayd\u0131n'\u0131 dinliyor. Okul k\u00fct\u00fcphanesinde Zehra Erdem'in yan\u0131nda \u00e7al\u0131\u015f\u0131r. Ay sonlar\u0131n\u0131 Recep \u015een'in veresiye defteriyle ge\u00e7irir. Her sabah Hasan Y\u0131lmaz'\u0131n f\u0131r\u0131n\u0131ndan simit al\u0131r.",
-  "currently": "Burak Y\u0131ld\u0131r\u0131m tezinin ilk b\u00f6l\u00fcm\u00fcn\u00fc bitirmeye \u00e7al\u0131\u015f\u0131yor; Halil Korkmaz'dan yar\u0131n kasaban\u0131n eski sokak adlar\u0131n\u0131 soracak.",
-  "lifestyle": "Burak Y\u0131ld\u0131r\u0131m gece 1'de yatar, sabah 8'de kalkar, \u00f6\u011fle yeme\u011fini okul bah\u00e7esinde yer, ak\u015fam yeme\u011fini ucuz bir \u015feyle ge\u00e7i\u015ftirir.",
-  "living_area": "\u00c7\u0131narl\u0131:\u00d6\u011frenci Yurdu:Burak'\u0131n odas\u0131",
+  "learned": "Buse Y\u0131ld\u0131r\u0131m, \u00c7\u0131narl\u0131 Okulu'nun yurdunda kalan ve tarih okuyan bir \u00fcniversite \u00f6\u011frencisidir. Bitirme tezini \u00c7\u0131narl\u0131'n\u0131n tarihi \u00fczerine yaz\u0131yor ve s\u00f6zl\u00fc tarih i\u00e7in Halime Korkmaz ile Cemal Ayd\u0131n'\u0131 dinliyor. Okul k\u00fct\u00fcphanesinde Zehra Erdem'in yan\u0131nda \u00e7al\u0131\u015f\u0131r. Ay sonlar\u0131n\u0131 Recep \u015een'in veresiye defteriyle ge\u00e7irir. Her sabah Hasan Y\u0131lmaz'\u0131n f\u0131r\u0131n\u0131ndan simit al\u0131r.",
+  "currently": "Buse Y\u0131ld\u0131r\u0131m tezinin ilk b\u00f6l\u00fcm\u00fcn\u00fc bitirmeye \u00e7al\u0131\u015f\u0131yor; Halime Korkmaz'dan yar\u0131n kasaban\u0131n eski sokak adlar\u0131n\u0131 soracak.",
+  "lifestyle": "Buse Y\u0131ld\u0131r\u0131m gece 1'de yatar, sabah 8'de kalkar, \u00f6\u011fle yeme\u011fini okul bah\u00e7esinde yer, ak\u015fam yeme\u011fini ucuz bir \u015feyle ge\u00e7i\u015ftirir.",
+  "living_area": "\u00c7\u0131narl\u0131:\u00d6\u011frenci Yurdu:Buse'nin odas\u0131",
   "concept_forget": 100,
   "daily_reflection_time": 180,
   "daily_reflection_size": 5,
@@ -39,7 +39,7 @@
   "act_description": null,
   "act_pronunciatio": null,
   "act_event": [
-    "Burak Y\u0131ld\u0131r\u0131m",
+    "Buse Y\u0131ld\u0131r\u0131m",
     null,
     null
   ],
@@ -111,9 +111,9 @@
   ],
   "goals": [
     {
-      "text": "Halil \u00d6\u011fretmen'den tez i\u00e7in s\u00f6zl\u00fc tarih kayd\u0131 toplamak",
+      "text": "Halime \u00d6\u011fretmen'den tez i\u00e7in s\u00f6zl\u00fc tarih kayd\u0131 toplamak",
       "kind": "talk",
-      "who": "Halil Korkmaz",
+      "who": "Halime Korkmaz",
       "target": 8
     },
     {

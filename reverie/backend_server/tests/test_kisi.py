@@ -254,7 +254,7 @@ class VisitorBeliefTest(Town):
         self.assertLessEqual(node.certainty, 1.0)
 
     def test_at_most_two_nodes_per_say(self):
-        self.say(B, "Hasan dükkânı satıyormuş, Zehra da duymuş, Cemal ile Halil de biliyormuş")
+        self.say(B, "Hasan dükkânı satıyormuş, Zehra da duymuş, Cemal ile Halime de biliyormuş")
         self.assertLessEqual(len(self.mine(B)), 2)
 
     def test_the_visitor_path_still_answers_and_feeds(self):
