@@ -365,6 +365,10 @@ TRIP_KEPT = datetime.timedelta(minutes=30)
 # over this soon after arriving (run 24, 17:43-18:01, hakem-kosu24 #6)
 EXIT_RE = re.compile(r"\bçık(ıp|arak)\b", re.I)
 EXIT_DONE_MIN = 2
+# "continuing" after the action's time ran out: it goes on this long (the answer's own
+# duration_minutes within CONTINUE_MIN..CONTINUE_MAX), or the next step asks again about
+# nothing new (run of 6 Dec 2026: 25 of 58 same-action answers within a minute of the last)
+CONTINUE_MIN, CONTINUE_MAX = 5, 60
 
 
 def _low(text):
@@ -2009,6 +2013,15 @@ class Persona:
             bedroom = "'s room" in arena or "bedroom" in arena
         return bedroom and needs.in_sleep_hours(scratch)
 
+    def _keep_going(self, action):
+        """A "continuing" answer when the action's time is up: CONTINUE_MIN..CONTINUE_MAX more."""
+        s = self.scratch
+        if not s.act_start_time or not s.curr_time or self._action_still_in_progress():
+            return
+        asked = getattr(action, "duration_minutes", 0) or 0
+        elapsed = int((s.curr_time - s.act_start_time).total_seconds() // 60)
+        s.act_duration = elapsed + max(CONTINUE_MIN, min(int(asked), CONTINUE_MAX))
+
     def _action_still_in_progress(self) -> bool:
         """Check if current action duration hasn't elapsed."""
         if not self.scratch.act_start_time or not self.scratch.act_duration:
@@ -3323,6 +3336,7 @@ class Persona:
         if step_response.continuing:
             # Store any thoughts from the response
             self._store_thoughts(step_response.thoughts)
+            self._keep_going(step_response.action)
 
             # Handle social even when continuing (might want to respond to someone)
             next_tile = self._process_continuing_social(
