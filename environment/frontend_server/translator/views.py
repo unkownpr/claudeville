@@ -11,7 +11,7 @@ import os
 
 import requests
 from django.http import Http404, HttpResponse, JsonResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.views.decorators.csrf import csrf_exempt
 
 # Backend server URL
@@ -228,9 +228,7 @@ def api_saves(request):
 
 
 def landing(request):
-    context = {}
-    template = "landing/landing.html"
-    return render(request, template, context)
+    return redirect("home")
 
 
 def demo(request, sim_code, step, play_speed="2"):
