@@ -13,6 +13,9 @@ services:
       CLAUDEVILLE_LLM_MODEL: ${CLAUDEVILLE_LLM_MODEL:-mlx-community/Qwen3.5-9B-4bit}
       CLAUDEVILLE_LLM_CTX: ${CLAUDEVILLE_LLM_CTX:-16384}
       CLAUDEVILLE_LLM_CONCURRENCY: ${CLAUDEVILLE_LLM_CONCURRENCY:-}
+      # Key of a remote OpenAI-compatible profile (e.g. OpenCode). The page only names the
+      # variable (key_env); put the value in .env, never in the page. Add one line per key.
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
       PYTHONUNBUFFERED: "1"
     # Flow style on purpose: tests count block-style `- "` lines as ports.
     extra_hosts: ["host.docker.internal:host-gateway"]

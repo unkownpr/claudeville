@@ -264,7 +264,7 @@ class CallSeamProfilesTest(ProviderBase):
     def test_a_remote_profile_has_no_budget_and_its_own_slots(self):
         cs.ASSIGNMENTS["Aylin Demir"] = "opencode"
         with mock.patch.object(cs, "_spent_usd", 99.0), mock.patch.object(cs, "BUDGET_USD", 1.0):
-            self.assertFalse(cs.over_budget("Aylin Demir"))
+            self.assertFalse(cs._budget_out("Aylin Demir"))
         self.assertEqual(cs._concurrency("Aylin Demir"), 2)  # the profile's own limit
         self.assertEqual(cs._concurrency("Ali Usta"), 4)  # the plain local default
 
@@ -281,8 +281,8 @@ class CallSeamProfilesTest(ProviderBase):
         self.assertTrue(cs._is_local("Ali Usta"))
         self.assertEqual(cs._model_name("Aylin Demir"), "sonnet")
         with mock.patch.object(cs, "_spent_usd", 99.0), mock.patch.object(cs, "BUDGET_USD", 1.0):
-            self.assertTrue(cs.over_budget("Aylin Demir"))
-            self.assertFalse(cs.over_budget("Ali Usta"))
+            self.assertTrue(cs._budget_out("Aylin Demir"))
+            self.assertFalse(cs._budget_out("Ali Usta"))
 
     def test_a_missing_key_variable_is_an_api_fault_with_a_turkish_line_and_no_http_call(self):
         cs.ASSIGNMENTS["Aylin Demir"] = "opencode"

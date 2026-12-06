@@ -58,10 +58,18 @@ def spent_usd() -> float:
     return _spent_usd
 
 
-def over_budget(persona_name: str | None = None) -> bool:
-    if _is_local(persona_name):  # an OpenAI-compatible profile has no budget here
+def over_budget() -> bool:
+    if PROVIDER == "openai":  # a local model costs nothing: no budget
         return False
     return _spent_usd >= BUDGET_USD
+
+
+def _budget_out(persona_name: str) -> bool:
+    """The resident's call is a Claude call and the money is gone (an OpenAI-compatible
+    profile has no budget here, a Claude profile of a resident has it)."""
+    if _is_local(persona_name):
+        return False
+    return over_budget() or (PROVIDER == "openai" and _spent_usd >= BUDGET_USD)
 
 
 def set_budget_usd(value: float) -> None:
@@ -2762,7 +2770,7 @@ class UnifiedPersonaClient:
             if (
                 check_compaction
                 and not _is_local(self.persona_name)  # stateless: nothing to compact
-                and not over_budget(self.persona_name)
+                and not _budget_out(self.persona_name)
                 and self._compaction_due(context_tokens, result_text)
             ):
                 now = getattr(getattr(self.persona, "scratch", None), "curr_time", None)
@@ -2783,7 +2791,7 @@ class UnifiedPersonaClient:
     ) -> ModelReply:
         """Budget, slot, one _call_model, slot released, counters + call log + last_error.
         `broke`: why the answer before this retry was dropped (kept in the call log)."""
-        if over_budget(self.persona_name):
+        if _budget_out(self.persona_name):
             raise BudgetExceeded(f"${_spent_usd:.2f} of ${BUDGET_USD:.2f} spent")
         sem = _slot_semaphore(self.persona_name)
         if sem is not None:
@@ -2793,7 +2801,7 @@ class UnifiedPersonaClient:
             finally:
                 _stats["waiting"] -= 1
         try:
-            if over_budget(self.persona_name):  # the budget may have run out while waiting for the slot
+            if _budget_out(self.persona_name):  # the budget may have run out while waiting for the slot
                 raise BudgetExceeded(f"${_spent_usd:.2f} of ${BUDGET_USD:.2f} spent")
             started = time.monotonic()
             reply = await self._call_model(prompt, timeout, kind, schema)

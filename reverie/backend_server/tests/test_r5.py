@@ -86,7 +86,7 @@ const byId = id => cache[id] || (cache[id] = new El(id));
 const urls = [];
 const queue = input.replies;
 const sandbox = {
-  document: { getElementById: byId }, location: { reload() {} }, localStorage: { getItem: () => null, setItem() {} },
+  document: { getElementById: byId, querySelectorAll: () => [] }, location: { reload() {} }, localStorage: { getItem: () => null, setItem() {} },
   CSRF_TOKEN: "t", step: 0, Date, console, setInterval() {}, setTimeout() {}, JSON, Number,
   refreshBudget() {}, showNightSkip() {}, syncSendState: undefined,
   statusLog: [],
