@@ -244,3 +244,171 @@ class LayoutTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# -- after the audit (2026-12-06, second pass): fog, the far zoom, a crowd, the Akış place ---
+def js_const(src: str, name: str) -> str:
+    """`const NAME = {...};` (braces counted) out of a page script."""
+    start = src.index(f"const {name} = ")
+    depth = 0
+    for i in range(src.index("{", start), len(src)):
+        depth += {"{": 1, "}": -1}.get(src[i], 0)
+        if depth == 0:
+            return src[start:i + 1] + ";"
+    raise ValueError(name)
+
+
+class FogTest(unittest.TestCase):
+    """Fog was a light grey veil (alpha 0.32) hard to tell from snow; now a darker veil plus
+    pale banks drifting across the view."""
+
+    DRIVER = FAKE_DOM + EXTRA + r"""
+const calls = [];
+const g = new Proxy({}, { get: (t, k) => (...a) => { calls.push([k, ...a]); return g; } });
+let tick = null;
+const sb = { document: { getElementById: () => null, querySelector: () => null }, worldSky: null,
+  mapBounds: { width: 100, height: 100 }, NIGHT_DEPTH: 3, LABEL_DEPTH: 4, Math, console,
+  gameScene: { add: { graphics: () => g }, scale: { width: 800, height: 600 }, cameras: { main: { zoom: 0.25 } },
+    time: { addEvent: o => { tick = o.callback; return { remove() {} }; } } } };
+vm.runInNewContext(code + "\n;this.setSky = setSky; this.tint = WEATHER_TINT;", sb);
+sb.setSky("sisli", null);
+tick(); tick();
+const last = k => calls.filter(c => c[0] === k).pop();
+console.log(JSON.stringify({ tint: sb.tint, ellipses: calls.filter(c => c[0] === "fillEllipse").length,
+  scale: last("setScale"), pos: last("setPosition") }));
+"""
+
+    def test_fog_is_darker_than_snow_and_its_banks_drift(self):
+        js = MAIN.read_text()
+        code = "\n".join([js_const(js, "WEATHER_TINT"), js_const(js, "WEATHER_FALL"),
+                          re.search(r"const FOG_BANKS = .*;", js).group(0),
+                          js_function(js, "setSky")])
+        got = run_node(self.DRIVER, code)
+        fog, snow = got["tint"]["sisli"], got["tint"]["karlı"]
+        self.assertGreaterEqual(fog[1], 0.4)
+        self.assertLess(fog[0] & 0xff, snow[0] & 0xff)  # a grey, not snow's pale blue
+        self.assertGreaterEqual(got["ellipses"], 2 * 6)  # every bank drawn on every tick
+        # zoomed out to 0.25 the banks still cover the whole view, not a patch in the middle
+        self.assertEqual((got["scale"], got["pos"]), (["setScale", 4], ["setPosition", -1200, -900]))
+
+
+class FarZoomTest(unittest.TestCase):
+    """At 0.25 the map (140x100 tiles) is narrower than a wide window: Phaser pinned it left and
+    left a black strip on the right. Bounds widened to the view keep the map in the middle."""
+
+    DRIVER = FAKE_DOM + r"""
+const sb = {};
+vm.runInNewContext(code + "\n;this.f = cameraBounds;", sb);
+console.log(JSON.stringify({ far: sb.f(4480, 3200, 1920, 1080, 0.25), near: sb.f(4480, 3200, 1920, 1080, 1),
+  phone: sb.f(4480, 3200, 390, 844, 0.25) }));
+"""
+
+    def test_a_small_map_sits_in_the_middle_of_the_view(self):
+        got = run_node(self.DRIVER, js_function(MAIN.read_text(), "cameraBounds"))
+        self.assertEqual(got["far"], [-1600, -560, 7680, 4320])  # the map's middle is the view's
+        self.assertEqual(got["near"], [0, 0, 4480, 3200])        # a big map keeps its own bounds
+        self.assertEqual(got["phone"], [0, -88, 4480, 3376])
+
+    def test_the_ground_round_the_map_is_the_page_ground(self):
+        page = re.search(r"body\s*\{[^}]*background:\s*(#[0-9a-f]{6})", CSS.read_text()).group(1)
+        self.assertIn(f'backgroundColor: "{page}"', MAIN.read_text())
+
+
+class CrowdTest(unittest.TestCase):
+    """In a crowd the name labels and balloons lay over each other ("Bu Halime")."""
+
+    DRIVER = FAKE_DOM + r"""
+const sb = {};
+vm.runInNewContext(code + "\n;this.stack = stackLabels; this.small = smallBubbles;", sb);
+const L = (key, x, y) => ({ key, x, y, w: 60, h: 20 });
+const B = (key, x, y, rank) => ({ key, x, y, w: 160, h: 40, rank });
+console.log(JSON.stringify({
+  three: sb.stack([L("c", 100, 100), L("a", 100, 100), L("b", 110, 105)]),
+  apart: sb.stack([L("a", 0, 0), L("b", 200, 0)]),
+  bubbles: [...sb.small([B("old/s", 100, 50, -1), B("new/s", 120, 60, -2), B("x/a", 110, 40, 1e9 - 3),
+    B("far/s", 900, 50, -4)])].sort(),
+}));
+"""
+
+    def test_labels_stack_and_only_the_front_balloon_is_whole(self):
+        got = run_node(self.DRIVER, "\n".join(
+            js_function(MAIN.read_text(), f) for f in ("overlaps", "stackLabels", "smallBubbles")))
+        self.assertEqual(sorted(got["three"].values()), [0, 21, 42])
+        self.assertEqual(got["apart"], {"a": 0, "b": 0})
+        # the newest speech line stays whole; the older line and the action over it shrink
+        self.assertEqual(got["bubbles"], ["old/s", "x/a"])
+
+    PLACE = FAKE_DOM + r"""
+const box = () => ({ setPosition() { return this; }, setScale(v) { this.scale = v; return this; },
+  setDepth(v) { this.depth = v; return this; } });
+const sb = { speechBubbles: { A: { box: box(), small: false } }, actionBubbles: { B: { box: box(), small: true } },
+  pronunciatios: { A: { x: 0, y: 0 }, B: { x: 0, y: 0 } }, placeMoodDot() {}, LABEL_DEPTH: 4, zoomLevel: 1,
+  BUBBLE_SMALL: 0.55 };
+vm.runInNewContext(code, sb);
+sb.placeBubble("A"); sb.placeBubble("B");
+const a = sb.speechBubbles.A.box, b = sb.actionBubbles.B.box;
+console.log(JSON.stringify({ whole: [a.scale, a.depth], small: [b.scale, b.depth] }));
+"""
+
+    def test_a_shrunk_balloon_sits_under_the_whole_one(self):
+        """Screen check: the small action balloons lay on top of the line being read."""
+        got = run_node(self.PLACE, js_function(MAIN.read_text(), "placeBubble"))
+        self.assertEqual(got["whole"], [1, 4.6])
+        self.assertEqual(got["small"], [0.55, 4.5])
+
+    def test_every_label_position_goes_through_the_stack(self):
+        js = MAIN.read_text()
+        self.assertNotIn("nameLabels[name].setPosition(", js)
+        self.assertIn("declutter();", js.split("function update(")[1].split("tickBubbles(")[0])
+
+
+class FeedPlaceTest(unittest.TestCase):
+    """Akış said "engel koydu (45, 7)"; the server now sends the place with its cases."""
+
+    DRIVER = FAKE_DOM + r"""
+const sb = { ITEM_TR: {} };
+vm.runInNewContext(code + "\n;this.F = FEED_LINES;", sb);
+const F = sb.F;
+console.log(JSON.stringify([
+  F.block({ x: 45, y: 7, on: true, place_to: "Arasta'ya", place_in: "Arasta'da" }),
+  F.block({ x: 45, y: 7, on: false, place_to: "Arasta'ya", place_in: "Arasta'da" }),
+  F.block({ x: 45, y: 7, on: true }),
+  F.prop({ x: 3, y: 4, name: "bank", on: true, place_to: "Has Fırın'a", place_in: "Has Fırın'da" }),
+  F.prop({ x: 3, y: 4, name: "bank", on: false, place_in: "Has Fırın'da" }),
+  F.prop({ x: 3, y: 4, name: "bank", on: false }),
+]));
+"""
+
+    def test_the_line_names_the_place_and_a_street_keeps_the_tile(self):
+        js = (TEMPLATES / "outside_script.html").read_text()
+        code = js_function(js, "tileText") + "\n" + js_function(js, "joinNames") + "\n" + \
+            js_const(js, "FEED_LINES")
+        got = run_node(self.DRIVER, code)
+        self.assertEqual([g[1] for g in got], [
+            "Arasta'ya engel koydu", "Arasta'daki engeli kaldırdı", "engel koydu (45, 7)",
+            "Has Fırın'a bank kondu", "Has Fırın'daki bank kaldırıldı", "bank kaldırıldı (3, 4)"])
+
+
+class DragRefusalLineTest(unittest.TestCase):
+    """A refused drop showed its message twice: as the drag's note and, left over, on the open
+    card's Konuş line (seen on the screen check, 2026-12-06)."""
+
+    DRIVER = FAKE_DOM + r"""
+const err = new El("outside-error");
+const sb = { window: {}, $: id => err, lastReply: { message: "Sakin yerleştirildi." }, console,
+  send: async c => { if (c.bad) { err.textContent = "Bu kare yürünemez (duvar ya da engel)."; return false; } return true; } };
+vm.runInNewContext(code, sb);
+(async () => {
+  const bad = await sb.window.moveSend({ bad: true }), left = err.textContent;
+  const good = await sb.window.moveSend({});
+  console.log(JSON.stringify({ bad, left, good }));
+})();
+"""
+
+    def test_the_refusal_goes_to_the_drag_and_not_to_the_card(self):
+        js = (TEMPLATES / "outside_script.html").read_text()
+        block = re.search(r"\twindow\.moveSend = async function[\s\S]*?\n\t\};", js).group(0)
+        got = run_node(self.DRIVER, block)
+        self.assertEqual(got["bad"], {"ok": False, "message": "Bu kare yürünemez (duvar ya da engel)."})
+        self.assertEqual(got["left"], "")
+        self.assertEqual(got["good"], {"ok": True, "message": "Sakin yerleştirildi."})
