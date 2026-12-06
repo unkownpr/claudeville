@@ -226,16 +226,22 @@
 	let isSkipping = false;
 	let playbackSpeed = 5;
 
+	const TARGET_BUFFER = 3;      // Target number of steps to keep buffered ahead (backend)
+	const BATCH_SIZE = 2;         // Steps to request per batch
+
 	// ---- playback tempo
-	// The player holds about TEMPO_BUFFER steps ahead: with fewer it plays slower, with more a
-	// little faster, eased over TEMPO_EASE_MS so the walk never jumps between speeds. A model
-	// call that keeps the backend busy shows as a slower walk, not as a freeze and a jump.
-	const TEMPO_BUFFER = 4;
+	// The player aims at TEMPO_BUFFER steps ahead (fetched + the backend's queue): with fewer it
+	// plays slower, with more a little faster up to TEMPO_MAX at the most it ever holds (one
+	// batch over the target), eased over TEMPO_EASE_MS so the walk never jumps between speeds.
+	// A model call that keeps the backend busy shows as a slower walk, not a freeze and a jump.
+	const TEMPO_BUFFER = PREFETCH + TARGET_BUFFER;
 	const TEMPO_MIN = 0.25, TEMPO_MAX = 1.3;
 	const TEMPO_EASE_MS = 1500;
 	const THINKING_AFTER_MS = 300;  // nothing to play this long: the "düşünüyor…" mark shows
 	function tempoTarget(buffered) {
-		return Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, TEMPO_MIN + (1 - TEMPO_MIN) * buffered / TEMPO_BUFFER));
+		const b = Math.max(0, buffered);
+		if (b <= TEMPO_BUFFER) return TEMPO_MIN + (1 - TEMPO_MIN) * b / TEMPO_BUFFER;
+		return Math.min(TEMPO_MAX, 1 + (TEMPO_MAX - 1) * (b - TEMPO_BUFFER) / BATCH_SIZE);
 	}
 	function easeTempo(tempo, buffered, ms) {
 		return tempo + (tempoTarget(buffered) - tempo) * Math.min(1, ms / TEMPO_EASE_MS);
@@ -258,8 +264,6 @@
 	let queuedMovements = 0;      // Steps queued but not yet animated
 	let displayedStep = step;     // Step currently being displayed
 	let simulatedStep = step;     // Step simulated on backend
-	const TARGET_BUFFER = 3;      // Target number of steps to keep buffered ahead
-	const BATCH_SIZE = 2;         // Steps to request per batch
 	const SIM_DOWN_RETRY_MS = 3000;  // pause after an llm_down answer
 	let simDownUntil = 0;
 
@@ -1418,7 +1422,8 @@
 				return { hasMovements: false, hadNewAction: false };
 			}
 
-			return { hasMovements: true, movement: result };
+			// the backend's queue after this one: the count stays live while a batch runs
+			return { hasMovements: true, movement: result, queued: result.queued };
 
 		} catch (error) {
 			console.error('[POLL] Request failed:', error);
@@ -2217,6 +2222,8 @@
 			actionEl.title = actionText;
 			const chipEl = document.getElementById("chip__" + curr_persona_name_os);
 			if (chipEl && actionText) chipEl.classList.add("has-data");
+			// the resident's model call is still out: a small "düşünüyor" mark on the portrait
+			if (chipEl) chipEl.classList.toggle("chip-thinking", !!personaData["thinking"]);
 			// video mode: the selected resident's new action is the caption; with nobody
 			// selected the newest changed action of anyone is
 			if (actionText && lastActionText[curr_persona_name] !== actionText) {
@@ -2749,7 +2756,8 @@
 	    pollMovements().then(result => {
 	      pollInProgress = false;
 	      if (result.hasMovements) {
-	        queuedMovements = Math.max(0, queuedMovements - 1);
+	        queuedMovements = typeof result.queued === "number"
+	          ? result.queued : Math.max(0, queuedMovements - 1);
 	        movementQueue.push(result.movement);
 	      }
 	      maybeRequestSimulation();
@@ -2758,7 +2766,8 @@
 
 	  // Walk; time left over when a step ends carries into the next one
 	  let ms = Math.min(elapsed, 250);  // a backgrounded tab returns a huge gap
-	  tempo = easeTempo(tempo, movementQueue.length + queuedMovements, ms);
+	  // Skipping runs at full speed: the tempo would slow it while the buffer is short
+	  tempo = isSkipping ? 1 : easeTempo(tempo, movementQueue.length + queuedMovements, ms);
 	  tickBubbles(ms);
 	  while (ms > 0) {
 	    if (!segment) {

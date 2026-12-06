@@ -380,6 +380,12 @@ class Scratch:
         scratch["planned_path"] = self.planned_path
 
         scratch["state"] = persist.dump_state(self)
+        # A visitor's lines a call still out was asked with (moved inbox -> heard, not saved):
+        # a run resumed from this save asks them again instead of losing them
+        heard = list(getattr(self, "player_heard", None) or [])
+        if heard:
+            scratch["state"]["player_inbox"] = persist._enc(
+                heard + list(getattr(self, "player_inbox", None) or []))
 
         atomic_write_json(out_json, scratch, indent=2)
 

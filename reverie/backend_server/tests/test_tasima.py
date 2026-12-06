@@ -196,7 +196,7 @@ class LongRunWithMovesTest(unittest.TestCase):
         cls.addClassCleanup(almanac.set_owner_weather, None)
         rnd = random.Random(11)
         cls.moves, cls.refused, cls.bad = [], 0, []
-        with TownRun(provider="openai", sec_per_step=30, start="December 7, 2026, 06:00:00") as town:
+        with TownRun(provider="openai", sec_per_step=120, start="December 7, 2026, 06:00:00") as town:
             server = town.server
             town.start_web()
             names = sorted(server.personas)

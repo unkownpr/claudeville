@@ -811,13 +811,23 @@ class ReverieServer:
                 return key
         return None
 
-    def _switch_base(self, fork_sim_code):
+    def _switch_base(self, fork_sim_code, save_old=False):
         """
-        Replace an untouched run (no step yet, so no Claude call and no memory)
-        with a new run of another base. Caller holds _step_lock.
+        Replace the run with a new run of another base (save_old: the old town is saved
+        first). Caller holds _step_lock. Runs on the model loop's thread: a call still out is
+        cancelled there before the module state is reset, so its answer never writes the old
+        run's feelings or money into the new run.
         """
-        _reset_modules()
+        _on_loop(lambda: self._switch_base_on_loop(fork_sim_code, save_old))
+
+    def _switch_base_on_loop(self, fork_sim_code, save_old):
+        if save_old:
+            try:
+                self._save_unlocked()  # the old town is kept whole
+            except Exception as e:
+                cli.print_error(f"Save before the new town failed: {e}")
         self._drop_thinking()
+        _reset_modules()
         self.__dict__.pop("_event_tiles", None)
         with self._movements_lock:
             self._pending_movements = []
@@ -855,7 +865,8 @@ class ReverieServer:
                 if self._pending_movements:
                     # Return oldest pending movement
                     movement = self._pending_movements.pop(0)
-                    return jsonify(movement)
+                    # queued: what is left, so the page's count stays live during a batch
+                    return jsonify({**movement, "queued": len(self._pending_movements)})
                 else:
                     # No pending movements
                     return jsonify({"empty": True, "step": self.step})
@@ -1015,12 +1026,8 @@ class ReverieServer:
                             "Bu koşu ilerledi. Yeni sakin seti için 'Yeni kasaba'yı seç ya da "
                             "sunucuyu yeniden başlat."
                         )
-                    if self.step != 0:
-                        try:
-                            self._save_unlocked()  # the old town is kept whole
-                        except Exception as e:
-                            cli.print_error(f"Save before the new town failed: {e}")
-                    self._switch_base(START_BASES[base] if base is not None else self.fork_sim_code)
+                    self._switch_base(START_BASES[base] if base is not None else self.fork_sim_code,
+                                      save_old=self.step != 0)
                     reload = True
 
                 if budget is not None:
@@ -1065,10 +1072,12 @@ class ReverieServer:
                 return _locked()
             self.started = False
             self.start_id = None
-            # A batch still running saves itself when it ends (SERVE) or at the next hour
+            # A batch still running saves itself when it ends (SERVE) or at the next hour.
+            # Calls still out keep going (their answer lands after Başlat); the save runs on
+            # the loop's thread, so an answer never lands halfway through it.
             if self._step_lock.acquire(blocking=False):
                 try:
-                    self._save_unlocked()
+                    _on_loop(self._save_unlocked)
                 except Exception as e:
                     cli.print_error(f"Save on stop failed: {e}")
                 finally:
@@ -1405,9 +1414,14 @@ class ReverieServer:
         # This allows CLI "run" commands to work alongside frontend requests.
         environment = data.get("environment", {})
 
-        # Owner commands that came in while the last step ran
+        # Owner commands that came in while the last step ran. A resident they carried stands
+        # on the new tile: the caller's environment was built before it.
         if getattr(self, "sim_code", None):
+            before = dict(self.personas_tile)
             self._apply_owner(self._get_desk())
+            for name, tile in self.personas_tile.items():
+                if name in environment and tuple(tile) != tuple(before.get(name) or ()):
+                    environment[name] = {"x": tile[0], "y": tile[1]}
 
         # Clean up game object events from previous cycle
         for key, val in self._game_obj_cleanup.items():
@@ -1665,11 +1679,22 @@ class ReverieServer:
         return entry
 
     def _drop_thinking(self):
-        """Forget the calls still out (another run is loaded): they are cancelled."""
+        """Forget the calls still out (another run is loaded): they are cancelled and the
+        residents' sessions dropped. On the loop's thread the cancel is immediate: an answer
+        that came but whose task has not resumed yet is thrown away, not applied."""
         thinking = self.__dict__.pop("_thinking", None) or {}
-        loop = claude_structure._get_or_start_loop()
-        for task in {task for task, _, _ in thinking.values()}:
-            loop.call_soon_threadsafe(task.cancel)
+        if not thinking:
+            return
+        tasks = {task for task, _, _ in thinking.values() if task is not None}
+        if threading.current_thread() is not claude_structure._loop_thread:
+            loop = claude_structure._get_or_start_loop()
+            for task in tasks:
+                loop.call_soon_threadsafe(task.cancel)
+            return
+        for task in tasks:
+            task.cancel()
+        claude_structure.forget_sessions(
+            name for name, (task, _, _) in thinking.items() if task is not None and not task.done())
 
     def _end_step(self, movements):
         """Record the step (movement file), advance step and clock, queue it."""
