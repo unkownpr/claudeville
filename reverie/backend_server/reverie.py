@@ -1089,7 +1089,7 @@ class ReverieServer:
             # Free now: apply at once; else the next step start applies it
             if self._step_lock.acquire(blocking=False):
                 try:
-                    _on_loop(lambda: desk.apply_pending(self))
+                    _on_loop(lambda: self._apply_owner(desk))
                 finally:
                     self._step_lock.release()
             return jsonify({"status": "queued", "message": message,
@@ -1405,7 +1405,7 @@ class ReverieServer:
 
         # Owner commands that came in while the last step ran
         if getattr(self, "sim_code", None):
-            self._get_desk().apply_pending(self)
+            self._apply_owner(self._get_desk())
 
         # Clean up game object events from previous cycle
         for key, val in self._game_obj_cleanup.items():
@@ -1620,6 +1620,18 @@ class ReverieServer:
         }
 
         return self._end_step(movements)
+
+    def _apply_owner(self, desk):
+        """The owner's queued commands, now. A changed world (weather, walls, things, lights) also
+        goes onto the steps made and not yet taken by the page: it shows after the page's own few
+        fetched steps instead of after the whole buffer."""
+        had = bool(getattr(desk, "_queue", None))
+        desk.apply_pending(self)
+        if had and getattr(self, "sim_code", None):
+            world = desk.public_world()
+            with self._movements_lock:
+                for ahead in self._pending_movements:
+                    ahead.setdefault("meta", {})["world"] = world
 
     def _step_wait(self):
         """Seconds this step waits for the calls it starts (None: all of them)."""

@@ -182,6 +182,26 @@ class OwnerCommandLatencyTest(unittest.TestCase):
         self.assertTrue(moved["persona"]["A"]["thinking"])
 
 
+class WorldOnQueuedStepsTest(unittest.TestCase):
+    def test_a_world_change_goes_onto_the_steps_already_made(self):
+        server = make_step_server([StepPersona("A")])
+        server.sim_code = "sim"
+        world = {"weather": "açık"}
+        desk = SimpleNamespace(_queue=[{"type": "weather"}], public_world=lambda: dict(world))
+
+        def apply(rs):
+            desk._queue = []
+            world["weather"] = "yağmurlu"
+        desk.apply_pending = apply
+        server._pending_movements = [{"meta": {"world": {"weather": "açık"}}}, {"meta": {}}]
+        server._apply_owner(desk)
+        self.assertEqual([m["meta"]["world"]["weather"] for m in server._pending_movements],
+                         ["yağmurlu", "yağmurlu"])
+        server._pending_movements.append({"meta": {"world": {"weather": "x"}}})
+        server._apply_owner(desk)  # nothing queued: the steps stay as they are
+        self.assertEqual(server._pending_movements[-1]["meta"]["world"]["weather"], "x")
+
+
 class StatusBufferTest(unittest.TestCase):
     def test_status_shows_buffer_depth_age_and_who_thinks(self):
         server = make_step_server([StepPersona("A"), StepPersona("B")])
