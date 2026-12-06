@@ -107,6 +107,15 @@ def seed_gift(persona, amount):
                       agency="other"))
 
 
+def seed_moved(persona, where):
+    """The owner picked the resident up and put them down elsewhere: startled, uneasy."""
+    if not places.active().sectors or not persona.scratch.curr_time:
+        return False
+    return seed(persona, f"moved@{persona.scratch.curr_time:%H%M}",
+                _item("surprise", f"Birden {where} bulundun; buraya nasıl geldiğini bilmiyorsun",
+                      -0.35, 0.55))
+
+
 def _sector(scratch):
     parts = (getattr(scratch, "act_address", None) or "").split(":")
     return parts[1] if len(parts) > 1 else ""

@@ -849,6 +849,108 @@
 		} });
 	}
 	// ---- end world
+	// ---- drag: the owner picks a resident up and puts them down on another tile. A press on a
+	// sprite that moves DRAG_PX or more is a drag (a still release stays the click that opens the
+	// card; a press on bare ground still pans). The sprite stays put until the server takes the
+	// move: a ghost copy follows the pointer and the tile under it is green (the map says yes) or
+	// red, a hint only, the server decides. A refused drop leaves the resident where they were and
+	// shows the server's message. The pointer hooks (dragPress/dragMove/dragRelease) sit in create().
+	const DRAG_PX = 4;
+	let dragCand = null;  // { name, x, y }: pressed on a resident, not moved far enough yet
+	let dragNow = null;   // { name, ghost, mark, tile, ok }
+
+	function dragTileOk(name, x, y) {
+		if (x < 0 || y < 0 || (x + 1) * tile_width > mapBounds.width || (y + 1) * tile_width > mapBounds.height) return false;
+		if (blockedAt(x, y)) return false;
+		for (const n in personaTile) {
+			if (n !== name && personaTile[n][0] === x && personaTile[n][1] === y) return false;
+		}
+		const w = worldKey ? JSON.parse(worldKey) : {};
+		return !(w.blocks || []).some(t => t[0] === x && t[1] === y) &&
+			!(w.props || []).some(p => p.x === x && p.y === y);
+	}
+
+	function dragMsg(text) {
+		let el = document.getElementById("drag-msg");
+		if (!el) {
+			el = document.createElement("div");
+			el.id = "drag-msg";
+			el.setAttribute("role", "status");
+			Object.assign(el.style, { position: "fixed", left: "50%", bottom: "72px", transform: "translateX(-50%)",
+				background: "rgba(30,30,30,0.92)", color: "#fff", padding: "6px 12px", borderRadius: "8px",
+				font: "13px sans-serif", zIndex: "50", pointerEvents: "none" });
+			document.body.appendChild(el);
+		}
+		el.textContent = text || "";  // the server's text: textContent only
+		el.style.display = text ? "block" : "none";
+		clearTimeout(dragMsg.timer);
+		if (text) dragMsg.timer = setTimeout(() => { el.style.display = "none"; }, 4000);
+	}
+
+	function dragPress(pointer) {
+		dragCand = null;
+		if (pointer.button !== 0 || !webStarted) return;  // before the run starts nobody can be moved
+		const name = personaAtPoint(pointer.worldX, pointer.worldY);
+		if (name) dragCand = { name, x: pointer.x, y: pointer.y };
+	}
+
+	// true = the drag has this pointer move (the map must not pan)
+	function dragMove(pointer) {
+		if (!dragNow) {
+			if (!dragCand || !pointer.isDown ||
+				Math.hypot(pointer.x - dragCand.x, pointer.y - dragCand.y) < DRAG_PX) return false;
+			const s = personas[dragCand.name];
+			if (mainCamera) { mainCamera.scrollX = scrollStart.x; mainCamera.scrollY = scrollStart.y; }  // undo the pan so far
+			const ghost = gameScene.add.sprite(s.x, s.y, s.texture.key, s.frame.name)
+				.setOrigin(0.5, 1).setScale(s.scaleX, s.scaleY).setDepth(LABEL_DEPTH + 2).setAlpha(0.85);
+			const mark = gameScene.add.graphics().setDepth(LABEL_DEPTH + 1);
+			s.setAlpha(0.35);
+			dragNow = { name: dragCand.name, ghost, mark, tile: null, ok: false };
+		}
+		const x = Math.floor(pointer.worldX / tile_width), y = Math.floor(pointer.worldY / tile_width);
+		dragNow.tile = [x, y];
+		dragNow.ok = dragTileOk(dragNow.name, x, y);
+		dragNow.ghost.setPosition(pointer.worldX, pointer.worldY);
+		dragNow.mark.clear();
+		dragNow.mark.fillStyle(dragNow.ok ? 0x2ecc71 : 0xe74c3c, 0.45)
+			.fillRect(x * tile_width, y * tile_width, tile_width, tile_width);
+		return true;
+	}
+
+	// true = a drag ended here (no click); the drop goes to the server, which decides
+	function dragRelease(pointer) {
+		const d = dragNow;
+		dragCand = null;
+		dragNow = null;
+		if (!d) return false;
+		d.ghost.destroy();
+		d.mark.destroy();
+		personas[d.name].setAlpha(1);
+		dragSettle(d.name, d.tile[0], d.tile[1]);
+		return true;
+	}
+
+	async function dragSettle(name, x, y) {
+		const r = await moveSend({ type: "move", name, x, y });  // outside_script
+		dragMsg(r.message);
+		if (r.ok) dragPlace(name, [x, y]);
+	}
+
+	// The server put the resident there: show them there at once and drop the steps already
+	// fetched that still walk the old way (the server patched its own buffer the same way)
+	function dragPlace(name, tile) {
+		const [fx, fy] = tileFeet(tile);
+		resetPose(name);
+		lyingWanted[name] = null;
+		seatWanted[name] = null;
+		personaTile[name] = tile.slice();
+		walkFrom[name] = [fx, fy];
+		setSpritePosition(name, fx, fy);
+		const stale = m => { const d = m && m.persona && m.persona[name]; if (d) d.movement = tile.slice(); };
+		movementQueue.forEach(stale);
+		if (segment) stale(segment.movement);
+	}
+	// ---- end drag
 
 	document.getElementById("start-form").addEventListener("submit", async function(e) {
 		e.preventDefault();
@@ -1877,9 +1979,11 @@
 	      scrollStart.x = camera.scrollX;
 	      scrollStart.y = camera.scrollY;
 	    }
+	    dragPress(pointer);
 	  });
 
 	  this.input.on('pointermove', function(pointer) {
+	    if (dragMove(pointer)) return;  // a resident is being carried: the map stays
 	    if (isDragging && pointer.isDown) {
 	      // Dragging the map releases a followed persona
 	      if (camera._follow && Math.hypot(pointer.x - dragStart.x, pointer.y - dragStart.y) > 4) {
@@ -1901,6 +2005,7 @@
 	  this.input.on('pointerup', function(pointer) {
 	    const wasDown = isDragging;
 	    isDragging = false;
+	    if (dragRelease(pointer)) return;
 	    if (!wasDown || pointer.button !== 0 || pointer.getDistance() >= 5) return;
 	    // Dünya tab with a mode on: the click picks the tile (outside_script's worldClick)
 	    if (typeof worldClick === "function" &&

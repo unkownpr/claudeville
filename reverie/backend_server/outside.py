@@ -714,6 +714,102 @@ def _notice_world(desk, reverie, now):
             _sight(persona.scratch, _notice_text(desk, tile), now, _sector_now(reverie, persona))
 
 
+# -- move: the owner picks a resident up and puts them down on another tile ----------
+def _move_problem(desk, reverie, cmd):
+    """Why this resident cannot be put on that tile, in Turkish; None when they can."""
+    name = cmd.get("name")
+    if not isinstance(name, str) or name not in desk.roster():
+        return "Böyle bir sakin yok."
+    maze = getattr(reverie, "maze", None)
+    if not hasattr(maze, "walkable"):
+        return "Harita yok."
+    tile = _tile(cmd, maze)
+    if tile is None:
+        return "Kare haritanın içinde olmalı (x, y tam sayı)."
+    tiles = getattr(reverie, "personas_tile", None) or {}
+    if tuple(tiles.get(name) or ()) == tile:
+        return "Zaten bu karede."
+    if not maze.walkable(tile):
+        return "Bu kare yürünemez (duvar ya da engel)."
+    if tile in desk.world["props"] or maze.access_tile(tile).get("game_object"):
+        return "Bu karede bir eşya var; sakin oraya konamaz."
+    if tile in {tuple(t) for n, t in tiles.items() if n != name}:
+        return "Bu karede biri duruyor."
+    return None
+
+
+def _move_check(desk, cmd):
+    problem = _move_problem(desk, desk.reverie, cmd)
+    return Reply(False, problem) if problem else Reply(True, "Sakin yerleştirildi.")
+
+
+def _place_phrase(maze, tile):
+    """Where a tile is, for a resident's own words: the sector's name, else the street."""
+    try:
+        sector = maze.get_tile_path(tile, "sector").split(":")[1]
+    except (IndexError, KeyError, TypeError, AttributeError):
+        sector = ""
+    return sector or "sokakta bir yer"
+
+
+def _move_apply(desk, reverie, cmd):
+    """The resident is on the new tile now: a talk they were in is over, a sleeper is awake, the
+    walk they planned is gone, and they (and those near) take it in once as a sighting (the
+    resident's next own step call decides what to do; no model call here)."""
+    if _move_problem(desk, reverie, cmd):  # the town moved since the check: not applied
+        return
+    name, tile = cmd["name"], (cmd["x"], cmd["y"])
+    persona, maze = reverie.personas[name], reverie.maze
+    s = persona.scratch
+    old = tuple(reverie.personas_tile[name])
+    if getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None):
+        group = reverie.active_conversations.get(getattr(s, "conversation_group_id", None) or "")
+        reverie._end_and_store_conversation(persona, "you were carried off")
+        persona.end_talk_action()
+        s.conversation_group_id = None
+        if group:
+            group.remove_participant(name)
+            group.said_goodbye.add(name)
+    maze.remove_subject_events_from_tile(name, old)
+    reverie.personas_tile[name] = tile
+    s.curr_tile = tile
+    s.planned_path, s.act_path_set = [], False
+    with getattr(reverie, "_movements_lock", None) or threading.Lock():
+        for ahead in getattr(reverie, "_pending_movements", None) or []:  # steps computed before
+            entry = (ahead.get("persona") or {}).get(name)  # the move still walk the old way
+            if entry:
+                entry["movement"] = tile
+    where = _place_phrase(maze, tile)
+    now = s.curr_time or reverie.curr_time
+    if needs.is_asleep(s):  # woken: awake before the sighting is shown
+        try:
+            address = maze.get_tile_path(tile, "arena")
+        except (IndexError, KeyError, TypeError, AttributeError):
+            address = s.act_address
+        s.add_new_action(address, 1, "uyanıyor, şaşkınlıkla etrafına bakıyor", "😳",
+                         (name, "is", "waking"), None, None, None, None, None, None,
+                         (None, None, None))
+    _sight(s, f"Kendini birden şurada buldun: {where}; buraya nasıl geldiğini bilmiyorsun",
+           now, _sector_now(reverie, persona))
+    try:
+        heart.seed_moved(persona, where)  # a feeling must never undo the move
+    except (AttributeError, TypeError, ValueError):
+        pass
+    for other_name, other in reverie.personas.items():  # those who see it appear
+        at = (getattr(reverie, "personas_tile", None) or {}).get(other_name)
+        if other_name == name or at is None or needs.is_asleep(other.scratch):
+            continue
+        at = tuple(at)
+        if max(abs(at[0] - tile[0]), abs(at[1] - tile[1])) > NOTICE_R:
+            continue
+        if hasattr(maze, "has_line_of_sight") and not maze.has_line_of_sight(at, tile):
+            continue
+        _sight(other.scratch, f"{name} birden burada belirdi; nereden geldiğini kimse görmedi",
+               now, _sector_now(reverie, other))
+    desk.feed_add({"type": "move", "name": name, "x": tile[0], "y": tile[1],
+                   "from": list(old)})
+
+
 # type -> (check at submit, apply under the step lock)
 HANDLERS = {
     "say": (_say_check, _say_apply),
@@ -725,6 +821,7 @@ HANDLERS = {
     "weather": (_weather_check, _weather_apply),
     "block": (_block_check, _block_apply),
     "prop": (_prop_check, _prop_apply),
+    "move": (_move_check, _move_apply),
 }
 
 
