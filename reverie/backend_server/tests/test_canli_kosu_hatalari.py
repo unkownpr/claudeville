@@ -112,5 +112,52 @@ class StrangerWordsTest(unittest.TestCase):
         self.assertIn("Bu sesi daha önce de duydun; bu 3. kez.", text)
 
 
+class MoveFeedLineTest(unittest.TestCase):
+    """#6: the server sends a "move" feed item; the page had no line for it (FEED_LINES), so
+    the owner's carrying a resident never showed in Akış. outside_script run by node."""
+
+    def test_a_move_shows_as_carried_to_the_place(self):
+        from tests.test_outside_page import ShowScriptRunTest, render
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node yok")
+        driver = ShowScriptRunTest.DRIVER.replace(
+            "createTextNode: () => new El(\"text\"),",
+            "createTextNode: t => { const e = new El(\"text\"); e.textContent = t; return e; },")
+        driver = driver.replace("let feed = { run: \"r\", items: [],", "let feed = { run: \"r\", items: ["
+                                "{ n: 1, type: \"move\", name: \"Buse Yıldırım\", x: 124, y: 45, place_to: \"Öğrenci Yurdu'na\", t: \"2026-12-07T07:35:00\" },"
+                                "{ n: 2, type: \"move\", name: \"Recep Şen\", x: 3, y: 4, t: \"2026-12-07T07:36:00\" }],")
+        driver = driver.replace("console.log(JSON.stringify(out));", "out.rows = byId(\"player-log\").children.map("
+                                "r => r.children.map(c => c.children.length ? c.children.map(x => x.textContent).join(\"\") : c.textContent));"
+                                " out.names = byId(\"player-log\").children.map(r => r.dataset.name);"
+                                " console.log(JSON.stringify(out));")
+        self.assertIn("Öğrenci Yurdu'na", driver)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "page.html").write_text(render("outside_script.html"), encoding="utf-8")
+            (Path(tmp) / "driver.js").write_text(driver, encoding="utf-8")
+            done = subprocess.run([node, "driver.js", "page.html"], cwd=tmp, capture_output=True,
+                                  text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual(got["rows"], [["🧑", "07:35", "Ziyaretçi: Buse Yıldırım, Öğrenci Yurdu'na taşındı"],
+                                       ["🧑", "07:36", "Ziyaretçi: Recep Şen taşındı (3, 4)"]])
+        self.assertEqual(got["names"], ["Buse Yıldırım", "Recep Şen"])  # a click selects them
+
+
+class PowerCutInTheWorldTest(WorldCase):
+    """#6: a power cut could not be sampled live; world.power is False in the step's world and
+    in the steps already made and not yet shown (reverie._apply_owner)."""
+
+    def test_a_power_cut_is_false_in_the_world_and_the_queued_steps(self):
+        self.server._get_desk = lambda: self.desk
+        self.server._pending_movements = [{"persona": {}, "meta": {"world": self.desk.public_world()}}]
+        self.assertIs(self.server._pending_movements[0]["meta"]["world"]["power"], True)
+        self.assertTrue(self.desk.submit({"type": "power", "on": False})[0])
+        self.server._apply_owner(self.desk)
+        self.assertIs(self.desk.public_world()["power"], False)
+        self.assertIs(self.server._pending_movements[0]["meta"]["world"]["power"], False)
+        self.assertEqual(json.loads(json.dumps(self.desk.public_world()))["power"], False)
+
+
 if __name__ == "__main__":
     unittest.main()
