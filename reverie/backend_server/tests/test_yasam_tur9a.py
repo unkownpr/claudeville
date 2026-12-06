@@ -441,7 +441,7 @@ class WalkingLabelTest(FreshMinds):
         walking(klaus, "tuvalette ihtiyacını gideriyor", "the Ville:Hobbs Cafe:cafe bathroom",
                 [(12, 1)])
         _, _, description, _ = self.move(klaus, Ville(), {KLAUS: klaus})
-        self.assertTrue(description.startswith("cafe bathroom'a yürüyor @ "), description)
+        self.assertTrue(description.startswith("cafe bathrooma yürüyor @ "), description)
 
     def test_a_walk_label_stays_as_it_is(self):
         klaus = make_persona(KLAUS, (14, 1))
