@@ -35,6 +35,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
 import cli_interface as cli
+import secrets_store
 from persona import (belief, character, dayflow, emotions, forgetting, health, heart, money, needs,
                      places, recall, stance, turkce, visitor, work)
 from persona import goals as long_goals  # (build_step_prompt has a local `goals`)
@@ -173,16 +174,15 @@ def _is_local(persona_name: str | None = None) -> bool:
 
 
 def _api_key(profile: dict[str, Any]) -> str | None:
-    """The key from the environment variable the profile names; None when it names none."""
-    name = profile.get("key_env")
-    return (os.environ.get(name) or "").strip() or None if name else None
+    """The key the profile names: the Ayarlar page's store first, then the environment variable."""
+    return secrets_store.resolve(profile.get("key_env"))
 
 
 def missing_keys(profiles: dict[str, dict], assignments: dict[str, str]) -> list[str]:
     """Names of the environment variables that the profiles in use need but the container lacks."""
     used = {assignments[n] for n in assignments}
     return sorted({p["key_env"] for n, p in profiles.items()
-                   if n in used and p.get("key_env") and not os.environ.get(p["key_env"])})
+                   if n in used and p.get("key_env") and not secrets_store.resolve(p["key_env"])})
 
 
 def _profile_rows() -> list[dict[str, Any]]:

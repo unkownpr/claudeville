@@ -32,7 +32,12 @@ urlpatterns = [
     path("api/outside/", translator_views.api_outside, name="api_outside"),
     path("api/feed/", translator_views.api_feed, name="api_feed"),
     path("api/diary/", translator_views.api_diary, name="api_diary"),
+    path("api/voice/", translator_views.api_voice, name="api_voice"),
+    path("api/voice/voices/", translator_views.api_voice_voices, name="api_voice_voices"),
+    path("api/voice/settings/", translator_views.api_voice_settings, name="api_voice_settings"),
+    path("api/secrets/", translator_views.api_secrets, name="api_secrets"),
     # Page views
+    path("ayarlar", translator_views.ayarlar, name="ayarlar"),
     re_path(r"^$", translator_views.landing, name="landing"),
     re_path(r"^simulator_home$", translator_views.home, name="home"),
 ]

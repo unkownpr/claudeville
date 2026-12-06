@@ -42,6 +42,12 @@
     <span class="sim-dot" aria-hidden="true"></span>
     <span id="sim-status-text" class="sr-only">Hazır</span>
   </div>
+  <!-- Residents' voice (ElevenLabs): off until pressed; heard only when zoomed in (main_script "voice") -->
+  <button id="voice_button" type="button" class="control-btn" title="Sakinlerin sesi: kapalı" aria-label="Sakinlerin sesi"
+          aria-pressed="false">
+    <span class="icon">🔇</span>
+  </button>
+  <div class="speed-control"><input type="range" id="voice_volume" min="0" max="100" value="70" aria-label="Ses seviyesi" title="Ses seviyesi" hidden></div>
   <button id="settings_button" type="button" class="control-btn" title="Ayarlar" aria-label="Ayarlar"
           aria-expanded="false" aria-controls="settings-pop">
     <span class="icon">⚙</span>
@@ -145,6 +151,8 @@
   </div>
   <div id="start-message" class="pp-msg-line"></div>
   <label class="sp-check" for="balloons-on"><input id="balloons-on" type="checkbox" checked> Balonlar</label>
+  <div id="voice-note" class="sp-line" role="status">Ses: kapalı</div>
+  <a class="pp-btn" href="{% url 'ayarlar' %}">Tüm ayarlar</a>
   <div class="sp-line"><span>Yakınlık</span><span id="zoom-indicator">%100</span></div>
   <button id="video_button" type="button" class="pp-btn video-toggle" title="Video modu (V)"
           aria-label="Video modu" aria-pressed="false">🎬 Video modu <kbd>V</kbd></button>

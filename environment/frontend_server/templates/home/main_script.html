@@ -1696,6 +1696,213 @@
 	}
 	// ---- end balloons
 
+	// ---- voice: residents speak (ElevenLabs through /api/voice/). Zoomed in and near the middle of the
+	// view a line or an inner thought is heard; zoomed out it fades and nothing is requested. The page sends
+	// only the resident's name and a line id: the server owns the text. Off until the owner presses the button.
+	const VOICE_ON_KEY = "claudeville.voice.on", VOICE_VOL_KEY = "claudeville.voice.vol";
+	const VOICE_CFG_KEY = "claudeville.voice";  // {budget_chars, voices: {resident: voice id}}, written by /ayarlar
+	const VOICE_URL = "{% url 'api_voice' %}", VOICE_SETTINGS_URL = "{% url 'api_voice_settings' %}";
+	const VOICE_ZOOM_MIN = 1.5;      // below this zoom nothing is heard
+	const VOICE_REACH = 0.8;         // share of the half view: farther from the centre = out of earshot
+	const VOICE_STALE_MS = 15000;    // a line nobody was near enough to hear for this long is dropped
+	const VOICE_QUIET_STOP_MS = 1500;  // inaudible this long: the clip is let go
+	const VOICE_THINK_GAIN = 0.55;   // an inner thought is quieter, a little muffled, with a faint echo
+	const VOICE_REASONS = { budget: "karakter bütçesi bitti, metne dönüldü", no_key: "ELEVENLABS_API_KEY yok (Ayarlar → Anahtarlar)",
+		key_rejected: "ElevenLabs anahtarı reddedildi", quota: "ElevenLabs kotası bitti" };
+	let voiceCtx = null, voicePending = [], voiceSeen = new Set(), voiceClock = 0, voiceBlocked = null, voiceStatus = null;
+	const voiceSlot = { say: null, think: null };  // one speech line and one inner thought at a time
+
+	function voiceOn() {
+		try { return localStorage.getItem(VOICE_ON_KEY) === "1"; } catch (err) { return false; }
+	}
+	function voiceLevel() {
+		try { const v = parseFloat(localStorage.getItem(VOICE_VOL_KEY)); return v >= 0 && v <= 1 ? v : 0.7; } catch (err) { return 0.7; }
+	}
+
+	// Loudness 0..1 and left-right pan for a resident at (nx, ny): offset from the view centre in half
+	// views (1 = at the edge). Silent unless zoomed in; falls off linearly to nothing at VOICE_REACH.
+	function voiceGainFor(zoom, nx, ny) {
+		if (!(zoom >= VOICE_ZOOM_MIN)) return { gain: 0, pan: 0 };
+		const d = Math.hypot(nx, ny);
+		if (d >= VOICE_REACH) return { gain: 0, pan: 0 };
+		return { gain: 1 - d / VOICE_REACH, pan: Math.max(-1, Math.min(1, nx)) * 0.8 };
+	}
+	function voiceHear(name) {
+		const sprite = personas[name];
+		if (!sprite || !mainCamera) return { gain: 0, pan: 0 };
+		const mid = mainCamera.midPoint || { x: mainCamera.worldView.centerX, y: mainCamera.worldView.centerY };
+		return voiceGainFor(zoomLevel, (sprite.x - mid.x) * zoomLevel / (mainCamera.width / 2),
+			(sprite.y - mid.y) * zoomLevel / (mainCamera.height / 2));
+	}
+
+	// The note under the ⚙ menu's balloons box: why the voice is silent, or what is left of the budget
+	function voiceNote() {
+		const el = document.getElementById("voice-note");
+		if (!el) return;
+		let t = "Ses: kapalı";
+		if (voiceOn()) {
+			const st = voiceStatus;
+			const why = voiceBlocked || (st && !st.enabled ? st.reason : null);
+			if (why) t = "Ses: sessiz, " + (VOICE_REASONS[why] || "ElevenLabs yanıt vermedi");
+			else t = "Ses: açık" + (st ? " · " + st.spent_chars + " / " + st.budget_chars + " karakter" : "");
+		}
+		el.textContent = t;
+	}
+	async function voiceRefresh() {
+		try { const st = await (await fetch(LLM_STATUS_URL)).json(); voiceStatus = st && st.voice ? st.voice : null; } catch (err) {}
+		if (voiceStatus && voiceStatus.enabled && voiceStatus.remaining_chars > 0) voiceBlocked = null;
+		voiceNote();
+	}
+	// The owner's budget and resident -> voice choices (saved by /ayarlar) go to the run
+	async function voicePushSettings() {
+		let cfg = null;
+		try { cfg = JSON.parse(localStorage.getItem(VOICE_CFG_KEY) || "null"); } catch (err) {}
+		if (!cfg || typeof cfg !== "object") return;
+		const body = {};
+		if (Number.isInteger(cfg.budget_chars)) body.budget_chars = cfg.budget_chars;
+		if (cfg.voices && typeof cfg.voices === "object") body.voices = cfg.voices;
+		try {
+			await fetch(VOICE_SETTINGS_URL, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
+				body: JSON.stringify(body) });
+		} catch (err) {}
+	}
+
+	// The browser lets sound start only after a click: the context is made (or resumed) by one
+	function voiceEnsureCtx() {
+		const Ctx = typeof AudioContext !== "undefined" ? AudioContext : null;
+		if (!Ctx) return null;
+		if (!voiceCtx) voiceCtx = new Ctx();
+		if (voiceCtx.state === "suspended") voiceCtx.resume();
+		return voiceCtx;
+	}
+
+	function voiceStop(kind) {
+		const slot = voiceSlot[kind];
+		voiceSlot[kind] = null;
+		if (slot && slot.node) { try { slot.node.src.stop(); } catch (err) {} }
+	}
+
+	// New lines of a step: only ids are queued (the text is not needed here)
+	function voiceQueueMovement(movement) {
+		if (!voiceOn() || !movement || !movement.persona) return;
+		for (const name in personas) {
+			const d = movement.persona[name], v = d && d.voice;
+			if (!v) continue;
+			if (Array.isArray(v.chat) && Array.isArray(d.chat)) {
+				for (let i = 0; i < v.chat.length; i++) {
+					const id = v.chat[i], speaker = d.chat[i] && d.chat[i][0];
+					if (!id || !speaker || voiceSeen.has(id)) continue;
+					voiceSeen.add(id);
+					voicePending.push({ kind: "say", name: speaker, id: id, at: voiceClock });
+				}
+			}
+			if (v.thought && v.thought.id && !voiceSeen.has(v.thought.id)) {
+				voiceSeen.add(v.thought.id);
+				voicePending.push({ kind: "think", name: name, id: v.thought.id, at: voiceClock });
+			}
+		}
+		if (voiceSeen.size > 800) voiceSeen = new Set([...voiceSeen].slice(-300));
+	}
+
+	async function voiceStart(kind, item) {
+		const slot = voiceSlot[kind] = { item: item, node: null, quiet: 0 };
+		try {
+			const r = await fetch(VOICE_URL, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
+				body: JSON.stringify({ name: item.name, line: item.id }) });
+			if (!r.ok) {
+				let reason = null;
+				try { reason = (await r.json()).reason; } catch (err) {}
+				if (reason in VOICE_REASONS) { voiceBlocked = reason; voiceNote(); }
+				throw new Error("voice");
+			}
+			const buf = await voiceCtx.decodeAudioData(await r.arrayBuffer());
+			const h = voiceHear(item.name);
+			if (voiceSlot[kind] !== slot || !voiceOn() || h.gain === 0) throw new Error("voice");  // moved on or out of earshot
+			const src = voiceCtx.createBufferSource();
+			src.buffer = buf;
+			const gain = voiceCtx.createGain(), pan = voiceCtx.createStereoPanner();
+			gain.gain.value = h.gain * voiceLevel() * (kind === "think" ? VOICE_THINK_GAIN : 1);
+			pan.pan.value = h.pan;
+			if (kind === "think") {
+				// muffled and a faint echo: lowpass, then the dry signal plus a short feedback delay
+				const lp = voiceCtx.createBiquadFilter();
+				lp.type = "lowpass"; lp.frequency.value = 3000;
+				const delay = voiceCtx.createDelay(0.5), fb = voiceCtx.createGain();
+				delay.delayTime.value = 0.14; fb.gain.value = 0.3;
+				src.connect(lp); lp.connect(gain); lp.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(gain);
+			} else {
+				src.connect(gain);
+			}
+			gain.connect(pan); pan.connect(voiceCtx.destination);
+			src.onended = () => { if (voiceSlot[kind] === slot) voiceSlot[kind] = null; };
+			slot.node = { src: src, gain: gain, pan: pan };
+			src.start();
+		} catch (err) {
+			if (voiceSlot[kind] === slot) voiceSlot[kind] = null;
+		}
+	}
+
+	// Every 250 ms: follow the distance of what plays, let go of what nobody can hear, start the next line
+	// that someone is near enough to hear. A line out of earshot is never requested.
+	function voiceTick(ms) {
+		voiceClock += ms;
+		if (!voiceOn() || !voiceCtx) {
+			voicePending = [];
+			for (const kind in voiceSlot) voiceStop(kind);
+			return;
+		}
+		voicePending = voicePending.filter(it => voiceClock - it.at < VOICE_STALE_MS);
+		for (const kind of ["say", "think"]) {
+			const slot = voiceSlot[kind];
+			if (slot) {
+				if (!slot.node) continue;  // still being fetched
+				const h = voiceHear(slot.item.name);
+				const t = voiceCtx.currentTime;
+				slot.node.gain.gain.setTargetAtTime(h.gain * voiceLevel() * (kind === "think" ? VOICE_THINK_GAIN : 1), t, 0.15);
+				slot.node.pan.pan.setTargetAtTime(h.pan, t, 0.15);
+				slot.quiet = h.gain === 0 ? slot.quiet + ms : 0;
+				if (slot.quiet >= VOICE_QUIET_STOP_MS) voiceStop(kind);
+				continue;
+			}
+			if (voiceBlocked) continue;
+			const i = voicePending.findIndex(it => it.kind === kind && voiceHear(it.name).gain > 0);
+			if (i >= 0) voiceStart(kind, voicePending.splice(i, 1)[0]);
+		}
+	}
+
+	const voiceButton = document.getElementById("voice_button");
+	const voiceVolume = document.getElementById("voice_volume");
+	function voiceSyncButton() {
+		if (!voiceButton) return;
+		const on = voiceOn();
+		voiceButton.setAttribute("aria-pressed", on ? "true" : "false");
+		voiceButton.title = on ? "Sakinlerin sesi: açık" : "Sakinlerin sesi: kapalı";
+		voiceButton.querySelector(".icon").textContent = on ? "🔊" : "🔇";
+		if (voiceVolume) voiceVolume.hidden = !on;
+	}
+	if (voiceButton) {
+		voiceButton.addEventListener("click", function () {
+			const on = !voiceOn();
+			try { localStorage.setItem(VOICE_ON_KEY, on ? "1" : "0"); } catch (err) {}
+			if (on) { voiceEnsureCtx(); voiceBlocked = null; voicePushSettings().then(voiceRefresh); }
+			voiceSyncButton();
+			voiceNote();
+		});
+	}
+	if (voiceVolume) {
+		voiceVolume.value = String(Math.round(voiceLevel() * 100));
+		voiceVolume.addEventListener("input", function () {
+			try { localStorage.setItem(VOICE_VOL_KEY, String(voiceVolume.value / 100)); } catch (err) {}
+		});
+	}
+	// Reloaded with the voice on: the context needs one click on the page to start
+	document.addEventListener("pointerdown", function () { if (voiceOn()) voiceEnsureCtx(); });
+	voiceSyncButton();
+	voiceNote();
+	if (voiceOn()) { voicePushSettings().then(voiceRefresh); }
+	if (typeof setInterval === "function") setInterval(() => voiceTick(250), 250);
+	// ---- end voice
+
 	// Idle but awake: now and then look another way for a moment.
 	function glanceDir(name, base) {
 		const now = performance.now();
@@ -1846,6 +2053,7 @@
 		displayedStep++;
 		// A new line holds the step until it can be read (not while skipping)
 		const readNeed = showNewChatLines(movement);
+		if (typeof voiceQueueMovement === "function") voiceQueueMovement(movement);
 		if (!isSkipping) segment.minDur = readNeed;
 		for (const [n, text, asleep] of actionNow) showActionBubble(n, text, asleep);
 		const hadNewAction = movement.meta && movement.meta.had_new_action;

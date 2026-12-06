@@ -18,3 +18,4 @@ environment/frontend_server/temp_storage/*
 !environment/frontend_server/temp_storage/.gitkeep
 environment/frontend_server/compressed_storage/*
 !environment/frontend_server/compressed_storage/.gitkeep
+.secrets
