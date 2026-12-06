@@ -1555,7 +1555,7 @@ class Desk:
         out = []
         for room in sorted(lit):
             if room not in self._rooms:
-                got = (getattr(maze, "address_tiles", None) or {}).get(room) or ()
+                got = list((getattr(maze, "address_tiles", None) or {}).get(room) or ())
                 self._rooms[room] = [min(t[0] for t in got), min(t[1] for t in got),
                                      max(t[0] for t in got), max(t[1] for t in got)] if got else None
             if self._rooms[room]:
