@@ -304,8 +304,11 @@ STEP_WAIT_S = _step_wait_env(os.environ.get("CLAUDEVILLE_STEP_WAIT"))
 # Once a resident has been thinking this many steps, each step waits up to THINK_LAG_WAIT_S
 # for them: the clock slows to the model instead of running far ahead of a waiting resident.
 # ponytail: one global lag bound, per-resident priority if a slow model starves one of them
+# ... but only while the page has steps in hand (LAG_WAIT_BUFFER queued): an empty buffer is a
+# frozen screen, a resident thinking a little longer is not.
 THINK_LAG_STEPS = 12
-THINK_LAG_WAIT_S = 1.0
+THINK_LAG_WAIT_S = 0.5
+LAG_WAIT_BUFFER = 2
 
 
 def _on_loop(fn):
@@ -1515,7 +1518,7 @@ class ReverieServer:
         if new_tasks:
             await asyncio.wait(new_tasks, timeout=wait)
         late = {task for task, _, at in thinking.values() if self.step - at >= THINK_LAG_STEPS}
-        if late and wait is not None:
+        if late and wait is not None and len(self._pending_movements) >= LAG_WAIT_BUFFER:
             await asyncio.wait(late, timeout=THINK_LAG_WAIT_S)
         elif thinking and wait is not None:
             await asyncio.sleep(0.005)  # answers that came between steps settle now

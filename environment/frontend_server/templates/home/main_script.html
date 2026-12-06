@@ -231,7 +231,7 @@
 	// little faster, eased over TEMPO_EASE_MS so the walk never jumps between speeds. A model
 	// call that keeps the backend busy shows as a slower walk, not as a freeze and a jump.
 	const TEMPO_BUFFER = 4;
-	const TEMPO_MIN = 0.3, TEMPO_MAX = 1.3;
+	const TEMPO_MIN = 0.25, TEMPO_MAX = 1.3;
 	const TEMPO_EASE_MS = 1500;
 	const THINKING_AFTER_MS = 300;  // nothing to play this long: the "düşünüyor…" mark shows
 	function tempoTarget(buffered) {

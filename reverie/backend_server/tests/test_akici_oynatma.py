@@ -51,7 +51,7 @@ console.log(JSON.stringify(out));
                                   timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         got = json.loads(done.stdout.strip().splitlines()[-1])
-        self.assertEqual(got["targets"][0], 0.3)
+        self.assertEqual(got["targets"][0], 0.25)
         self.assertAlmostEqual(got["targets"][3], 1.0)
         self.assertEqual(got["targets"][-1], 1.3)
         self.assertEqual(got["targets"], sorted(got["targets"]))

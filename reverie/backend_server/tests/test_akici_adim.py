@@ -134,6 +134,24 @@ class ThinkingAcrossStepsTest(unittest.TestCase):
         self.assertFalse(after["persona"]["A"]["had_action"])
         self.assertEqual(self.server._thinking, {})
 
+    def test_a_long_thinker_slows_the_clock_only_while_the_page_has_steps(self):
+        run_step(self, self.server)  # A thinks from step 3
+        self.server.step += reverie.THINK_LAG_STEPS
+        timeouts = []
+        real_wait = asyncio.wait
+
+        async def wait(tasks, timeout=None):
+            timeouts.append(timeout)
+            return await real_wait(tasks, timeout=timeout)
+
+        with mock.patch.object(reverie.asyncio, "wait", wait):
+            self.server._pending_movements = []  # the page is out of steps: no waiting
+            run_step(self, self.server)
+            self.assertNotIn(reverie.THINK_LAG_WAIT_S, timeouts)
+            self.server._pending_movements = [{"meta": {}}] * reverie.LAG_WAIT_BUFFER
+            run_step(self, self.server)
+            self.assertIn(reverie.THINK_LAG_WAIT_S, timeouts)
+
     def test_no_night_skip_while_someone_thinks(self):
         self.server._thinking = {"A": (None, (10, 10), 3)}
         self.assertIsNone(self.server._night_skip_to())
