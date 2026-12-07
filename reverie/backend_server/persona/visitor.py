@@ -18,6 +18,7 @@ player_channel (the channel of the waiting lines), player_reply_channel, player_
 whom; None: from the owner's own mouth), phone_inbox (messages not read yet, outside.py)."""
 
 import logging
+import os
 import re
 
 from persona.turkce import fold
@@ -29,7 +30,8 @@ MAX_BLOCK = 1400      # chars of the prompt block
 TALK_LINES = 4        # lines of the talk kept (scratch.player_talk)
 NO_REPLY = "(cevap vermedi)"
 HEAR_R = 4            # tiles: a body this near is heard and can be talked to (talk range)
-OWN_LINE_CHARS = 60   # one's own earlier answer in "Daha önce" (a full one was copied back)
+OWN_LINE_WORDS = 6    # one's own earlier answer in "Daha önce": its first words, not a quote
+SAME_MIN_CHARS, SAME_MIN_SHARE = 20, 0.8  # a cut-off copy: the shorter answer is this much a prefix
 SAID_AGAIN_CHARS = 60  # the repeated answer named in the next block
 
 BODY, PHONE, VOICE = "body", "phone", "voice"
@@ -140,7 +142,7 @@ def _name_part(scratch):
         return "Adını bilmiyorsun."
     if getattr(scratch, "visitor_name_from", None):
         return f"Başkalarından duyduğun kadarıyla adı {name}; onu tanımıyorsun."
-    return f"Sana adının {name} olduğunu söyledi; onun dışında onu tanımıyorsun."
+    return f"Karşındaki kişinin adı {name}; kendisi söyledi. Onun dışında onu tanımıyorsun."
 
 
 def address_form(scratch):
@@ -236,7 +238,12 @@ def block(scratch, note=""):
     def row(who, text, own=False):
         # One's own earlier answers shortened: run 3 (2026-12-07) Recep's whole answer stood
         # here and the next, different question got it back word for word
-        return f'{speaker(scratch, who)}: "{_short(text, OWN_LINE_CHARS if own else MAX_REPLY)}"'
+        if own:
+            # Run 4: the quoted line (cut at 60 chars) was copied back, cut. Not a quote now: the
+            # first words and that it was said (no model call to summarise it)
+            gist = " ".join(plain(text).split()[:OWN_LINE_WORDS]).rstrip(",;:")
+            return f"{speaker(scratch, who)}: {gist}… (bunu söyledin, yineleme)"
+        return f'{speaker(scratch, who)}: "{_short(text, MAX_REPLY)}"'
 
     again = getattr(scratch, "player_said_again", None)
     if again:  # the last answer repeated the one before it: not sent, named here once
@@ -262,7 +269,14 @@ def _last_own(scratch):
 
 
 def _same(a, b):
-    return bool(a and b) and fold(plain(a)).strip(" .!?…") == fold(plain(b)).strip(" .!?…")
+    """The same answer: equal, or one is the other cut off (run 4: a "…"-shortened line copied)."""
+    if not (a and b):
+        return False
+    a, b = (fold(plain(t)).strip(" .!?…") for t in (a, b))
+    if a == b:
+        return True
+    common = len(os.path.commonprefix([a, b]))
+    return common >= SAME_MIN_CHARS and common >= SAME_MIN_SHARE * min(len(a), len(b))
 
 
 def unanswered_text(scratch, line):

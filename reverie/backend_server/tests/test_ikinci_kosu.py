@@ -212,7 +212,7 @@ class AddressAndNameTest(unittest.TestCase):
             self.assertIsNone(visitor.said_name(line), line)
         s = stranger_scratch(visitor_name=None)
         visitor.learn(s, "Merhaba, ben Deniz, bu kasabaya yeni geldim.")
-        self.assertIn("Sana adının Deniz olduğunu söyledi", visitor.situation(s))
+        self.assertIn("Karşındaki kişinin adı Deniz; kendisi söyledi", visitor.situation(s))
 
 
 class WokenByTalkTest(TownCase):
