@@ -12,7 +12,8 @@ they learned: a stranger, an unknown number, an unseen voice, or the name they w
 Scratch fields (all optional, read with defaults): player_inbox (waiting lines),
 player_heard (lines in the call being made), player_talk (last TALK_LINES lines, both
 sides), player_tries (put-backs spent on the current line), player_reply,
-player_channel (the channel of the waiting lines), player_reply_channel, voice_count
+player_channel (the channel of the waiting lines), player_reply_channel, player_said_again
+(a reply that repeated the last one word for word, named once in the next block), voice_count
 (unseen voices heard), visitor_name / visitor_name_from (the name they learned and from
 whom; None: from the owner's own mouth), phone_inbox (messages not read yet, outside.py)."""
 
@@ -28,6 +29,8 @@ MAX_BLOCK = 1400      # chars of the prompt block
 TALK_LINES = 4        # lines of the talk kept (scratch.player_talk)
 NO_REPLY = "(cevap vermedi)"
 HEAR_R = 4            # tiles: a body this near is heard and can be talked to (talk range)
+OWN_LINE_CHARS = 60   # one's own earlier answer in "Daha önce" (a full one was copied back)
+SAID_AGAIN_CHARS = 60  # the repeated answer named in the next block
 
 BODY, PHONE, VOICE = "body", "phone", "voice"
 CHANNELS = (BODY, PHONE, VOICE)
@@ -230,22 +233,36 @@ def block(scratch, note=""):
     if not heard:
         return ""
 
-    def row(who, text):
-        return f'{speaker(scratch, who)}: "{_short(text, MAX_REPLY)}"'
+    def row(who, text, own=False):
+        # One's own earlier answers shortened: run 3 (2026-12-07) Recep's whole answer stood
+        # here and the next, different question got it back word for word
+        return f'{speaker(scratch, who)}: "{_short(text, OWN_LINE_CHARS if own else MAX_REPLY)}"'
 
+    again = getattr(scratch, "player_said_again", None)
+    if again:  # the last answer repeated the one before it: not sent, named here once
+        note = (f"(Az önce aynen bunu söyledin: '{_short(again, SAID_AGAIN_CHARS)}' Bu söz "
+                f"duyduğuna karşılık değildi, ona ulaşmadı.) {note}").strip()
     head = f"\n{MARK}\n{situation(scratch)}\n" + (f"{note}\n" if note else "")
     tail = ("Şimdi duyduğun:\n" + "\n".join(row(w, t) for w, t in heard) + "\n"
             + _ANSWER[channel(scratch)] + "\n")
     room = MAX_BLOCK - len(head) - len(tail) - len("Daha önce:\n")
     older = []
     for who, text in reversed(_talk(scratch)[-TALK_LINES:]):
-        line = row(who, text) + "\n"
+        line = row(who, text, who == getattr(scratch, "name", None)) + "\n"
         if len(line) > room:
             break
         room -= len(line)
         older.insert(0, line)
     middle = "Daha önce:\n" + "".join(older) if older else ""
     return head + middle + tail
+
+
+def _last_own(scratch):
+    return next((t for w, t in reversed(_talk(scratch)) if w == getattr(scratch, "name", None)), None)
+
+
+def _same(a, b):
+    return bool(a and b) and fold(plain(a)).strip(" .!?…") == fold(plain(b)).strip(" .!?…")
 
 
 def unanswered_text(scratch, line):
@@ -267,6 +284,13 @@ def settle(scratch, reply):
     if not heard:
         return []
     text = usable_reply(reply)
+    scratch.player_said_again = None
+    if text and _same(text, _last_own(scratch)):
+        # Run 3 (2026-12-07): Recep answered "ne zamandır yaşıyorsun?" and then "Bugün neler
+        # yapmayı düşünüyorsun?" with one sentence, word for word (two calls, two prompts:
+        # the model copied its line from "Daha önce"). Not sent twice and no extra call: the
+        # line waits like an unusable answer and the next block names the repeat.
+        scratch.player_said_again, text = text, None
     tries = getattr(scratch, "player_tries", 0) or 0
     phone = channel(scratch) == PHONE
     if text is None and tries < MAX_TRIES and not phone:

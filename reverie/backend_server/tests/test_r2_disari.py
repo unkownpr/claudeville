@@ -93,6 +93,7 @@ class SayWaitingTest(R2Base):
 class TriesResetTest(R2Base):
     def test_turning_to_another_resident_resets_the_one_left_behind(self):
         self.run_cmd({"type": "say", "name": "Bora", "text": "bir"})
+        self.B.scratch.player_channel = "body"  # the owner stood by Bora and walked on
         self.B.scratch.player_tries = 2
         self.run_cmd({"type": "say", "name": "Cem", "text": "iki"})
         self.assertEqual(self.B.scratch.player_tries, 0)

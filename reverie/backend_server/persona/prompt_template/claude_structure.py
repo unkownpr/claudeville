@@ -5816,11 +5816,12 @@ def _visitor_repeat_note(scratch) -> str:
 
 
 def _visitor_again_note(scratch) -> str:
-    """The line just heard was said before in this talk: what the resident answered to it then.
+    """The line just heard was said before in this talk and the resident answered it then.
     Run 2 (2026-12-06): the unseen voice asked Halime "Beni duyuyor musun?" twice; her first
     answer stood in "Daha önce" with the count ("bu 2. kez"), and the second answer copied it
-    word for word (temperature 0.7, no cache, no canned text: the model's own line). The
-    repeat is named with her answer, no model call."""
+    word for word (temperature 0.7, no cache, no canned text: the model's own line). Run 3
+    (2026-12-07) the note quoted her answer and she copied it again: the repeat is named
+    without the answer, no model call."""
     heard = {fold(visitor.plain(line[1])) for line in getattr(scratch, "player_heard", None) or []
              if isinstance(line, (list, tuple)) and len(line) == 2}
     talk = visitor._talk(scratch)
@@ -5828,11 +5829,10 @@ def _visitor_again_note(scratch) -> str:
         who, text = talk[i]
         if who == scratch.name or fold(visitor.plain(text)) not in heard:
             continue
-        answer = next((t for w, t in talk[i + 1:] if w == scratch.name), None)
-        if not answer:
+        if not any(w == scratch.name for w, _ in talk[i + 1:]):
             return ""
-        return (f"(Bu sözü az önce de duydun; o zaman '{visitor.plain(answer)[:120]}' demiştin. "
-                "Sözüne karşılık gelmedi, aynı söz yeniden söylendi.)")
+        return ("(Bu sözü az önce de duydun ve cevap verdin; cevabın ona yetmedi, aynı söz "
+                "yeniden söylendi.)")
     return ""
 
 

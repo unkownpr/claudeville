@@ -215,16 +215,21 @@ def _overheard(desk, reverie, name, text, now):
 
 
 def _leave_previous(desk, reverie, name):
-    """The owner turned to another resident: the one left behind gives up the lines still
-    waiting (WP08: one thought each) and the inbox is emptied."""
+    """The owner turned from a resident they stood by to another one: the one left behind
+    gives up the lines still waiting (WP08: one thought each), the inbox is emptied and the
+    page sees "(cevap vermedi)" for them. A phone message and an unseen voice stay: run 3
+    (2026-12-07) one voice line to Cemal and Hasan at once lost Cemal's without a trace."""
     before, desk.last_talk = desk.last_talk, name
     previous = reverie.personas.get(before) if before and before != name else None
-    if previous is None or visitor.channel(previous.scratch) == visitor.PHONE:
-        return  # a phone message waits on the phone, whoever the owner talks to next
+    if previous is None or visitor.channel(previous.scratch) != visitor.BODY:
+        return
     lines, previous.scratch.player_inbox = list(previous.scratch.player_inbox), []
     previous.scratch.player_tries = 0
     for _, line in lines:
         previous.note_visitor_unanswered(line)
+    if lines:
+        desk.feed_add({"type": "reply", "name": before, "text": visitor.NO_REPLY,
+                       "channel": visitor.BODY})
 
 
 # -- give / order ------------------------------------------------------------

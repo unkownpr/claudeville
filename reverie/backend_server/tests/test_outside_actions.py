@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 import outside
-from persona import money, places
+from persona import money, places, visitor
 from persona.prompt_template import claude_structure  # noqa: F401
 from tests.test_reverie_api import StepPersona, make_step_server
 
@@ -233,10 +233,23 @@ class SayTurnTest(ActionsBase):
 
     def test_turning_to_another_resident_gives_up_waiting_lines(self):
         self.say("Ayşe", "merhaba")
+        self.A.scratch.player_channel = visitor.BODY  # the owner stood by her
         self.say("Bora", "selam")
         self.assertEqual(self.A.unanswered, ["merhaba"])
         self.assertEqual(self.A.scratch.player_inbox, [])
         self.assertEqual(self.B.unanswered, [])
+        # not lost without a trace: the page sees she did not answer
+        self.assertEqual([(i["name"], i["text"]) for i in self.feed("reply")],
+                         [("Ayşe", visitor.NO_REPLY)])
+
+    def test_an_unseen_voice_to_two_residents_waits_for_both(self):
+        # run 3 (2026-12-07): "Kimse yok mu burada" to Cemal then Hasan; Cemal's was dropped
+        self.say("Ayşe", "Kimse yok mu?")
+        self.assertEqual(self.A.scratch.player_channel, visitor.VOICE)
+        self.say("Bora", "Kimse yok mu?")
+        self.assertEqual(self.A.scratch.player_inbox, [["Ziyaretçi", "Kimse yok mu?"]])
+        self.assertEqual(self.B.scratch.player_inbox, [["Ziyaretçi", "Kimse yok mu?"]])
+        self.assertEqual((self.A.unanswered, self.feed("reply")), ([], []))
 
     def test_same_resident_or_answered_lines_do_not_note(self):
         self.say("Ayşe", "bir")
