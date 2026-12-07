@@ -41,7 +41,7 @@ from utils import (
 )
 from utils.file_utils import atomic_write_json
 
-from persona import almanac, belief, emotions, goals, health, heart, money, needs, persist, places, turkce, visitor
+from persona import almanac, belief, dayflow, emotions, goals, health, heart, money, needs, persist, places, turkce, visitor
 from persona.cognitive_modules import perceive
 from persona.persona import CONVERSATION_INIT_RANGE, LINE_KEEPS_TALK, Persona
 
@@ -1636,6 +1636,8 @@ class ReverieServer:
         # Add meta information (step is sent BEFORE increment so frontend knows what step this was)
         movements["meta"]["curr_time"] = self.curr_time.strftime("%B %d, %Y, %H:%M:%S")
         movements["meta"]["step"] = self.step  # Current step being processed
+        # The night layer's curve for today: the one dayflow.is_night reads (page main_script)
+        movements["meta"]["night"] = dayflow.night_curve(self.curr_time.date())
         if getattr(self, "sim_code", None):  # the owner's weather, walls and things (outside.py)
             movements["meta"]["world"] = self._get_desk().public_world()
         # The oldest wait for the model, in steps, and the bound the clock holds it to: the page
@@ -1864,6 +1866,7 @@ class ReverieServer:
         movements["meta"] = {
             "curr_time": self.curr_time.strftime(TIME_FMT),
             "step": self.step,
+            "night": dayflow.night_curve(self.curr_time.date()),
             "had_new_action": False,
             "active_personas": [],
             "conversations": {},

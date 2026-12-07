@@ -25,6 +25,30 @@ def free_minutes(p, texts):
             if "uyku" not in t and "vardiya" not in t and "yatmaya" not in t}
 
 
+class NightBySeasonTest(unittest.TestCase):
+    """Run 3 (2026-12-07): 05:12 in December was drawn nearly as light as day and is_night was a
+    fixed 19-06. Now the season's sun sets both (dayflow.night_curve)."""
+
+    def at(self, month, day, h, m=0):
+        return datetime.datetime(2026, month, day, h, m)
+
+    def test_a_december_morning_is_dark_until_after_seven(self):
+        self.assertGreaterEqual(dayflow.darkness(self.at(12, 7, 5, 10)), 0.75)
+        self.assertTrue(dayflow.is_night(self.at(12, 7, 6, 45)))
+        self.assertTrue(0 < dayflow.darkness(self.at(12, 7, 7, 45)) < dayflow.NIGHT_DARK)  # dawn
+        self.assertEqual(dayflow.darkness(self.at(12, 7, 12)), 0)
+
+    def test_a_december_evening_darkens_after_five(self):
+        self.assertFalse(dayflow.is_night(self.at(12, 7, 16, 30)))
+        self.assertTrue(dayflow.is_night(self.at(12, 7, 17, 30)))
+        self.assertGreater(dayflow.darkness(self.at(12, 7, 23)), dayflow.darkness(self.at(12, 7, 18, 30)))
+
+    def test_a_june_evening_is_still_light_at_nine_and_dawn_is_early(self):
+        self.assertFalse(dayflow.is_night(self.at(6, 21, 20, 30)))
+        self.assertFalse(dayflow.is_night(self.at(6, 21, 6, 0)))
+        self.assertTrue(dayflow.is_night(self.at(6, 21, 23, 0)))
+
+
 class DayFlow(Town):
     def week(self, p):
         return [day_of(p, MONDAY + datetime.timedelta(days=k)) for k in range(7)]

@@ -3,6 +3,7 @@ the card's Taşı, Elektrik kesintisi, Geri al and Hepsini temizle (outside_scri
 drawing icons, knocked-down walls and the light holes in the night (main_script `// ---- world`);
 the drag block dragging a wall or a thing and the grab cursor (main_script `// ---- drag`)."""
 
+import datetime
 import json
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ import unittest
 from pathlib import Path
 
 import props
+from persona import dayflow
 from tests import test_dunya_sayfa, test_tasima
 from tests.test_outside_page import render
 
@@ -38,7 +40,7 @@ def block(name):
 
 def _night_curve():
     js = (TEMPLATES / "main_script.html").read_text(encoding="utf-8")
-    return "\n" + js.split("const NIGHT_CURVE")[1].split("const TR_MONTHS")[0].join(["const NIGHT_CURVE", ""])
+    return "\n" + js.split("let nightCurve")[1].split("const TR_MONTHS")[0].join(["let nightCurve", ""])
 
 
 class PanelTest(unittest.TestCase):
@@ -187,6 +189,9 @@ class WorldTabRunTest(unittest.TestCase):
         ])
 
 
+HOURS = [0, 3, 5 + 10 / 60, 6.5, 7.75, 12, 17, 18.5, 19, 21, 23, 23.5]
+
+
 class WorldDrawRunTest(unittest.TestCase):
     """main_script's world block: things drawn as their icon, a knocked-down wall as bare ground
     with rubble, and the night layer (a RenderTexture) with a soft hole where a light burns or a
@@ -220,12 +225,14 @@ const sb = {
       createCanvas: (k, w, h) => { textures[k] = [w, h]; return { getContext: () => chain([]), refresh() {} }; } },
   },
 };
+const HOURS = %HOURS%, DEC7 = %DEC7%;
 vm.runInNewContext(code + "\n;this.api = { setWorld, makeNightLayers, calculateNightOpacity, worldLabelShow, worldHover };", sb);
 sb.api.makeNightLayers(sb.gameScene, 140 * T, 100 * T);
 const [night, glow] = rts;
 const out = {
   size: night.size.slice(2), scale: night.log.find(c => c[0] === "setScale")[1], night_alpha0: night.alpha,
-  curve: [0, 3, 6.5, 12, 18, 19, 21, 23.5].map(h => sb.api.calculateNightOpacity(Math.floor(h), (h % 1) * 60)),
+  no_curve: sb.api.calculateNightOpacity(3, 0),
+  curve: HOURS.map(h => sb.api.calculateNightOpacity(Math.floor(h), (h % 1) * 60, DEC7)),
 };
 sb.api.setWorld({ blocks: [[1, 1]], breaks: [[3, 4]], props: [{ x: 5, y: 6, name: "fener", icon: "🏮", walk: true, light: 2 }],
   lights: [[5, 6, 2]], rooms: [[10, 10, 14, 12]], now: null });
@@ -249,7 +256,9 @@ console.log(JSON.stringify(out));
 
     @classmethod
     def setUpClass(cls):
-        cls.g = run_node(cls.DRIVER, {"w.js": block("world") + _night_curve()})
+        driver = cls.DRIVER.replace("%HOURS%", json.dumps(HOURS)).replace(
+            "%DEC7%", json.dumps(dayflow.night_curve(datetime.date(2026, 12, 7))))
+        cls.g = run_node(driver, {"w.js": block("world") + _night_curve()})
 
     def test_icons_rubble_and_soft_light_holes(self):
         g = self.g
@@ -264,15 +273,20 @@ console.log(JSON.stringify(out));
         self.assertEqual(g["boxes"], 0)  # no dark box behind a thing that blocks the way
         self.assertEqual(g["erased_cut"], 0)  # a power cut with no lantern: nothing erased, all dark
 
-    def test_night_is_dark_at_midnight_and_soft_at_dusk_and_dawn(self):
-        c = dict(zip([0, 3, 6.5, 12, 18, 19, 21, 23.5], self.g["curve"]))
-        self.assertAlmostEqual(c[0], 0.7)
-        self.assertAlmostEqual(c[3], 0.7)
+    def test_the_page_draws_the_servers_night_curve(self):
+        # one definition (dayflow.night_curve): the page's alpha is the server's darkness, so
+        # the dark drawn and is_night agree. Run 3: 05:12 in December was nearly day-light.
+        for h, alpha in zip(HOURS, self.g["curve"]):
+            when = datetime.datetime(2026, 12, 7, int(h), int(h % 1 * 60))
+            self.assertAlmostEqual(alpha, dayflow.darkness(when), places=6, msg=h)
+            self.assertEqual(alpha >= dayflow.NIGHT_DARK, dayflow.is_night(when), h)
+        c = dict(zip(HOURS, self.g["curve"]))
+        self.assertGreaterEqual(c[5 + 10 / 60], 0.75)  # before dawn: deep night
+        self.assertTrue(0.1 < c[7.75] < dayflow.NIGHT_DARK)  # 07:45 in December: the dawn
         self.assertEqual(c[12], 0)
-        self.assertAlmostEqual(c[18], 0.35 * (0.5 / 1.5))
-        self.assertAlmostEqual(c[19], 0.35)
-        self.assertTrue(0 < c[6.5] < 0.3 and 0.55 < c[23.5] < 0.7)
-        self.assertEqual(self.g["night_alpha0"], 0)
+        self.assertTrue(dayflow.is_night(datetime.datetime(2026, 12, 7, 17, 30)))
+        self.assertGreaterEqual(c[23], 0.7)
+        self.assertEqual((self.g["night_alpha0"], self.g["no_curve"]), (0, 0))
 
 
 DRAG = test_tasima.DragScriptRunTest.DRIVER.split("const px = ")[0] + r"""

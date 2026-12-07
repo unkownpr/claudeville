@@ -23,7 +23,8 @@ LUNCH_OUT = (0.75, 0.3)     # chance of eating out: work away from home / no wor
 SUNDAY_LATE_MIN = 60
 BAD_WEATHER = almanac.ROUGH
 STAY_IN = {"yağmurlu": 0.6, "karlı": 0.6, "fırtınalı": 1.0}  # chance an outing outdoors is given up
-NIGHT_FROM, NIGHT_TO = 19, 6  # dark hours, as the page's night layer
+NIGHT_DEEP = 0.8            # the night layer's alpha from midnight until an hour before sunrise
+NIGHT_DARK = 0.3            # from this alpha on it is night (is_night): dark unease, outings given up
 DARK_STAY = 0.5             # chance an outing at night to an open-air place with no light is given up
 _lit = None                 # folded open-air sectors with a light burning; None: no owner's desk
 
@@ -34,8 +35,28 @@ def set_lit(sectors):
     _lit = None if sectors is None else set(sectors)
 
 
+def night_curve(day):
+    """[[hour, alpha], ...] of the page's night layer for this date, by the sun (almanac): one
+    definition for the darkness drawn and the darkness felt (is_night). Run 3 (2026-12-07) the
+    page's fixed curve showed 05:12 in December nearly as light as day."""
+    rise, down = almanac.sun_hours(day)
+    return [[0, NIGHT_DEEP], [round(rise - 1, 2), NIGHT_DEEP], [round(rise, 2), 0.35],
+            [round(rise + 0.75, 2), 0], [round(down - 0.5, 2), 0], [round(down + 0.5, 2), 0.4],
+            [round(down + 2.5, 2), 0.65], [24, NIGHT_DEEP]]
+
+
+def darkness(now) -> float:
+    """The night layer's alpha at this moment (0: day)."""
+    h = now.hour + now.minute / 60 + now.second / 3600
+    curve = night_curve(now.date())
+    for (h0, a0), (h1, a1) in zip(curve, curve[1:]):
+        if h <= h1:
+            return a0 + (a1 - a0) * (h - h0) / (h1 - h0) if h1 > h0 else a1
+    return curve[-1][1]
+
+
 def is_night(now) -> bool:
-    return bool(now) and (now.hour >= NIGHT_FROM or now.hour < NIGHT_TO)
+    return bool(now) and darkness(now) >= NIGHT_DARK
 
 
 def _u(name, day, key):
