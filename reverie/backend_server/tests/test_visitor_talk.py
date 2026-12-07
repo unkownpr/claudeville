@@ -102,6 +102,69 @@ class TalkTest(Loop):
             self.move(p)
         self.assertEqual(p.scratch.player_reply, "Buyurun")
 
+    def ask(self, p, line, llm_reply):
+        p.scratch.player_inbox = [["Ziyaretçi", line]]
+        with FakeLLM(respond=llm_reply) as llm:
+            self.move(p)
+        return llm.calls
+
+    @staticmethod
+    def now_heard(prompt):
+        return prompt.split("Şimdi duyduğun:")[1]
+
+    def test_two_questions_two_calls_each_answer_from_its_own_prompt(self):
+        # run 3 (2026-12-07): two prompts, each with its own question; the reply is bound
+        # to the question in the prompt it came from
+        p = self.resident()
+        answers = {"Burada ne zamandır yaşıyorsun?": "Otuz yıldır buradayım.",
+                   "Bugün neler yapmayı düşünüyorsun?": "Fırını açıp ekmek yapacağım."}
+
+        def by_prompt(prompt, kind, schema):
+            asked = next(q for q in answers if q in self.now_heard(prompt))
+            return step(visitor_reply=answers[asked])
+
+        calls = []
+        for q in answers:
+            calls += self.ask(p, q, by_prompt)
+            self.assertEqual(p.scratch.player_reply, answers[q])
+        self.assertEqual(len(calls), 2)
+        first, second = (self.now_heard(c[0]) for c in calls)
+        self.assertIn("ne zamandır", first)
+        self.assertNotIn("neler yapmayı", first)
+        self.assertIn("neler yapmayı", second)
+        self.assertNotIn("ne zamandır", second)
+
+    def test_the_same_answer_twice_is_not_sent_and_the_next_prompt_names_it(self):
+        # run 3: Recep's answer to "ne zamandır" came back word for word to "neler yapmayı"
+        p = self.resident()
+        same = "Günaydın Deniz, burada babamdan beri otuz yıldır yaşıyorum. Çayımı içerken konuşmak istiyorsan buyur, otur."
+        self.ask(p, "Burada ne zamandır yaşıyorsun?", lambda *a: step(visitor_reply=same))
+        self.assertEqual(p.scratch.player_reply, same)
+        p.scratch.player_reply = None  # the page took it
+        calls = self.ask(p, "Bugün neler yapmayı düşünüyorsun?",
+                         lambda *a: step(visitor_reply=same + " "))
+        self.assertEqual(len(calls), 1, "no extra call")
+        s = p.scratch
+        self.assertIsNone(s.player_reply, "the same line is not sent twice")
+        self.assertEqual(s.player_inbox, [["Ziyaretçi", "Bugün neler yapmayı düşünüyorsun?"]])
+        self.assertEqual(s.player_tries, 1)
+        calls = self.ask(p, "Bugün neler yapmayı düşünüyorsun?",
+                         lambda *a: step(visitor_reply="Fırını açacağım."))
+        self.assertIn("Az önce aynen bunu söyledin: 'Günaydın Deniz", calls[0][0])
+        self.assertEqual(s.player_reply, "Fırını açacağım.")
+        self.assertIsNone(s.player_said_again)
+        nxt = visitor.block(s) if s.player_heard else ""
+        self.assertNotIn("Az önce aynen", nxt)
+
+    def test_own_earlier_answer_is_short_in_daha_once(self):
+        p = self.resident()
+        long = "Günaydın Deniz, burada babamdan beri otuz yıldır yaşıyorum. Çayımı içerken konuşmak istiyorsan buyur, otur."
+        p.scratch.player_talk = [["Ziyaretçi", "Ne zamandır buradasın?"], [NAME, long]]
+        p.scratch.player_heard = [["Ziyaretçi", "Bugün ne yapacaksın?"]]
+        block = visitor.block(p.scratch)
+        self.assertNotIn(long, block)
+        self.assertIn(long[:40], block)
+
     def test_201_char_reply_is_unusable(self):
         p = self.resident()
         p.scratch.player_inbox = [VISITOR]

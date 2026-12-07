@@ -107,16 +107,18 @@
 		return { hour, minute };
 	}
 
-	// Night strength by hour (linear between the points): clear day 7:00-17:30, a long dusk, deepest
-	// 0.70 from midnight to 3:00, a slow dawn. The layer is a dark navy, lights erase it softly.
-	const NIGHT_CURVE = [[0, 0.7], [3, 0.7], [5, 0.55], [6, 0.3], [7, 0], [17.5, 0], [19, 0.35], [21, 0.55], [24, 0.7]];
-	function calculateNightOpacity(hour, minute = 0) {
+	// Night strength by hour (linear between the points): the server sends today's curve with every
+	// step (dayflow.night_curve, by the season's sunrise and sunset), the same one its is_night reads,
+	// so the darkness drawn is the darkness the residents feel. No curve yet: no night drawn.
+	let nightCurve = null;
+	function calculateNightOpacity(hour, minute = 0, curve = nightCurve) {
+		if (!Array.isArray(curve) || curve.length < 2) return 0;
 		const h = (hour + minute / 60) % 24;
-		for (let i = 1; i < NIGHT_CURVE.length; i++) {
-			const [h1, a1] = NIGHT_CURVE[i], [h0, a0] = NIGHT_CURVE[i - 1];
-			if (h <= h1) return a0 + (a1 - a0) * (h - h0) / (h1 - h0);
+		for (let i = 1; i < curve.length; i++) {
+			const [h1, a1] = curve[i], [h0, a0] = curve[i - 1];
+			if (h <= h1) return h1 > h0 ? a0 + (a1 - a0) * (h - h0) / (h1 - h0) : a1;
 		}
-		return NIGHT_CURVE[NIGHT_CURVE.length - 1][1];
+		return curve[curve.length - 1][1];
 	}
 
 	const TR_MONTHS = {January: "Ocak", February: "Şubat", March: "Mart", April: "Nisan",
@@ -133,13 +135,15 @@
 		return m ? `${m[2].padStart(2, "0")} ${TR_MONTHS_SHORT[m[1]] || m[1]} ${m[4].padStart(5, "0")}` : timeStr;
 	}
 
-	function updateDayNightCycle(timeStr) {
+	function updateDayNightCycle(timeStr, curve) {
+		if (Array.isArray(curve)) nightCurve = curve;
 		if (!nightOverlay) return;
 
 		const { hour, minute } = parseTimeString(timeStr);
 		const targetOpacity = calculateNightOpacity(hour, minute);
 		nightOverlay.setAlpha(targetOpacity);
 		syncGlow();
+		syncSky();
 	}
 
 	// Persona related variables
@@ -1061,6 +1065,14 @@
 		}
 		syncGlow();
 	}
+	// the weather's veil and the fog fade with the night: a grey veil under the night layer would
+	// still lighten the dark (alpha times what is left of the day)
+	function syncSky() {
+		if (!worldSky || !nightOverlay) return;
+		const day = 1 - nightOverlay.alpha;
+		worldSky.tint.setAlpha(day);
+		if (worldSky.kind === "sisli") worldSky.drops.setAlpha(day);
+	}
 	// the glow shows only while the night layer does (no glow by day)
 	function syncGlow() {
 		if (lightGlow && nightOverlay) lightGlow.setAlpha(nightOverlay.alpha > 0.05 ? Math.min(1, nightOverlay.alpha / 0.5) : 0);
@@ -1139,8 +1151,12 @@
 		const tint = gameScene.add.graphics().setDepth(NIGHT_DEPTH - 0.1);
 		const [color, alpha] = WEATHER_TINT[kind] || [0, 0];
 		tint.fillStyle(color, alpha).fillRect(0, 0, mapBounds.width, mapBounds.height);
-		const drops = gameScene.add.graphics().setScrollFactor(0).setDepth(LABEL_DEPTH + 1);
+		// fog lies under the night layer (run 3: pale banks over the night lit 05:12 like day);
+		// rain and snow fall in front of everything
+		const drops = gameScene.add.graphics().setScrollFactor(0)
+			.setDepth(kind === "sisli" ? NIGHT_DEPTH - 0.05 : LABEL_DEPTH + 1);
 		worldSky = { kind, tint, drops, timer: null, points: [] };
+		syncSky();
 		const fall = WEATHER_FALL[kind];
 		const sky = worldSky;
 		const W = () => gameScene.scale.width, H = () => gameScene.scale.height;
@@ -2320,7 +2336,7 @@
 		const clock = formatTimeTr(currTime);
 		document.getElementById("game-time-content").textContent = clock;
 		document.getElementById("video-clock").textContent = clock;
-		updateDayNightCycle(currTime);
+		updateDayNightCycle(currTime, movement["meta"]["night"]);
 
 		const actionNow = [];  // [name, action text, asleep]: the action bubbles come after the speech
 		for (const curr_persona_name in personas) {

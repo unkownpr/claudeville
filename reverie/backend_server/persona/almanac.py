@@ -9,6 +9,7 @@ spells of 2, 3 and 4 days in an order the block's hash picks; one draw per spell
 
 import datetime
 import hashlib
+import math
 
 WEATHERS = ("açık", "bulutlu", "yağmurlu", "karlı", "rüzgârlı", "sisli")
 OWNER_WEATHERS = WEATHERS + ("fırtınalı",)  # the town owner may also send a storm
@@ -49,6 +50,13 @@ _FEEL = {
     11: (("serin", 3), ("ayaz", 1)), 12: (("ayaz", 2), ("serin", 2)),
 }
 _SPELLS = ((2, 3, 4), (2, 4, 3), (3, 2, 4), (3, 4, 2), (4, 2, 3), (4, 3, 2))
+
+
+def sun_hours(day: datetime.date) -> tuple[float, float]:
+    """(sunrise, sunset) in local clock hours, a cosine over the year for a town near 40°N:
+    about 07:30 and 16:45 at the winter solstice, 05:30 and 20:30 at the summer one."""
+    winter = math.cos(2 * math.pi * (day.timetuple().tm_yday - 355) / 365.25)  # 1 on Dec 21
+    return 6.5 + 1.0 * winter, 18.6 - 1.9 * winter
 
 
 def _draw(*key) -> float:

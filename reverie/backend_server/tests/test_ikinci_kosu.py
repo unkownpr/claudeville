@@ -172,7 +172,9 @@ class VoiceAgainTest(unittest.TestCase):
         s = self.halime()
         note = cs._visitor_again_note(s)
         self.assertIn("Bu sözü az önce de duydun", note)
-        self.assertIn(KADER[:60], note)
+        # run 3 (2026-12-07): with her answer quoted she copied it again; named, not quoted
+        self.assertNotIn(KADER[:30], note)
+        self.assertIn("cevap verdin", note)
         self.assertIn("aynı söz yeniden söylendi", note)
         block = visitor.block(s, note)
         self.assertIn("bu 2. kez", block)

@@ -267,6 +267,7 @@ const g = new Proxy({}, { get: (t, k) => (...a) => { calls.push([k, ...a]); retu
 let tick = null;
 const sb = { document: { getElementById: () => null, querySelector: () => null }, worldSky: null,
   mapBounds: { width: 100, height: 100 }, NIGHT_DEPTH: 3, LABEL_DEPTH: 4, Math, console,
+  nightOverlay: { alpha: 0.8 },
   gameScene: { add: { graphics: () => g }, scale: { width: 800, height: 600 }, cameras: { main: { zoom: 0.25 } },
     time: { addEvent: o => { tick = o.callback; return { remove() {} }; } } } };
 vm.runInNewContext(code + "\n;this.setSky = setSky; this.tint = WEATHER_TINT;", sb);
@@ -274,15 +275,21 @@ sb.setSky("sisli", null);
 tick(); tick();
 const last = k => calls.filter(c => c[0] === k).pop();
 console.log(JSON.stringify({ tint: sb.tint, ellipses: calls.filter(c => c[0] === "fillEllipse").length,
-  scale: last("setScale"), pos: last("setPosition") }));
+  scale: last("setScale"), pos: last("setPosition"),
+  depths: calls.filter(c => c[0] === "setDepth").map(c => c[1]),
+  alphas: calls.filter(c => c[0] === "setAlpha").map(c => c[1]) }));
 """
 
     def test_fog_is_darker_than_snow_and_its_banks_drift(self):
         js = MAIN.read_text()
         code = "\n".join([js_const(js, "WEATHER_TINT"), js_const(js, "WEATHER_FALL"),
                           re.search(r"const FOG_BANKS = .*;", js).group(0),
-                          js_function(js, "setSky")])
+                          js_function(js, "setSky"), js_function(js, "syncSky")])
         got = run_node(self.DRIVER, code)
+        # run 3 (2026-12-07): the pale banks lay over the night; now under it (depth below
+        # NIGHT_DEPTH 3) and the veil and banks fade with the night (night 0.8: alpha 0.2)
+        self.assertTrue(all(d < 3 for d in got["depths"]), got["depths"])
+        self.assertEqual([round(a, 6) for a in got["alphas"]], [0.2, 0.2])
         fog, snow = got["tint"]["sisli"], got["tint"]["karlı"]
         self.assertGreaterEqual(fog[1], 0.4)
         self.assertLess(fog[0] & 0xff, snow[0] & 0xff)  # a grey, not snow's pale blue
