@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "bac
 from persona.prompt_template import llm_openai  # noqa: E402
 
 DEFAULT_BASE_URL = "http://host.docker.internal:11234/v1"
-DEFAULT_MODEL = "mlx-community/Qwen3.5-9B-4bit"
+DEFAULT_MODEL = "mlx-community/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-5bit-msq"
 MIN_VALID = 4
 
 STEP_SCHEMA = {

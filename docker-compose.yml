@@ -10,7 +10,7 @@ services:
       # Local model (OpenAI-compatible, e.g. MLX-Serve). Default provider stays claude.
       CLAUDEVILLE_LLM_PROVIDER: ${CLAUDEVILLE_LLM_PROVIDER:-claude}
       CLAUDEVILLE_LLM_BASE_URL: ${CLAUDEVILLE_LLM_BASE_URL:-http://host.docker.internal:11234/v1}
-      CLAUDEVILLE_LLM_MODEL: ${CLAUDEVILLE_LLM_MODEL:-mlx-community/Qwen3.5-9B-4bit}
+      CLAUDEVILLE_LLM_MODEL: ${CLAUDEVILLE_LLM_MODEL:-mlx-community/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-5bit-msq}
       CLAUDEVILLE_LLM_CTX: ${CLAUDEVILLE_LLM_CTX:-16384}
       CLAUDEVILLE_LLM_CONCURRENCY: ${CLAUDEVILLE_LLM_CONCURRENCY:-}
       # Key of a remote OpenAI-compatible profile (e.g. OpenCode). The page only names the

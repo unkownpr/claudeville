@@ -103,7 +103,7 @@ MAX_TOKENS = {"step": 480, "plan": 1600, "text": 200, "diary": 600}
 # 'claude' (default) or 'openai' (stateless OpenAI-compatible server, e.g. MLX-Serve)
 PROVIDER = (os.environ.get("CLAUDEVILLE_LLM_PROVIDER") or "claude").strip().lower()
 LLM_BASE_URL = os.environ.get("CLAUDEVILLE_LLM_BASE_URL") or "http://host.docker.internal:11234/v1"
-LLM_MODEL = os.environ.get("CLAUDEVILLE_LLM_MODEL") or "mlx-community/Qwen3.5-9B-4bit"
+LLM_MODEL = os.environ.get("CLAUDEVILLE_LLM_MODEL") or "mlx-community/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-5bit-msq"
 LLM_CTX = int(os.environ.get("CLAUDEVILLE_LLM_CTX") or 16384)
 # Set from the page at /start (set_llm); None = the env value / the provider's default.
 # Read at call time, so the env stays the default and a test can still change it.

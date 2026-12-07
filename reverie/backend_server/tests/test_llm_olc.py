@@ -78,7 +78,7 @@ class ProbeModeTest(unittest.TestCase):
         with mock.patch.dict(os.environ, env, clear=True):
             args = lo.parse_args(["probe"])
         self.assertEqual(args.base_url, "http://host.docker.internal:11234/v1")
-        self.assertEqual(args.model, "mlx-community/Qwen3.5-9B-4bit")
+        self.assertEqual(args.model, "mlx-community/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-5bit-msq")
 
     def test_no_ozet_mode(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):

@@ -84,12 +84,12 @@ and download the model once). The server runs on the host, not in Docker.
    ```
    CLAUDEVILLE_LLM_PROVIDER=openai
    CLAUDEVILLE_LLM_BASE_URL=http://host.docker.internal:11234/v1
-   CLAUDEVILLE_LLM_MODEL=mlx-community/Qwen3.5-9B-4bit
+   CLAUDEVILLE_LLM_MODEL=mlx-community/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-5bit-msq
    CLAUDEVILLE_LLM_CTX=16384
    CLAUDEVILLE_LLM_CONCURRENCY=4
    ```
 3. `make llm-olc` probes the server (model present, context length, one structured warm-up call).
-   Expect a single call to take about 2 s on the measured machine; much slower means the model is
+   Expect a single call to take about 8 s on the measured machine (the faster `mlx-community/Qwen3.5-9B-4bit` takes about 1.5 s but its Turkish is weaker); much slower means the model is
    swapping or the context is too large.
 
 On this path every call is stateless: a system message (rules, who the resident is, what they
