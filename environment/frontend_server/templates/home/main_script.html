@@ -994,19 +994,22 @@
 
 	// Light at night: the night layer is a RenderTexture (half resolution, drawn 2x, linear filter)
 	// filled dark navy once per light change; each lamp is a radial-gradient texture ERASEd out of
-	// it (soft, no hard edge) and each awake room a blurred box. A second additive layer lays a warm
-	// yellow over the same spots. Nothing runs per frame: the layers are redrawn only when the
+	// it (soft, no hard edge) and each awake room a blurred box. A second layer lays a warm
+	// yellow (normal blend) over the same spots. Nothing runs per frame: the layers are redrawn only when the
 	// lights change, the camera moves them for free. In a power cut the server leaves the electric
 	// lights out; a lantern stays.
 	const RUBBLE = [[0.25, 0.3, 0.09], [0.6, 0.25, 0.07], [0.45, 0.6, 0.11], [0.78, 0.7, 0.08], [0.2, 0.78, 0.06]];
 	const NIGHT_RGB = 0x0b1233, NIGHT_RES = 2, GLOW_RGB = 0xffb84d;
+	// how much of the dark a light erases at its heart, and how strongly the warm tone covers it.
+	// A lit spot stays darker than day (run 4, 23:00: 0.95 + ADD made grass brighter than by day).
+	const LAMP_OPEN = 0.5, LAMP_WARM = 0.42, ROOM_OPEN = 0.5, ROOM_WARM = 0.4;
 	const LIGHT_KEY = "cv-light";
 	let lightGlow = null, roomKeys = [];
 	function makeNightLayers(scene, w, h) {
 		const mk = () => scene.add.renderTexture(0, 0, Math.ceil(w / NIGHT_RES), Math.ceil(h / NIGHT_RES))
 			.setOrigin(0, 0).setScale(NIGHT_RES);
 		nightOverlay = mk().setDepth(NIGHT_DEPTH);
-		lightGlow = mk().setDepth(NIGHT_DEPTH + 0.01).setBlendMode(Phaser.BlendModes.ADD);
+		lightGlow = mk().setDepth(NIGHT_DEPTH + 0.01);  // normal blend: ADD saturated the green of lit grass
 		for (const rt of [nightOverlay, lightGlow]) {
 			if (rt.texture && rt.texture.setFilter) rt.texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
 		}
@@ -1055,13 +1058,13 @@
 			roomKeys.push(key);
 			const img = gameScene.make.image({ key, add: false }).setOrigin(0, 0);
 			img.setScale(NIGHT_RES);
-			nightOverlay.erase(img.setAlpha(0.8), (x0 * T - pad) * S, (y0 * T - pad) * S);
-			lightGlow.draw(img.setAlpha(0.12).setTint(GLOW_RGB), (x0 * T - pad) * S, (y0 * T - pad) * S);
+			nightOverlay.erase(img.setAlpha(ROOM_OPEN), (x0 * T - pad) * S, (y0 * T - pad) * S);
+			lightGlow.draw(img.setAlpha(ROOM_WARM).setTint(GLOW_RGB), (x0 * T - pad) * S, (y0 * T - pad) * S);
 			img.destroy();
 		});
 		for (const [x, y, r] of w.lights || []) {
 			const cx = x * T + T / 2, cy = y * T + T / 2, size = (r + 1.5) * 2 * T;
-			stamp(LIGHT_KEY, cx, cy, size, 0.95, 0.2);
+			stamp(LIGHT_KEY, cx, cy, size, LAMP_OPEN, LAMP_WARM);
 		}
 		syncGlow();
 	}

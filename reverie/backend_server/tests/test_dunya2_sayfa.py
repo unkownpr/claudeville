@@ -208,8 +208,8 @@ const rt = () => { const o = { log: [], alpha: 1, width: 0, height: 0 };
   o.setAlpha = (a) => { o.alpha = a; return o; };
   o.texture = { setFilter() {} };
   return o; };
-const img = () => { const i = { width: 256, a: 1 };
-  i.setOrigin = () => i; i.setScale = (s) => { i.scale = s; return i; }; i.setAlpha = (a) => { i.a = a; return i; };
+const img = () => { const i = { width: 256, a: 1, hist: [] };
+  i.setOrigin = () => i; i.setScale = (s) => { i.scale = s; return i; }; i.setAlpha = (a) => { i.a = a; i.hist.push(a); return i; };
   i.setTint = () => i; i.destroy = () => {}; return i; };
 const sb = {
   tile_width: T, mapBounds: { width: 140 * T, height: 100 * T }, NIGHT_DEPTH: 2.5, LABEL_DEPTH: 4,
@@ -247,6 +247,9 @@ out.boxes = shapes[0].filter(c => c[0] === "fillStyle" && c[1] === 0 && c[2] ===
 out.rubble = shapes[0].filter(c => c[0] === "fillRect").map(c => c.slice(1));
 out.erased = night.log.filter(c => c[0] === "erase").map(c => c.slice(2));
 out.glowed = glow.log.filter(c => c[0] === "draw").length;
+out.open = night.log.filter(c => c[0] === "erase").map(c => c[1].hist[0]);   // room, lamp: how much dark each erases
+out.warm = glow.log.filter(c => c[0] === "draw").map(c => c[1].hist[1]);
+out.glow_blend = glow.log.filter(c => c[0] === "setBlendMode").length;
 out.filled = night.log.filter(c => c[0] === "fill").length;
 sb.nightOverlay.setAlpha(0.7);
 sb.api.setWorld({ blocks: [], breaks: [], props: [], lights: [], rooms: [], now: null, power: false });
@@ -269,6 +272,12 @@ console.log(JSON.stringify(out));
         self.assertEqual(g["scale"], 2)
         self.assertEqual(g["erased"], [[(10 * 32 - 38.4) / 2, (10 * 32 - 38.4) / 2], [(5 * 32 + 16) / 2, (6 * 32 + 16) / 2]])
         self.assertEqual(g["glowed"], 2)
+        # run 4 (23:00): the lamp erased 95% of the dark and an ADD glow saturated the green, so grass
+        # under it was brighter than by day and yellow-green. Now a lit spot stays darker than day
+        # (at most ~65% opened) and the warm tone is laid with the normal blend, not additively.
+        self.assertTrue(all(o <= 0.65 for o in g["open"]), g["open"])
+        self.assertTrue(all(0.25 <= w <= 0.5 for w in g["warm"]), g["warm"])
+        self.assertEqual(g["glow_blend"], 0)
         self.assertEqual(g["label"], [False, True, False, True])  # name on hover or zoom >= 1.5 only
         self.assertEqual(g["boxes"], 0)  # no dark box behind a thing that blocks the way
         self.assertEqual(g["erased_cut"], 0)  # a power cut with no lantern: nothing erased, all dark
