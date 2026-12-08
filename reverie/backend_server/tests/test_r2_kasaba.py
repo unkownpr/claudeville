@@ -51,7 +51,7 @@ class StartDayHasShifts(kp.Town):
 
     def test_both_bases_start_on_a_day_with_a_shift_for_every_worker(self):
         worked = 0
-        for base in ("cinarli_n16", "cinarli_n6"):
+        for base in ("cinarli_n16", "cinarli_n8", "cinarli_n6"):
             with open(f"{BASES}/{base}/reverie/meta.json", encoding="utf-8") as f:
                 meta = json.load(f)
             start = datetime.datetime.strptime(meta["curr_time"], "%B %d, %Y, %H:%M:%S")

@@ -275,11 +275,12 @@ START_ID_HEADER = "X-Start-Id"
 # Resident sets the web start may pick: a fixed list, never a path from the request
 START_BASES = {
     "6": "base_cinarli_n6",
+    "8": "base_cinarli_n8",
     "16": "base_cinarli_n16",
     "3": "base_the_ville_isabella_maria_klaus",
     "10": "base_the_ville_n10",
 }
-DEFAULT_FORK = START_BASES["6"]
+DEFAULT_FORK = START_BASES["8"]
 # A down local model is probed this many times, this many seconds apart, before /simulate
 # gives up without a step (the outage pause)
 LLM_PROBE_TRIES = 5
@@ -1632,6 +1633,9 @@ class ReverieServer:
                     movements["persona"][name][
                         "chatting_with"
                     ] = persona.scratch.chatting_with
+                    # their lines go over the phone: the page marks them 📱 (main_script)
+                    if getattr(persona, "_phoning", lambda: None)():
+                        movements["persona"][name]["phone"] = True
 
         # Add meta information (step is sent BEFORE increment so frontend knows what step this was)
         movements["meta"]["curr_time"] = self.curr_time.strftime("%B %d, %Y, %H:%M:%S")
@@ -2154,12 +2158,27 @@ class ReverieServer:
             return (same_room(tile1, tile2) or Persona._open_edge(self.maze, tile1, tile2)) \
                 and self.maze.has_line_of_sight(tile1, tile2)
 
+        def phoned(name, other) -> bool:
+            """One of the two is on the phone with the other (Persona._phoning): the line
+            goes over the phone, wherever they stand (2026-12-08)."""
+            pairs = ((self.personas.get(name), other), (self.personas.get(other), name))
+            return any(p is not None and getattr(p, "_phoning", lambda: None)() == o
+                       for p, o in pairs)
+
+        def picks_up(name, other):
+            """The one called is on the phone with the caller from now on (Persona._phoning)."""
+            if phoned(name, other) and not can_converse(self.personas_tile.get(name),
+                                                        self.personas_tile.get(other)):
+                self.personas[other]._phone_with = name
+
         def reaches(name, other) -> bool:
             """A line of this step reaches `other` where both stand now, or where both
             stood when it was said (scratch.curr_tile, set at the start of move): run 26,
             18:38:50 Maria spoke to Klaus across the dorm kitchen, her walk-up's first step
-            was a tile without sight of him and the line was dropped (hakem-kosu26 #3)."""
-            if can_converse(self.personas_tile.get(name), self.personas_tile.get(other)):
+            was a tile without sight of him and the line was dropped (hakem-kosu26 #3).
+            A phoned line reaches them anywhere."""
+            if can_converse(self.personas_tile.get(name), self.personas_tile.get(other)) \
+                    or phoned(name, other):
                 return True
             a, b = self.personas.get(name), self.personas.get(other)
             return a is not None and b is not None \
@@ -2217,7 +2236,7 @@ class ReverieServer:
                     if other == participant or other not in self.personas:
                         continue
                     other_tile = self.personas_tile.get(other)
-                    if can_converse(my_tile, other_tile):
+                    if can_converse(my_tile, other_tile) or phoned(participant, other):
                         has_nearby_partner = True
                         break
 
@@ -2328,6 +2347,7 @@ class ReverieServer:
             for target in all_targets - group.said_goodbye:
                 if target in self.personas and target not in group.participants:
                     if reaches(name, target):
+                        picks_up(name, target)
                         group.add_participant(target)
                         persona_to_group[target] = group_id
                         # Update target's group reference
@@ -2449,6 +2469,7 @@ class ReverieServer:
                 notes = getattr(persona_a, "_notes", None) or []
                 persona_a._notes = notes + [f"{partner.split()[0]} seni duymadı, {why}."]
                 # Clear A's conversation state since target isn't reachable
+                persona_a._phone_with = None
                 persona_a.scratch.chatting_with = None
                 persona_a.scratch.chat = None
                 persona_a.scratch.chatting_with_buffer = {}
@@ -2456,6 +2477,7 @@ class ReverieServer:
 
             # If B isn't chatting yet, set them up to receive and respond
             if not persona_b.scratch.chatting_with and chat_lines:
+                picks_up(name, partner)
                 persona_b.scratch.chatting_with = name
                 persona_b.scratch.chat = []
                 persona_b.scratch.merge_chat_lines(chat_lines)
@@ -2983,6 +3005,11 @@ class ReverieServer:
         group_id = persona.scratch.conversation_group_id
         group = self.active_conversations.get(group_id) if group_id else None
         self._say_held(persona, group)
+        # a call ends with the talk, on both ends (a later face-to-face talk is no call)
+        caller, persona._phone_with = getattr(persona, "_phone_with", None), None
+        other = self.personas.get(caller) if caller else None
+        if other is not None and getattr(other, "_phone_with", None) == persona.name:
+            other._phone_with = None
         partner, chat_lines = persona.scratch.end_conversation()
         left = getattr(persona, "_left_conversation", None)
         if left:

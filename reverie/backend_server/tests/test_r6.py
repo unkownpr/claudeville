@@ -104,10 +104,12 @@ class MoneyGoalCalibrationTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.rows = {base: econ.table(base, SEEDS) for base in ("cinarli_n6", "cinarli_n16")}
+        cls.rows = {base: econ.table(base, SEEDS)
+                    for base in ("cinarli_n6", "cinarli_n8", "cinarli_n16")}
 
     def test_each_set_has_its_money_goals(self):
         self.assertEqual(len(self.rows["cinarli_n6"]), 3)
+        self.assertEqual(len(self.rows["cinarli_n8"]), 5)
         self.assertEqual(len(self.rows["cinarli_n16"]), 11)
 
     def test_no_goal_is_met_within_three_weeks_by_most_residents(self):
@@ -123,7 +125,7 @@ class MoneyGoalCalibrationTest(unittest.TestCase):
                 self.assertGreaterEqual(row["by70"], 0.55, f"{base} {key}: {row}")
 
     def test_it_is_not_guaranteed(self):
-        for base, want in (("cinarli_n6", 1), ("cinarli_n16", 3)):
+        for base, want in (("cinarli_n6", 1), ("cinarli_n8", 2), ("cinarli_n16", 3)):
             shaky = [k for k, row in self.rows[base].items() if row["by70"] < 0.95]
             self.assertGreaterEqual(len(shaky), want, (base, self.rows[base]))
 

@@ -23,6 +23,7 @@ REPO = os.path.normpath(os.path.join(HERE, "../../.."))
 TOWN = os.path.join(REPO, "reverie/towns/cinarli.json")
 BASE_N6 = os.path.join(REPO, "environment/frontend_server/storage/base/cinarli_n6")
 BASE_N16 = os.path.join(REPO, "environment/frontend_server/storage/base/cinarli_n16")
+BASE_N8 = os.path.join(REPO, "environment/frontend_server/storage/base/cinarli_n8")
 
 _spec = importlib.util.spec_from_file_location(
     "robotik_olc", os.path.join(REPO, "reverie", "robotik_olc.py"))
@@ -65,7 +66,7 @@ class VoiceDataTest(unittest.TestCase):
                         self.assertNotIn(n, words, f"{p['name']}: {line}")
 
     def test_sets_carry_the_voice(self):
-        for base in (BASE_N6, BASE_N16):
+        for base in (BASE_N6, BASE_N8, BASE_N16):
             for name in os.listdir(os.path.join(base, "personas")):
                 s = Scratch(os.path.join(base, "personas", name, "bootstrap_memory/scratch.json"))
                 src = next(p for p in town()["cast"] if p["name"] == name)

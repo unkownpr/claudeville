@@ -19,7 +19,10 @@ def server_with_desk(run_dir):
     server.sim_code = "sim"
     for p in server.personas.values():
         p.scratch.player_inbox = []
+        p.scratch.act_description = "okuyor"  # awake: a line beside a sleeper wakes them first
+        p.scratch.curr_time = server.curr_time  # read when they see the owner's body
     server.desk = outside.Desk(run_dir, server)
+    server.desk.visitor["tile"] = [10, 11]  # beside A and B: a spoken line needs the body near
     return server
 
 
@@ -128,6 +131,7 @@ class RoutesTest(unittest.TestCase):
         self.server._setup_flask_routes()
         self.server.started = True
         self.addCleanup(lambda: setattr(reverie.ReverieServer, "started", False))
+        self.server._get_desk().visitor["tile"] = [10, 11]  # beside A and B
         self.client = self.server.flask_app.test_client()
 
     def post(self, body, **kw):

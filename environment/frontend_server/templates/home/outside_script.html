@@ -54,6 +54,7 @@
 	// One Turkish line per feed type: [who, text]
 	const FEED_LINES = {
 		say: it => [(SAY_HOW[it.channel] || "Görünmeyen ses") + " → " + it.name, it.text],
+		say_unheard: it => [it.name, it.name + " uzaklaştı, seni duymadı"],
 		reply: it => [it.name + (it.channel === "phone" ? " (mesaj)" : ""), it.text],
 		phone: it => ["Mesaj → " + it.name, it.text],
 		phone_seen: it => [it.name, "mesajını gördü"],
@@ -131,7 +132,7 @@
 	const FEED_TOAST_MS = 5000;
 	const FEED_SHOWN = 30;   // the newest rows; "Daha eski" opens the rest
 	const FEED_KEEP = 200;   // older rows leave the page
-	const PERSON_LINES = ["say", "reply", "phone", "phone_seen", "give", "move"];  // item.name is a resident
+	const PERSON_LINES = ["say", "say_unheard", "reply", "phone", "phone_seen", "give", "move"];  // item.name is a resident
 	let feedOpen = false;
 	let feedPrimed = false;  // the first /feed answer is history: no toast for it
 	let feedUnread = 0;
@@ -297,17 +298,17 @@
 	}
 	// Konuş: which way the line will go, said before it is sent
 	function renderSayMode() {
-		// Sesle's own face: beside them = a voice they see, else a voice with no visible source
+		// Sesle's own face: beside them = heard face to face, else not heard at all (outside._say_check)
 		const near = !!who && nearNames.includes(who);
-		$("talk-say-icon").textContent = near ? "🗣" : "👻";
-		$("talk-say-label").textContent = near ? "Yanında" : "Görünmeyen ses";
+		$("talk-say-icon").textContent = near ? "🗣" : "🚫";
+		$("talk-say-label").textContent = near ? "Yanında" : "Duymaz";
 		const el = $("say-mode");
 		if (!who) { el.textContent = ""; return; }
-		el.textContent = nearNames.includes(who)
+		el.textContent = near
 			? "Yanındasın: yüz yüze konuşursun, çevredekiler de duyar."
 			: (bodyTile
-				? "Uzaktasın: sözün ona kaynağı görünmeyen bir ses olarak ulaşır. Yanına yürü ya da Telefon'dan yaz."
-				: "Kasabada değilsin: sözün ona kaynağı görünmeyen bir ses olarak ulaşır. Yüz yüze için Ziyaretçi kipinden kasabaya gir, yazmak için Telefon.");
+				? who + " uzakta; seni duymaz. Yanına yürü ya da Telefon'dan yaz."
+				: "Kasabada değilsin; seni duymaz. Kasabaya gir ya da Telefon'dan yaz.");
 	}
 	function renderBody() {
 		$("body-toggle").textContent = bodyTile ? "Kasabadan çık" : "Kasabaya gir";
@@ -389,6 +390,7 @@
 		const parts = f(item);
 		line(parts[0], parts[1], feedKind(item.type), feedTime(item.t), PERSON_LINES.includes(item.type) ? item.name : null);
 		if (item.type === "say") addTalk(item.name, "Sen · " + (SAY_HOW[item.channel] || "Görünmeyen ses").toLowerCase(), item.text, "mine");
+		if (item.type === "say_unheard") addTalk(item.name, "Sen · duymadı, uzaklaştı", item.text, "mine");
 		if (item.type === "phone") addPhone(item.name, { mine: true, text: item.text, seen: false });
 		if (item.type === "phone_seen") markSeen(item.name);
 		if (item.type === "reply" && byPhone) addPhone(item.name, { mine: false, text: item.text });

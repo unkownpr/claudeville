@@ -13,7 +13,7 @@ from pathlib import Path
 
 TEMPLATES = Path(__file__).resolve().parents[3] / "environment/frontend_server/templates/home"
 FUNCTIONS = ("tempoTarget", "easeTempo", "tileDuration", "advanceSegment", "pollMovements",
-             "maybeRequestSimulation", "update", "setThinking", "lagPressure", "speedText", "showSpeed",
+             "maybeRequestSimulation", "update", "setThinking", "lagPressure", "speedText", "speedLabel", "showSpeed",
              "noteModelWait")
 CONSTS = ("PREFETCH", "TARGET_BUFFER", "BATCH_SIZE", "TEMPO_BUFFER", "TEMPO_MIN", "TEMPO_EASE_MS",
           "THINKING_AFTER_MS", "PAUSED_SIM_INTERVAL_MS", "LAG_EASE_FROM", "TILE_MS")

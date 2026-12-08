@@ -273,7 +273,7 @@ class CallSeamProfilesTest(ProviderBase):
         with mock.patch.object(cs, "_spent_usd", 99.0), mock.patch.object(cs, "BUDGET_USD", 1.0):
             self.assertFalse(cs._budget_out("Aylin Demir"))
         self.assertEqual(cs._concurrency("Aylin Demir"), 2)  # the profile's own limit
-        self.assertEqual(cs._concurrency("Ali Usta"), 4)  # the plain local default
+        self.assertEqual(cs._concurrency("Ali Usta"), 1)  # the plain local default
 
         async def two():
             return cs._slot_semaphore("Aylin Demir"), cs._slot_semaphore("Ali Usta"), cs._slot_semaphore("Aylin Demir")

@@ -96,7 +96,7 @@ class IdentityTest(unittest.TestCase):
 
 class TownFilesTest(unittest.TestCase):
     def test_souls_are_english_goals_and_lifestyle_stay_turkish(self):
-        for base in ("cinarli_n6", "cinarli_n16"):
+        for base in ("cinarli_n6", "cinarli_n8", "cinarli_n16"):
             for data in scratches(base):
                 name = data["name"]
                 self.assertFalse(TURKISH_WORDS.search(narrative(data["soul"])), (name, data["soul"]))

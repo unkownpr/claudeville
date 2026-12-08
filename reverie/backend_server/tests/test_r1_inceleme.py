@@ -44,7 +44,7 @@ class ConcurrencyDefaultTest(SeamBase):
         with mock.patch.object(cs, "PROVIDER", "claude"):
             self.assertEqual(cs._concurrency(), 0, "claude: unlimited as before")
         with mock.patch.object(cs, "PROVIDER", "openai"):
-            self.assertEqual(cs._concurrency(), 4)
+            self.assertEqual(cs._concurrency(), 1)  # one MLX-Serve slot (2026-12-08 measurement)
 
     def test_set_value_wins(self):
         self.env(CLAUDEVILLE_LLM_CONCURRENCY="2")

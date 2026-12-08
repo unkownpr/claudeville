@@ -5,7 +5,8 @@ claude_structure builds the prompt and parses the answer, persona.py applies the
 outside.py decides the channel. A line reaches a resident in one of three ways (CHANNELS):
   body  - the owner walks the map and stands within HEAR_R of the resident: a stranger,
   phone - a message from an unknown number (outside.py holds it while they sleep or work),
-  voice - neither: a voice from nowhere, whose source the resident cannot see.
+  voice - a voice from nowhere, whose source the resident cannot see: only lines waiting in a
+          save from before hearing range (2026-12-08); a spoken line now needs the body near.
 The owner's name ("Ziyaretçi", VISITOR) is an internal key only; a resident calls them what
 they learned: a stranger, an unknown number, an unseen voice, or the name they were told.
 

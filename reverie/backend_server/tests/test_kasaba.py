@@ -27,7 +27,7 @@ CHARS = os.path.join(ASSETS, "characters")
 sys.path.insert(0, os.path.join(REPO, "reverie"))
 
 WORLD = "Çınarlı"
-SETS = {"cinarli_n16": 16, "cinarli_n6": 6}
+SETS = {"cinarli_n16": 16, "cinarli_n8": 8, "cinarli_n6": 6}
 TR_LETTERS = re.compile("[şıçğöüŞİÇĞÖÜ]")
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 

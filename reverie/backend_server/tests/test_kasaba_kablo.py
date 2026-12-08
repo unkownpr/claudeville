@@ -34,6 +34,7 @@ from tests.test_reverie_api import StepPersona, make_step_server  # noqa: E402
 from translator import views  # noqa: E402
 
 N6 = "base_cinarli_n6"
+N8 = "base_cinarli_n8"
 N16 = "base_cinarli_n16"
 BASE3 = "base_the_ville_isabella_maria_klaus"
 BASE10 = "base_the_ville_n10"
@@ -119,19 +120,20 @@ class TownWiringTest(unittest.TestCase):
 
 
 class StartBasesTest(unittest.TestCase):
-    def test_four_keys_and_the_default(self):
+    def test_five_keys_and_the_default(self):
         self.assertEqual(
-            reverie.START_BASES, {"6": N6, "16": N16, "3": BASE3, "10": BASE10}
+            reverie.START_BASES, {"6": N6, "8": N8, "16": N16, "3": BASE3, "10": BASE10}
         )
         with mock.patch("builtins.open", side_effect=FileNotFoundError):
             config, _ = reverie.load_local_config()
-        self.assertEqual(config["default_fork"], N6)
+        self.assertEqual(config["default_fork"], N8)
 
-    def test_home_page_offers_four_sets_and_the_fresh_box(self):
+    def test_home_page_offers_five_sets_and_the_fresh_box(self):
         html = (FRONTEND / "templates" / "home" / "home.html").read_text()
-        for value in ("6", "16", "3", "10"):
+        for value in ("6", "8", "16", "3", "10"):
             self.assertIn(f'<option value="{value}"', html)
         self.assertIn("6 kişi: Çınarlı", html)
+        self.assertIn("8 kişi: Çınarlı", html)
         self.assertIn("16 kişi: tam kasaba, yavaş", html)
         self.assertEqual(html.count("Smallville (eski)"), 2)
         self.assertIn('id="start-fresh"', html)

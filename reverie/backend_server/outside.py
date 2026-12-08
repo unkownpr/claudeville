@@ -17,7 +17,7 @@ import zlib
 
 import props
 from path_finder import PathFinder
-from persona import almanac, belief, dayflow, emotions, health, heart, money, needs, places, soul, spread, visitor
+from persona import almanac, belief, dayflow, emotions, health, heart, money, needs, places, spread, visitor
 from persona.turkce import dative, fold, locative
 from utils import collision_block_id
 
@@ -101,9 +101,11 @@ def _say_check(desk, cmd):
     waiting = len(desk.inbox(name)) + len(desk.heard(name)) + desk.queued("say", name)
     if waiting >= INBOX_MAX:
         return Reply(False, f"{name} henüz önceki mesajlarını yanıtlamadı; biraz bekle.", 409)
-    reply = Reply(True, "Yanındasın: yüz yüze söyledin." if name in _near(desk.reverie, desk)
-                  else "Yanında değilsin: sözün ona kaynağı görünmeyen bir ses olarak ulaşacak.")
-    return reply
+    if _body(desk) is None:
+        return Reply(False, "Kasabada değilsin; seni duymaz. Kasabaya gir ya da Telefon'dan yaz.")
+    if name not in _near(desk.reverie, desk):
+        return Reply(False, f"{name} uzakta; seni duymaz. Yanına yürü ya da Telefon'dan yaz.")
+    return Reply(True, "Yanındasın: yüz yüze söyledin.")
 
 
 def _take_word(persona, reverie, text):
@@ -117,32 +119,32 @@ def _take_word(persona, reverie, text):
 
 
 def _say_apply(desk, reverie, cmd):
-    """A spoken line: face to face when the owner's body stands near (HEAR_R), else a voice
-    from nowhere. Lines of another channel still waiting keep this one for the next step."""
+    """A spoken line, face to face: heard only while the owner's body stands near (HEAR_R).
+    One who walked off since the check does not hear it (the page is told, say_unheard).
+    Lines of another channel still waiting keep this one for the next step."""
     name, text = cmd["name"], cmd["text"].strip()
     persona = reverie.personas.get(name)
     if persona is None:
         return
+    if name not in _near(reverie, desk):
+        desk.feed_add({"type": "say_unheard", "name": name, "text": text})
+        return
     s = persona.scratch
-    channel = visitor.BODY if name in _near(reverie, desk) else visitor.VOICE
+    channel = visitor.BODY
     inbox = s.player_inbox
     waiting = inbox or desk.heard(name)
     if len(inbox) + len(desk.heard(name)) >= INBOX_MAX or (waiting and visitor.channel(s) != channel):
         desk.requeue(cmd)  # accepted with a 200: kept for the next step, never dropped
         return
     _leave_previous(desk, reverie, name)
-    if channel == visitor.BODY and needs.is_asleep(s):
+    if needs.is_asleep(s):
         _woken_by_talk(reverie, persona)
     s.player_channel = channel
     inbox.append([desk.visitor["name"], text])
     visitor.learn(s, text)
     _take_word(persona, reverie, text)
     now = getattr(s, "curr_time", None) or reverie.curr_time
-    if channel == visitor.VOICE:
-        s.voice_scene = _voice_scene(reverie, name)
-        _unseen_voice(persona, text, now)
-    else:
-        _overheard(desk, reverie, name, text, now)
+    _overheard(desk, reverie, name, text, now)
     desk.feed_add({"type": "say", "name": name, "text": text, "channel": channel})
 
 
@@ -160,47 +162,6 @@ def _woken_by_talk(reverie, persona):
                      (persona.name, "is", "waking"), None, None, None, None, None, None,
                      (None, None, None))
     s.woken_by_talk = True
-
-
-def _voice_scene(reverie, name):
-    """Where the resident hears the voice and who (awake, in sight) stands near: the voice's
-    situation line names them (visitor.situation). Live 2026-12-06: "Bu bir işaret,
-    dinliyorum." to a bare "a voice you cannot place"."""
-    tiles = getattr(reverie, "personas_tile", None) or {}
-    maze, tile = getattr(reverie, "maze", None), tiles.get(name)
-    if tile is None:
-        return {}
-    near = []
-    for other, at in sorted(tiles.items()):
-        persona = reverie.personas.get(other)
-        if other == name or at is None or persona is None or needs.is_asleep(persona.scratch):
-            continue
-        if _in_view(maze, tuple(at), tuple(tile), NOTICE_R):
-            near.append(other.split()[0])
-    try:
-        where = _sector_at(maze, tuple(tile))
-    except (AttributeError, IndexError, KeyError, TypeError):
-        where = None
-    return {"where": where, "near": near}
-
-
-def _unseen_voice(persona, text, now):
-    """A voice with nobody to be seen: counted (it grows each time), felt by temper and kept as
-    a memory the resident may tell others about. No model call."""
-    s = persona.scratch
-    s.voice_count = (getattr(s, "voice_count", 0) or 0) + 1
-    try:
-        heart.seed_voice(persona, soul.temper(s), s.voice_count)
-    except Exception:  # noqa: BLE001 - a feeling must never stop the line or the feed
-        logging.getLogger(__name__).exception("unseen voice not felt")
-    mem = getattr(persona, "a_mem", None)
-    if mem is None or not now:
-        return
-    alone = not (getattr(s, "voice_scene", None) or {}).get("near")
-    memo = (f"{'Etrafımda kimse yokken' if alone else 'Yanımdakiler duymadan'} kaynağını göremediğim "
-            f"bir ses duydum: «{visitor.plain(text)[:80]}»")
-    mem.add_thought(now, now + datetime.timedelta(days=30), s.name, "thought", memo[:50], memo,
-                    {"thought", "ses"}, 6, memo, None)
 
 
 def _overheard(desk, reverie, name, text, now):

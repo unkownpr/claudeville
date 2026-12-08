@@ -28,12 +28,13 @@ BAKER = {"title": "fırıncı", "owns": ["Has Fırın"],
          "daily_income": 100, "rent_per_day": 60}
 LOCS = {"Has Fırın": {"ana oda": ["tezgâh"]}}
 # sha256 of the prompts of the unmodified code (registry off, fixed resident); the step's moved
-# once on purpose: its TIME line is Turkish (W8c madde 12)
+# once on purpose: its TIME line is Turkish (W8c madde 12); the init ones once: far people can be
+# phoned (CONVERSATIONS, 2026-12-08)
 BASELINE = {
     "step": "35fcabab2c7c0dad0f3330d995e8852de10b8fba32d5546ac45320e6cd6c412c",
     "plan": "d26420ba63e754a6670281dd667aa666a33c3f92ae171bd9f1d7954898ecfde3",
-    "init": "04cb819f781abfc5624d14ecdfbc160a3133e3d6f310126fb9dd4e98d04dc51d",
-    "init_compact": "709c87e2d9ca0d066902a60f3e24f80c1a23df8a77c3fdd8fa203a06f306084e",
+    "init": "a663b3d0acad5757bdd73c6417332df86f370a5c548de89eaf0b79ea293883d4",
+    "init_compact": "4963d3cdcf69d4a93aacef728f8a3e4104acd6a9a734999861518b3d0d0bd4fe",
 }
 
 

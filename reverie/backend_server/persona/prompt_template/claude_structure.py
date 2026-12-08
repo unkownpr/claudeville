@@ -339,9 +339,10 @@ def _call_log_path() -> str | None:
 
 def _concurrency(persona_name: str | None = None) -> int:
     """The profile's limit; unset: CLAUDEVILLE_LLM_CONCURRENCY; empty or unset: 0 (unlimited)
-    for claude, 4 for openai; 0 = unlimited."""
+    for claude, 1 for openai; 0 = unlimited."""
     prof = profile_of(persona_name)
-    default = 4 if prof["kind"] == "openai" else 0
+    # openai 1: MLX-Serve + Gemma 12B (2026-12-08) gave flat 7-8.7 calls/min at 1/2/4/8, p50 6.6 s at 1 vs 22.8 s at 4
+    default = 1 if prof["kind"] == "openai" else 0
     if prof["concurrency"] is not None:
         return prof["concurrency"]
     raw = os.environ.get("CLAUDEVILLE_LLM_CONCURRENCY", "").strip()
@@ -1346,12 +1347,11 @@ Required fields: social
 Optional fields: continuing (default false), action (required if continuing is false), thoughts, feelings, schedule_update
 
 === CONVERSATIONS ===
-TALKING RANGE: You can only start conversations with people in "NEARBY PEOPLE (can talk)" - they're close enough to hear you.
-IN SIGHT: People under "IN SIGHT" are visible but too far to talk - approach them first if you want to chat.
+TALKING RANGE: People in "NEARBY PEOPLE (can talk)" are close enough to hear you.
+IN SIGHT / FAR AWAY: People under "IN SIGHT" are visible but too far to hear you; "FAR AWAY" lists people you know elsewhere.
+To talk to one of them, still name them as the target: depending on what you are doing you phone them or walk over (the town decides).
 
-If no one is in talking range, you CANNOT start a conversation. You can approach someone in sight though.
-
-When talking to someone in NEARBY PEOPLE (can talk):
+When talking to someone:
 - Set wants_to_talk: true
 - Set target: their EXACT name from the list
 - Set conversation_line: what you actually SAY to them (dialogue in quotes)
@@ -1771,6 +1771,10 @@ def build_step_prompt(
             f"- {name}: {activity} (~{distance} tiles away)"
             for name, activity, distance in distant_personas
         )
+    known_far = _known_far(persona, {item[0] for item in nearby_personas or []})
+    if known_far:
+        in_sight_str += "\nFAR AWAY (people you know; name one to phone or walk over): " \
+            + ", ".join(known_far)
 
     # Format accessible locations
     location_lines = []
@@ -2213,6 +2217,33 @@ def _recall_lines(persona, names) -> list[str]:
 
 
 RELATION_PEOPLE = 3
+KNOWN_CALL_MAX = 8  # people one knows, out of sight, a step may name (a call or a walk over)
+
+
+def _known_far(persona, here=()) -> list[str]:
+    """Residents of this town the persona knows (soul "insanlar") who are not in `here`, the
+    nearest first, at most KNOWN_CALL_MAX: named, they are phoned or walked over to
+    (persona._calls). A name nobody in the town has is never offered."""
+    s = persona.scratch
+    me = getattr(persona, "name", None) or getattr(s, "name", None)
+    people = soul.parts(s).get("insanlar")
+    here = set(here or ())
+    names = [n for n in (people if isinstance(people, dict) else {})
+             if isinstance(n, str) and n != me and n not in here and n in _town]
+    tile = getattr(s, "curr_tile", None)
+
+    def far(name):
+        there = getattr(getattr(_town[name], "scratch", None), "curr_tile", None)
+        if not tile or not there:
+            return float("inf")
+        return max(abs(there[0] - tile[0]), abs(there[1] - tile[1]))
+    return sorted(names, key=far)[:KNOWN_CALL_MAX]
+
+
+def _talk_names(persona, nearby_personas) -> list[str]:
+    """Who a step may name as a talk target: the people here, then the known ones far away."""
+    here = [p[0] for p in nearby_personas or []]
+    return here + _known_far(persona, here)
 
 
 def _relation_lines(persona, names) -> list[str]:
@@ -3624,7 +3655,7 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
         # The local model answers under a JSON schema (sectors and talk partners enumerated)
         # (Claude gets no schema; its call keeps the exact old signature)
         extra = ({"schema": local_prompt.step_schema(
-                      valid_sectors, [p[0] for p in nearby_personas],
+                      valid_sectors, _talk_names(self.persona, nearby_personas),
                       visitor=visitor.in_prompt(prompt))}
                  if _is_local(self.persona_name) else {})
         response_text, usage = await self._send_prompt(prompt, **extra)

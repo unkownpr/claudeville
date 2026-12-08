@@ -278,7 +278,14 @@ class TownRun:
         return self.client.post(path, json=body if body is not None else {}, headers=headers)
 
     def outside(self, **cmd):
-        """POST /outside with the command; returns the response."""
+        """POST /outside with the command; returns the response. A spoken line ("say") needs
+        the owner's body beside the resident (outside._say_check): it walks to their tile first
+        (a walk in the feed, so a restart keeps it)."""
+        tile = self.server.personas_tile.get(cmd.get("name")) if cmd.get("type") == "say" else None
+        desk = self.server._get_desk() if tile else None
+        if tile and desk.visitor.get("tile") != list(tile):
+            desk.visitor["tile"] = list(tile)
+            desk.feed_add({"type": "walk", "x": tile[0], "y": tile[1]})
         return self.post("/outside", cmd)
 
     def feed(self, after: int = 0) -> dict:

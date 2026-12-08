@@ -31,6 +31,13 @@ APPROACH_RETRY_AFTER = datetime.timedelta(minutes=30)
 # A walk-up ending out of earshot is planned again once, and up to this many times in
 # all while the target keeps moving (their tile changed since the last path)
 APPROACH_REPATHS = 3
+# A line to someone out of earshot is phoned, not walked over to, when they are farther than
+# this (tiles, Chebyshev; the walk is at least as long) or the speaker is on shift (2026-12-08).
+PHONE_FAR_TILES = 25
+# Our own first name with a title ("Zehra Hanım") this early in a line: it is the other's line.
+SELF_TITLE_WORDS = 5
+# A copy of the other's line is an echo only this long: "Günaydın!" back to "Günaydın!" is talk
+ECHO_MIN_WORDS = 4
 # An owner at their own place with a guest nobody talks to is asked again
 # this often (one LLM call), not only when someone new comes in.
 OWNER_LOOKS_UP = datetime.timedelta(minutes=10)
@@ -1129,7 +1136,7 @@ class Persona:
         try:
             step_response = await self.unified_client.step(
                 perceptions=perceptions,
-                nearby_personas=nearby_personas,
+                nearby_personas=self._with_phone_partner(nearby_personas),
                 accessible_locations=accessible_locations,
                 valid_sectors=valid_sectors,
                 valid_arenas=valid_arenas,
@@ -1159,7 +1166,7 @@ class Persona:
         self._note_unheard_asked()
 
         # A line that would loop the talk is not said (and a repeated one ends it)
-        gate = None if farewell else self._speech_gate(step_response.social)
+        gate = self._speech_gate(step_response.social, only_echo=bool(farewell))
 
         # Process the step response (with nearby_personas for validation). The goodbye
         # step, and a line to us from the talk we are walking out of, only add a line
@@ -2641,6 +2648,69 @@ class Persona:
         self._walking_up = None
         return None
 
+    def _phoning(self):
+        """The one we are on the phone with now (the call lasts as long as the talk), or None."""
+        partner = getattr(self, "_phone_with", None)
+        return partner if partner and self.scratch.chatting_with == partner else None
+
+    def _with_phone_partner(self, nearby_personas):
+        """The step prompt's people: the one on the phone with us is listed too, marked, so
+        we can answer them (local schema: a talk target is one of these names)."""
+        partner = self._phoning()
+        if not partner or partner in {n for n, *_ in nearby_personas or []}:
+            return list(nearby_personas or [])
+        return list(nearby_personas or []) + [
+            (partner, "seninle telefonda konuşuyor, yanında değil (telefonda)", 0)]
+
+    def _calls(self, target, personas):
+        """A line to `target` out of earshot is phoned (no model call): we are on shift and
+        cannot walk off, or they are farther than PHONE_FAR_TILES."""
+        s = self.scratch
+        try:
+            busy = any(a <= s.curr_time < b for a, b, _ in heart.shifts_today(s))
+        except (AttributeError, TypeError, ValueError):
+            busy = False
+        other = (personas or {}).get(target)
+        there, here = getattr(getattr(other, "scratch", None), "curr_tile", None), s.curr_tile
+        far = bool(there and here) and max(abs(there[0] - here[0]),
+                                           abs(there[1] - here[1])) > PHONE_FAR_TILES
+        return busy or far
+
+    def _picks_up(self, target, personas):
+        """`target` answers our call: awake and in no other talk or call. If not, we are
+        told (a note) and nobody walks over."""
+        other = (personas or {}).get(target)
+        o = getattr(other, "scratch", None)
+        if o is not None and not needs.is_asleep(o) and o.chatting_with in (None, self.name) \
+                and getattr(other, "_phoning", lambda: None)() in (None, self.name):
+            return True
+        if getattr(other, "_phone_with", None) == self.name:
+            other._phone_with = None  # asleep mid-call: the call is over on both ends
+        line = f"{_first_name(target)} telefonu açmadı."
+        notes = getattr(self, "_notes", None) or []
+        self._notes = notes + [line] if line not in notes else notes
+        return False
+
+    def _phone_line(self, social, targets, nearby_targets, personas):
+        """(callee, missed) for a talk line to nobody in earshot: the one the line goes to by
+        phone (the call goes on, or a new one is picked up), missed=True when the call is not
+        picked up; (None, False) when we walk over instead (or nobody is out of earshot)."""
+        if nearby_targets or not (social.wants_to_talk and targets and social.conversation_line):
+            return None, False
+        callee = next((t for t in targets if t in (personas or {})), None)
+        if not callee:
+            return None, False
+        if callee != self._phoning() and not self._calls(callee, personas):
+            return None, False  # an ongoing call is not decided again, only picked up again
+        return (callee, False) if self._picks_up(callee, personas) else (None, True)
+
+    def _phone_caption(self, callee, was_with):
+        """The action while on the phone: "Klaus'u telefonla arıyor", then "... ile telefonda
+        konuşuyor"."""
+        first = _first_name(callee)
+        return (f"{first} ile telefonda konuşuyor" if was_with == callee
+                else f"{turkce.accusative(first)} telefonla arıyor")
+
     def _may_approach(self, target, personas=None):
         """target, unless the last APPROACH_TRIES walks to them never got in earshot or
         they are in the toilet (not counted: tried again once they are out)."""
@@ -2766,6 +2836,7 @@ class Persona:
 
     def conversation_ended(self, partner, lines, reason):
         """Someone else ended our conversation: notice it and stop 'talking'."""
+        self._phone_with = None  # a call ends with the talk
         notes =getattr(self, "_notes", None) or []
         notes.append(f"Your conversation with {partner} is over: {reason}.")
         self._notes = notes
@@ -2910,17 +2981,39 @@ class Persona:
                   if getattr(n, "created", None) and datetime.timedelta(0) <= now - n.created < TALK_GAP}
         return all(name in lately for name in names)
 
-    def _speech_gate(self, social):
+    def _echo(self, line):
+        """`line` is not ours: a near copy of the newest line someone else said in this talk,
+        or it calls us by our own first name with a title in its first SELF_TITLE_WORDS words.
+        Live run 2026-12-08: Cemal's "İyi çalışmalar Zehra Hanım, ..." came back word for
+        word from Zehra, who seemed to talk to herself."""
+        theirs = next((e[1] for e in reversed(self.scratch.chat or [])
+                       if len(e) >= 2 and e[0] != self.name), None)
+        if theirs and len(line.split()) >= ECHO_MIN_WORDS and recall.near_copy(line, theirs):
+            return True
+        head = " ".join(_fold(line).split()[:SELF_TITLE_WORDS])
+        first = re.escape(_fold(_first_name(self.name)))
+        return bool(re.search(rf"(?<!\w){first}\W+(?:hanim|bey|abla|abi)\b", head))
+
+    def _speech_gate(self, social, only_echo=False):
         """The talk line of this answer, held against the loop it could start (hiz). Mutates the
         decision (no line, no wish to talk). Returns "end" when the talk should end now, else None.
 
+        - an echo of the other's newest line, or our own name with a title (_echo): not said,
+          a goodbye neither (only_echo: the goodbye step checks only this)
         - a line that is a near copy of one of our last two lines in this talk: said again, it
           ends the talk (nothing new is left to say); not said
         - a second line in a row, with nobody having answered: not said (the turn is theirs)
         - a new talk with someone we talked with less than TALK_GAP ago: not started
-        A goodbye always goes through."""
+        A goodbye of our own always goes through."""
         line = getattr(social, "conversation_line", None)
-        if not isinstance(line, str) or not line.strip() or emotions.is_farewell(line):
+        if not isinstance(line, str) or not line.strip():
+            return None
+        if self._echo(line):
+            cli.print_info(f"  {self.name}: line held back (echo): {line[:40]}")
+            social.conversation_line = None
+            social.wants_to_talk = False
+            return None
+        if only_echo or emotions.is_farewell(line):
             return None
         s = self.scratch
         was_with = s.chatting_with
@@ -3466,12 +3559,18 @@ class Persona:
             or (self.scratch.chatting_with == t and self._same_room(maze, personas, t))
             or (self.scratch.chatting_with == t and self._stepped_out(t, maze, personas))
         ]
+        # Out of earshot: a call (on shift, or far) or a walk over (persona._calls)
+        phone_to, missed = self._phone_line(social, targets, nearby_targets, personas)
+        self._phone_with = phone_to  # face to face, or no talk, ends a call
+        if phone_to:
+            nearby_targets = [phone_to]
         missing_targets = [t for t in targets if t not in nearby_targets]
 
         if social.wants_to_talk and targets and social.conversation_line:
             if not nearby_targets:
-                # Too far to be heard: walk over to them first
-                approach = self._may_approach(next((t for t in targets if t in personas), None))
+                # Too far to be heard: walk over to them first (not after a missed call)
+                approach = None if missed else \
+                    self._may_approach(next((t for t in targets if t in personas), None))
                 if not approach:
                     cli.print_info(
                         f"  {self.name} wanted to talk to {targets} "
@@ -3557,6 +3656,8 @@ class Persona:
             # add_new_action merges them into the next chat's buffer.
             self.scratch.chatting_with_buffer = {}
 
+        if phone_to and chatting_with == phone_to:
+            action.description, action.emoji = self._phone_caption(phone_to, was_with), "📱"
         # Update scratch with the new action
         self.scratch.add_new_action(
             action_address=act_address,
@@ -3615,7 +3716,8 @@ class Persona:
             # Whoever starts a talk from across the room walks up next to the
             # other one; talkers stood 3-5 tiles apart in 4 of 6 talks.
             walking_on = getattr(self, "_walking_up", None) == chatting_with
-            if (was_with != chatting_with or walking_on) and self._far_from(chatting_with, personas):
+            if (was_with != chatting_with or walking_on) and not phone_to \
+                    and self._far_from(chatting_with, personas):
                 next_tile = self._walk_up(chatting_with, maze, personas)
             else:
                 self._walking_up = None
@@ -4673,10 +4775,16 @@ class Persona:
             or (self.scratch.chatting_with == t and self._stepped_out(t, maze, personas))
         ]
 
+        phone_to, missed = self._phone_line(social, targets, nearby_targets, personas)
+        if social.wants_to_talk and targets:
+            self._phone_with = phone_to
+        if phone_to:
+            nearby_targets = [phone_to]
+
         if social.wants_to_talk and targets and social.conversation_line:
             if not nearby_targets:
                 far = next((t for t in targets if t in personas), None)
-                if far and maze is not None:
+                if far and maze is not None and not missed:
                     return self._walk_over_for_line(far, maze, personas)
                 cli.print_info(
                     f"  {self.name} wanted to talk to {targets} "
@@ -4692,6 +4800,9 @@ class Persona:
 
                 # Update chatting_with if starting new conversation
                 starting = not self.scratch.chatting_with
+                if starting and phone_to:
+                    self.scratch.act_description = self._phone_caption(phone_to, None)
+                    self.scratch.act_pronunciatio = "📱"
                 if starting:
                     self.scratch.chatting_with = nearby_targets[0]
                     self.scratch.chatting_with_buffer = {
@@ -4708,7 +4819,7 @@ class Persona:
                 leaving = maze is not None and hasattr(maze, "access_tile") \
                     and is_travel(s.act_description or "") \
                     and self._leaves_building(s.act_description, s.act_address, maze)
-                if starting and maze is not None and not leaving \
+                if starting and maze is not None and not leaving and not phone_to \
                         and self._far_from(partner, personas):
                     return self._walk_up(partner, maze, personas)
 

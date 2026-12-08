@@ -192,6 +192,7 @@
       <label class="sp-label" for="start-base">Sakinler</label>
       <select id="start-base">
         {% if not base %}<option value="" selected>Bu koşu</option>{% endif %}
+        <option value="8"{% if base == "8" %} selected{% endif %}>8 kişi: Çınarlı, yerel modele uygun</option>
         <option value="6"{% if base == "6" %} selected{% endif %}>6 kişi: Çınarlı</option>
         <option value="16"{% if base == "16" %} selected{% endif %}>16 kişi: tam kasaba, yavaş</option>
         <option value="3"{% if base == "3" %} selected{% endif %}>3 kişi: Isabella, Maria, Klaus — Smallville (eski)</option>

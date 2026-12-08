@@ -237,7 +237,7 @@ class PanelAndFeedScriptRunTest(unittest.TestCase):
     def test_durum_tab_and_the_sesle_way(self):
         g = self.got
         self.assertEqual(g["tab_state"], "state")
-        self.assertEqual(g["far"], ["👻", "Görünmeyen ses", "say"])
+        self.assertEqual(g["far"], ["🚫", "Duymaz", "say"])
         self.assertEqual(g["near"], ["🗣", "Yanında"])
 
     def test_phone_read_mark_has_its_own_class(self):

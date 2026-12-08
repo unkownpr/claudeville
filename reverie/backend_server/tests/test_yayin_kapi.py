@@ -177,6 +177,9 @@ class BackendLockTest(unittest.TestCase):
 
     def test_outside_say_needs_start_and_keeps_at_most_two(self):
         sid = self.start()
+        self.server._get_desk().visitor["tile"] = [10, 11]  # beside A: a spoken line needs the body near
+        self.server.personas["A"].scratch.act_description = "okuyor"  # awake (a sleeper is woken)
+        self.server.personas["A"].scratch.curr_time = self.server.curr_time
         codes = [
             self.post("/outside", sid, json={"type": "say", "name": "A", "text": f"m{i}"}).status_code
             for i in range(3)
@@ -230,7 +233,8 @@ class BackendLockTest(unittest.TestCase):
     def test_start_bases_are_a_fixed_allow_list(self):
         self.assertEqual(
             reverie.START_BASES,
-            {"6": "base_cinarli_n6", "16": "base_cinarli_n16", "3": BASE3, "10": BASE10},
+            {"6": "base_cinarli_n6", "8": "base_cinarli_n8", "16": "base_cinarli_n16", "3": BASE3,
+             "10": BASE10},
         )
 
     def test_start_rejects_base_outside_the_allow_list(self):

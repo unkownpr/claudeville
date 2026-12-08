@@ -56,7 +56,7 @@ class SoulDataTest(unittest.TestCase):
                 people = parts.get("insanlar") or {}
                 self.assertGreaterEqual(len(people), 2)
                 self.assertTrue(all(str(v).strip() for v in people.values()))
-        self.assertEqual(seen, 6 + 16 + 3 + 10)
+        self.assertEqual(seen, 6 + 8 + 16 + 3 + 10)
 
     def test_the_soul_knows_only_this_world(self):
         words = ("simulasyon", "yapay zeka", "oyuncu", "kullanici", "ziyaretci", "model")
@@ -143,26 +143,23 @@ class StrangerCase(WorldCase):
 
 
 class VoiceTest(StrangerCase):
-    def test_a_word_without_a_body_is_an_unseen_voice_and_grows(self):
-        self.a.a_mem = mock.MagicMock()
+    def test_a_word_without_a_body_is_not_heard(self):
+        # 2026-12-08: no unseen voice any more; a spoken line needs the body near
         reply = self.do(type="say", name="A", text="Korkma, ben buradayım")
-        self.assertIn("kaynağı görünmeyen bir ses", reply[1])
+        self.assertFalse(reply[0])
         s = self.a.scratch
-        self.assertEqual((s.player_channel, s.voice_count), (visitor.VOICE, 1))
-        self.assertEqual(self.feed("say")[-1]["channel"], "voice")
-        memo = self.a.a_mem.add_thought.call_args[0][5]
-        self.assertIn("kaynağını göremediğim bir ses", memo)
-        s.player_heard, s.player_inbox = s.player_inbox, []
+        self.assertEqual((s.player_inbox, getattr(s, "voice_count", 0) or 0), ([], 0))
+        self.assertEqual(self.feed("say"), [])
+
+    def test_a_voice_waiting_in_an_old_save_is_still_put_to_them(self):
+        s = self.a.scratch
+        s.player_channel, s.voice_count = visitor.VOICE, 2
+        s.player_heard = [[visitor.VISITOR, "Korkma, ben buradayım"]]
         block = visitor.block(s)
         self.assertIn(visitor.MARK, block)
-        self.assertIn("kaynağını göremediğin bir ses duydun", block)
         self.assertIn('Görünmeyen ses: "Korkma, ben buradayım"', block)
+        self.assertIn("Bu sesi daha önce de duydun; bu 2. kez.", block)
         self.assertNotIn("ziyaretci", fold(block))
-        visitor.settle(s, "Kim var orada?")
-        self.do(type="say", name="A", text="Yine ben")
-        s.player_heard, s.player_inbox = s.player_inbox, []
-        self.assertEqual(s.voice_count, 2)
-        self.assertIn("Bu sesi daha önce de duydun; bu 2. kez.", visitor.block(s))
 
     def test_the_whole_step_prompt_names_no_visitor(self):
         p = make_persona(NAME)
@@ -230,15 +227,18 @@ class BodyTest(StrangerCase):
         self.assertEqual(heard, ["Tanımadığın bir yabancı A'ya şöyle dedi: Merhaba, buralı değilim"])
 
     def test_a_line_of_another_channel_waits_for_the_step(self):
-        self.do(type="say", name="A", text="bir")  # voice
+        self.do(type="phone", name="A", text="bir")  # read at once: awake, off shift
+        self.assertEqual(self.a.scratch.player_channel, visitor.PHONE)
         self.walk_next_to_a()
-        self.do(type="say", name="A", text="iki")  # body: waits until the voice is answered
+        self.do(type="say", name="A", text="iki")  # body: waits until the message is answered
         self.assertEqual(self.a.scratch.player_inbox, [[visitor.VISITOR, "bir"]])
         self.assertEqual(self.desk.queued("say", "A"), 1)
 
 
 class NameTest(StrangerCase):
     def test_only_the_one_told_learns_the_name(self):
+        self.do(type="enter")
+        self.do(type="walk", x=self.here[0], y=self.here[1] - 1)
         self.do(type="say", name="A", text="Merhaba, adım Deniz.")
         self.assertEqual((self.a.scratch.visitor_name, self.a.scratch.visitor_name_from), ("Deniz", None))
         self.assertIsNone(getattr(self.b.scratch, "visitor_name", None))

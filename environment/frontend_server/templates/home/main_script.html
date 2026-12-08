@@ -276,7 +276,15 @@
 		if (real >= speed * 0.95) return "";
 		return speed + "x → " + real.toFixed(1).replace(".", ",") + "x · model bekleniyor";
 	}
+	// The speed label itself: the chosen speed, and the real one while the model holds it below
+	function speedLabel(speed, tempo) {
+		const real = speed * tempo;
+		return real >= speed * 0.95 ? speed + "x" : speed + "x (≈" + real.toFixed(1).replace(".", ",") + "x)";
+	}
 	function showSpeed() {
+		const label = document.getElementById("speed_label");
+		const shown = isSkipping || isPaused ? speedLabel(playbackSpeed, 1) : speedLabel(playbackSpeed, tempo);
+		if (label && label.textContent !== shown) label.textContent = shown;
 		const el = document.getElementById("tempo-note");
 		if (!el) return;
 		const text = isSkipping || isPaused ? "" : speedText(playbackSpeed, tempo);
@@ -2033,15 +2041,17 @@
 				if (!personas[speaker] || !line) continue;  // visitor lines: the card's Konuş only
 				const partner = (movement.persona[speaker] || {}).chatting_with || name;
 				const convo = [speaker, partner].sort().join("|");
+				// a line over the phone (reverie: "phone") is marked as one
+				const said = (movement.persona[speaker] || {}).phone ? "📱 " + line : line;
 				// the card's Konuş keeps the last lines of each resident; a new conversation dots both chips
 				if (typeof addTalkLine === "function") {
-					addTalkLine(speaker, speaker, line, "theirs");
-					if (partner !== speaker && personas[partner]) addTalkLine(partner, speaker, line, "theirs");
+					addTalkLine(speaker, speaker, said, "theirs");
+					if (partner !== speaker && personas[partner]) addTalkLine(partner, speaker, said, "theirs");
 				}
 				if (i === 0) { markChipNew(speaker, true); markChipNew(partner, true); }
 				const busy = Object.values(speechBubbles).some(b => b.convo === convo);
-				if (busy) (speechQueue[convo] = speechQueue[convo] || []).push([speaker, line]);
-				else showBubble(speaker, line, convo);
+				if (busy) (speechQueue[convo] = speechQueue[convo] || []).push([speaker, said]);
+				else showBubble(speaker, said, convo);
 				wait[convo] = (wait[convo] || 0) + readMs(String(line).trim().slice(0, 110));
 			}
 		}
@@ -3037,7 +3047,7 @@
 	// Speed slider
 	document.getElementById("speed_slider").addEventListener("input", function(e) {
 		playbackSpeed = parseInt(e.target.value);
-		document.getElementById("speed_label").textContent = playbackSpeed + "x";
+		showSpeed();
 	});
 
 	// ==========================================================================

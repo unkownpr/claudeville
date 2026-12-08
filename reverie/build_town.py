@@ -15,6 +15,7 @@ import csv
 import io
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -239,29 +240,83 @@ def _known(tree, places, home_sector, home_arena):
     return out
 
 
+_SENTENCE = re.compile(r"(?<=[.!?;])\s+")  # sentences and "; " clauses
+_LABEL = re.compile(r"^([A-Z][A-Za-z ]{0,30}:\s+)(.*)$")
+
+
+def _absent(src, members):
+    """Full and first names of the cast outside `members` (none for the whole cast)."""
+    out = set()
+    for c in src["cast"]:
+        if c["name"] not in members:
+            out |= {c["name"], c["name"].split()[0]}
+    return [re.compile(rf"(?<!\w){re.escape(n)}(?!\w)") for n in sorted(out)]
+
+
+def _without(text, absent):
+    """`text` without the sentences (or "; " clauses) that name someone in `absent`; a
+    "Label: ..." line keeps its label while a sentence of it is left, and goes whole when none is."""
+    if not absent:
+        return text
+    lines = []
+    for line in text.split("\n"):
+        m = _LABEL.match(line)
+        label, body = (m.group(1), m.group(2)) if m else ("", line)
+        pieces = _SENTENCE.split(body)
+        gone, skip = [], False
+        for x in pieces:  # a clause after a dropped one leans on it ("...; he finds her stiff")
+            gone.append(skip or any(p.search(x) for p in absent))
+            skip = gone[-1] and x.endswith(";")
+        kept = []
+        for i, x in enumerate(pieces):
+            if gone[i]:
+                continue
+            if x.endswith(";") and (i + 1 == len(pieces) or gone[i + 1]):
+                x = x[:-1] + "."  # the clause after it went: end the sentence here
+            kept.append(x)
+        if any(x.strip() for x in kept):
+            lines.append(label + " ".join(kept))
+    return "\n".join(lines)
+
+
+def _soul_parts(parts, absent):
+    out = {}
+    for key, value in parts.items():
+        if isinstance(value, dict):  # insanlar: only people of this set
+            out[key] = {n: _without(v, absent) for n, v in value.items()
+                        if not any(p.search(n) for p in absent) and _without(v, absent)}
+        elif isinstance(value, str):
+            out[key] = _without(value, absent)
+        else:
+            out[key] = value
+    return out
+
+
 def _scratch(person, extra, src, members=(), base=""):
     s = json.loads(_template("personas/Klaus Mueller/bootstrap_memory/scratch.json"))
     first, last = person["name"].split(" ", 1)
     job = person["job"]
     errand = person["errand"]
+    # a smaller set keeps every tie inside it: the sentences naming someone outside it go
+    absent = [] if extra else _absent(src, members)
     s.update(
         daily_plan_req=f"{person['plan']}. Bugünkü iş: {errand}.",
         name=person["name"], first_name=first, last_name=last, age=person["age"],
         innate=person["innate"],
-        learned=(person["learned"] + " " + person["learned_more"]).strip() if extra else person["learned"],
+        learned=_without((person["learned"] + " " + person["learned_more"]).strip(), absent),
         currently=person["currently"],
         lifestyle=person["lifestyle"],
         living_area=f"{src['world']}:{person['home']}",
         daily_req=[errand],
         act_event=[person["name"], None, None],
-        soul=person["soul"], temperament=person["temperament"],
+        soul=_without(person["soul"], absent), temperament=person["temperament"],
         job=job, money=person["money"],
         wake_up_hour=person["temperament"]["sleep_hours"][1],
     )
     if person.get("voice"):  # tone examples; absent in older town files
         s["voice"] = person["voice"]
     if person.get("soul_parts"):  # the soul in parts (persona/soul.py)
-        s["soul_parts"] = person["soul_parts"]
+        s["soul_parts"] = _soul_parts(person["soul_parts"], absent)
     # long-term goals; one about a person outside a smaller set could never be reached there
     # (a money goal may carry `targets`: {set: amount}, for a set whose town earns less or more)
     kept = []

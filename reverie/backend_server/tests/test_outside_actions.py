@@ -51,6 +51,7 @@ class ActionsBase(unittest.TestCase):
         self.server = make_step_server([self.A, self.B, self.C])
         self.server.sim_code = "sim"
         self.desk = outside.Desk(self.dir, self.server)
+        self.desk.visitor["tile"] = [11, 11]  # beside all three: a spoken line needs the body near
         places.set_active(places.Registry(TOWN))
         money.set_tills({"Fırın": "Ayşe"})
         money._pending_income.clear()
@@ -241,15 +242,6 @@ class SayTurnTest(ActionsBase):
         # not lost without a trace: the page sees she did not answer
         self.assertEqual([(i["name"], i["text"]) for i in self.feed("reply")],
                          [("Ayşe", visitor.NO_REPLY)])
-
-    def test_an_unseen_voice_to_two_residents_waits_for_both(self):
-        # run 3 (2026-12-07): "Kimse yok mu burada" to Cemal then Hasan; Cemal's was dropped
-        self.say("Ayşe", "Kimse yok mu?")
-        self.assertEqual(self.A.scratch.player_channel, visitor.VOICE)
-        self.say("Bora", "Kimse yok mu?")
-        self.assertEqual(self.A.scratch.player_inbox, [["Ziyaretçi", "Kimse yok mu?"]])
-        self.assertEqual(self.B.scratch.player_inbox, [["Ziyaretçi", "Kimse yok mu?"]])
-        self.assertEqual((self.A.unanswered, self.feed("reply")), ([], []))
 
     def test_same_resident_or_answered_lines_do_not_note(self):
         self.say("Ayşe", "bir")
