@@ -440,7 +440,7 @@ class TownRun:
             return 200, {"data": [{"id": "fake/model", "context_length": 16384}]}
         self.requests.append(body)
         system = body["messages"][0]["content"]
-        found = re.search(r"Adın: (.+)", system)
+        found = re.search(r"^Name: (.+)", system, re.M)
         name = found.group(1).strip() if found else None
         schema = ((body.get("response_format") or {}).get("json_schema") or {}).get("schema") or {}
         props = schema.get("properties", {})

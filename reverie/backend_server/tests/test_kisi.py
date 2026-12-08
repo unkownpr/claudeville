@@ -275,14 +275,16 @@ class VisitorBeliefTest(Town):
 
 
 class IdentityFrameTest(unittest.TestCase):
-    BANNED = re.compile(r"simülasyon|\boyun|\brol|karakter|yapay zeka|asistan", re.IGNORECASE)
+    BANNED = re.compile(r"simülasyon|\boyun|\brol|karakter|yapay zeka|asistan"
+                        r"|\b(?:artificial intelligence|AI|model|program|simulation|game|role|assistant|chatbot)\b",
+                        re.IGNORECASE)
 
     def test_local_system_message_stays_short_and_names_the_person(self):
         for kind in lp.KINDS:
             text = lp.system_message(kind)
             self.assertLessEqual(len(text), 3000, kind)
-            self.assertIn("sen aşağıda tanıtılan kişisin".lower(), text.lower())
-            self.assertIn("bilmediğini kendi ağzınla", text)
+            self.assertIn("you are a real person living in this town", text.lower())
+            self.assertIn("say so in your own words", text)
 
     def test_local_identity_and_rules_use_no_meta_words(self):
         for kind in lp.KINDS:

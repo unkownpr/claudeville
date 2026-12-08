@@ -13,9 +13,10 @@ Leaf module, pure: no I/O.
 PARTS = ("gecmis", "degerler", "korkular", "arzular", "konusma", "aliskanliklar", "sirlar",
          "inanc")
 TEMPERS = ("ürkek", "meraklı", "şüpheci", "kaderci")
-LABELS = {"gecmis": "Geçmişin", "degerler": "Değer verdiklerin", "korkular": "Korkuların",
-          "arzular": "Arzuların", "konusma": "Konuşman", "aliskanliklar": "Alışkanlıkların",
-          "sirlar": "Sırrın (kimseye söylemezsin)", "inanc": "İnancın"}
+LABELS = {"gecmis": "Your past", "degerler": "What you value", "korkular": "Your fears",
+          "arzular": "Your wishes", "konusma": "Your way of talking",
+          "aliskanliklar": "Your habits", "sirlar": "Your secret (you tell no one)",
+          "inanc": "Your belief"}
 # The hour turns the part a quiet step shows (every part comes round in a day)
 ROTATION = ("gecmis", "aliskanliklar", "arzular", "degerler", "konusma", "korkular", "sirlar")
 STEP_PARTS = 2
@@ -23,10 +24,10 @@ PART_MAX = 220  # chars of one picked line
 
 # How a temper meets what it cannot explain (a stranger, a voice, a message from nobody)
 _TEMPER_TEXT = {
-    "ürkek": "Ürkeksin: irkilirsin, geri çekilirsin, içinden dua edebilirsin; kolay güvenmezsin.",
-    "meraklı": "Meraklısın: şaşırsan da kim olduğunu, ne istediğini sorarsın.",
-    "şüpheci": "Şüphecisin: önce bir oyun, bir şaka ya da yorgunluk ararsın; kanıt istersin.",
-    "kaderci": "Kadercisin: bunu bir işaret ya da kısmet sayar, sükûnetle karşılarsın.",
+    "ürkek": "You are timid: you flinch, pull back, may pray silently; you do not trust easily.",
+    "meraklı": "You are curious: even when startled you ask who it is and what they want.",
+    "şüpheci": "You are sceptical: you first look for a game, a joke or tiredness; you want proof.",
+    "kaderci": "You are fatalistic: you take it as a sign or fate and meet it calmly.",
 }
 
 
@@ -47,7 +48,7 @@ def temper(scratch):
 
 
 def temper_text(scratch) -> str:
-    """One Turkish sentence on how this resident meets the unexplained; '' without a temper."""
+    """One English sentence on how this resident meets the unexplained; '' without a temper."""
     return _TEMPER_TEXT.get(temper(scratch), "")
 
 
@@ -66,8 +67,9 @@ def core_line(scratch) -> str:
     t = temper(scratch)
     if not t:
         return ""
-    return (f"Bilinmeyene karşı mizacın: {t}. {_TEMPER_TEXT[t]} "
-            f"Tanımadığın birine \"{stranger_form(scratch)}\" diye hitap edersin.")
+    return (f"Your temper toward the unknown: {t}. {_TEMPER_TEXT[t]} "
+            f"You address someone you do not know as \"{stranger_form(scratch)}\" "
+            "(Turkish form of address).")
 
 
 def pick(scratch, names=(), unknown=False, now=None) -> list[str]:
@@ -85,7 +87,7 @@ def pick(scratch, names=(), unknown=False, now=None) -> list[str]:
         if len(out) >= STEP_PARTS:
             break
         if people.get(name):
-            out.append(f"{str(name).split()[0]} ile aranız: {_clip(people[name])}")
+            out.append(f"You and {str(name).split()[0]}: {_clip(people[name])}")
     if len(out) < STEP_PARTS:
         hour = getattr(now, "hour", 0) or 0
         for i in range(len(ROTATION)):

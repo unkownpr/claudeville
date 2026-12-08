@@ -79,7 +79,7 @@ class StrangerWordsTest(unittest.TestCase):
         self.assertEqual(soul.stranger_form(stranger_scratch(34, "şüpheci")), "siz")
         self.assertEqual(soul.stranger_form(stranger_scratch(20, "meraklı")), "sen")
         self.assertEqual(soul.stranger_form(stranger_scratch(None, "meraklı")), "siz")
-        self.assertIn('Tanımadığın birine "siz" diye hitap edersin.', soul.core_line(stranger_scratch()))
+        self.assertIn('You address someone you do not know as "siz"', soul.core_line(stranger_scratch()))
         s = stranger_scratch()
         self.assertIn('Ona "siz" diye hitap ediyorsun.', visitor.situation(s))
         s.visitor_name = "Deniz"

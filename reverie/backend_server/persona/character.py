@@ -82,9 +82,10 @@ _CLAUSE_END = re.compile(r"[,;:]\s")
 
 def shorten(text, voice):
     """`text` cut to fit the voice card (below what too_long calls long), in code instead of a
-    second model call: whole sentences while they fit, else the last clause that keeps at least
-    half the allowance, else a word cut ending in a full stop. Text that is not long is returned
-    unchanged."""
+    second model call: whole sentences while they fit, else the first sentence cut at its last
+    clause boundary (, ; :) that stays within the allowance and keeps at least 3 words, closed
+    with a period, else the first sentence whole with a final period. Never a cut inside a
+    word. Text that is not long is returned unchanged."""
     if not too_long(text, voice):
         return text
     allowed = max(LONG_MIN_WORDS, int(LONG_RATIO * voice_words(voice) + 0.999)) - 1
@@ -96,8 +97,11 @@ def shorten(text, voice):
         kept.append(sentence)
     if kept:
         return " ".join(kept)
-    head = " ".join(flat.split()[:allowed])
-    clause = [m.start() for m in _CLAUSE_END.finditer(head)]
-    if clause and len(head[:clause[-1]].split()) * 2 >= allowed:
-        head = head[:clause[-1]]
-    return head.rstrip(" ,;:-–—") + "."
+    first = _SENTENCE_END.split(flat)[0]
+    cut = None
+    for m in _CLAUSE_END.finditer(first):
+        if 3 <= len(first[:m.start()].split()) <= allowed:
+            cut = first[:m.start()]
+    if cut:
+        return cut.rstrip(" ,;:-–—") + "."
+    return first if first[-1] in ".!?…" else first + "."

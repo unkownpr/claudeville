@@ -26,7 +26,9 @@ NEAR_WINDOW = datetime.timedelta(hours=2)
 NEAR_JACCARD = 0.6
 NEAR_SCAN = 40  # newest own thoughts looked at
 REPEAT_POIGNANCY_CAP = 3
-_NEGATIONS = {"degil", "yok", "hayir", "asla", "hic", "olmadi", "olmaz"}
+_NEGATIONS = {"degil", "yok", "hayir", "asla", "hic", "olmadi", "olmaz",
+              "not", "no", "never", "nothing", "isn", "aren", "wasn", "don", "doesn", "didn", "won", "cannot",
+              "t", "couldn", "wouldn", "shouldn", "haven", "hasn", "weren", "ca"}  # "t": the tail of can't, won't
 LONG_CUE_WORDS = 3  # a cue longer than this (a goal sentence) must share two longer words
 _WORD = re.compile(r"[^\W_]+")
 

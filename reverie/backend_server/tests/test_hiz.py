@@ -111,13 +111,13 @@ class CompactAnswerTest(unittest.TestCase):
 
     def test_rules_ask_for_one_line_without_empty_fields(self):
         rules = lp.system_message("step")
-        self.assertIn("tek satırlık", rules)
+        self.assertIn("one-line", rules)
         self.assertIn('{"continuing":true}', rules)
         self.assertLessEqual(len(rules), lp.RULES_MAX_CHARS)
 
     def test_the_rules_example_is_one_line_json_of_schema_fields(self):
         rules = lp.system_message("step")
-        line = next(x for x in rules.splitlines() if "Biçim örneği" in x)
+        line = next(x for x in rules.splitlines() if "- Example: " in x)
         example = json.loads(line.split(": ", 1)[1])
         self.assertLessEqual(set(example), set(lp.step_schema([], [])["properties"]))
         self.assertLessEqual(len(line.split(": ", 1)[1]), 220)
@@ -158,12 +158,30 @@ class ShortenTest(unittest.TestCase):
         self.assertEqual(out, "Olur, gel. Bakarım ona.")
         self.assertFalse(character.too_long(out, VOICE))
 
-    def test_one_long_sentence_is_cut_at_a_word(self):
-        text = "Elbette memnuniyetle size yardımcı olurum ama önce fırının işlerini bitirmem gerekiyor"
-        out = character.shorten(text, VOICE)
+    def test_one_long_sentence_without_a_clause_stays_whole(self):
+        text = "Elbette memnuniyetle size yardımcı olurum ama önce fırının işlerini bitirmem gerekiyor."
+        self.assertEqual(character.shorten(text, VOICE), text)
+
+    def test_one_long_sentence_is_cut_at_the_last_clause_that_fits(self):
+        text = ("Aşk olsun Deniz, ben senin her sabah yediğin bu ekmeğin ustasıyım, "
+                "nasıl gerçek olmam.")
+        out = character.shorten(text, ["Gel.", "Olur.", "Tamam abi."])
+        self.assertEqual(out, "Aşk olsun Deniz.")
         self.assertFalse(character.too_long(out, VOICE))
-        self.assertTrue(text.startswith(out.rstrip(".")))
+
+    def test_long_clause_sentence_gets_shorter_and_ends_with_a_period(self):
+        text = "Önce fırının işlerini bitirmem gerekiyor, sonra çay içeriz ve biraz sohbet ederiz bugün."
+        self.assertTrue(character.too_long(text, VOICE))
+        out = character.shorten(text, VOICE)
+        self.assertEqual(out, "Önce fırının işlerini bitirmem gerekiyor.")
+        self.assertFalse(character.too_long(out, VOICE))
         self.assertTrue(out.endswith("."))
+        self.assertGreaterEqual(len(out.split()), 3)
+        self.assertTrue(text.startswith(out[:-1]))
+
+    def test_unpunctuated_sentence_without_a_clause_gets_a_period(self):
+        text = "Elbette memnuniyetle size yardımcı olurum ama önce fırının işlerini bitirmem gerekiyor"
+        self.assertEqual(character.shorten(text, VOICE), text + ".")
 
     def test_short_text_and_no_card_are_untouched(self):
         self.assertEqual(character.shorten("Olur, gel.", VOICE), "Olur, gel.")
@@ -202,15 +220,14 @@ class OneCallTest(unittest.TestCase):
             text, _ = self.send()
         self.assertEqual(len(llm.calls), 1)
         line = json.loads(text)["social"]["conversation_line"]
-        self.assertFalse(character.too_long(line, VOICE))
-        self.assertTrue(LONG.startswith(line.rstrip(".")))
+        self.assertEqual(line, LONG.split(". ")[0] + ".")  # whole first sentence, no word cut
         self.assertEqual(cs.parse_coercions["voice_long"], 1)
 
     def test_long_visitor_reply_is_shortened_too(self):
         with FakeLLM([self.answer(reply=LONG)]) as llm:
             text, _ = self.send()
         self.assertEqual(len(llm.calls), 1)
-        self.assertFalse(character.too_long(json.loads(text)["visitor_reply"], VOICE))
+        self.assertEqual(json.loads(text)["visitor_reply"], LONG.split(". ")[0] + ".")
 
     def test_assistant_mode_still_gets_its_one_retry(self):
         from tests.test_kisi import ASSISTANT
@@ -226,10 +243,10 @@ class LocalPromptTest(unittest.TestCase):
 
     def test_step_rules_carry_the_static_reality_block(self):
         rules = lp.system_message("step")
-        for word in ("GERÇEKLİK", "bir eylem = bir konum", "uyku 360-480 dk"):
+        for word in ("REALITY CONSTRAINTS", "one action = one location", "sleep 360-480"):
             self.assertIn(word.lower(), rules.lower())
         self.assertLessEqual(len(rules), lp.RULES_MAX_CHARS)
-        self.assertNotIn("GERÇEKLİK", lp.system_message("plan"))
+        self.assertNotIn("REALITY CONSTRAINTS", lp.system_message("plan"))
 
     def test_step_memory_has_no_now_section(self):
         """TIME / LOCATION / ACTIVITY / BODY / MONEY are in the step prompt itself."""
@@ -237,7 +254,7 @@ class LocalPromptTest(unittest.TestCase):
         self.assertIn("ŞU AN", lp.memory_block(p))
         self.assertNotIn("ŞU AN", lp.memory_block(p, now_section=False))
         messages = lp.build_messages(p, "step", "U", 16384, 320)
-        self.assertNotIn("ŞU AN\n", messages[0]["content"].split("KİMSİN", 1)[1])
+        self.assertNotIn("ŞU AN\n", messages[0]["content"].split("WHO YOU ARE", 1)[1])
         plan = lp.build_messages(p, "plan", "U", 16384, 1600)
         self.assertIn("ŞU AN\n", plan[0]["content"])
 
@@ -260,7 +277,7 @@ class LocalPromptTest(unittest.TestCase):
         for body in steps:
             system, user = body["messages"][0]["content"], body["messages"][1]["content"]
             self.assertNotIn("=== REALITY CONSTRAINTS ===", user)
-            self.assertIn("GERÇEKLİK", system)
+            self.assertIn("REALITY CONSTRAINTS", system)
             self.assertTrue(user.rstrip().endswith("Respond with JSON only."))
 
 

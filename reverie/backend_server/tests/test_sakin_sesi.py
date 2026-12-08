@@ -413,6 +413,14 @@ class StepPayloadTest(VoiceCase):
         p.a_mem.seq_thought.insert(0, self.node("node_8", "A", "thought", "yeni düşünce"))
         self.assertEqual(self.v.step_payload("A", p, {"A"})["thought"]["text"], "yeni düşünce")
 
+    def test_an_english_thought_is_not_voiced_but_a_turkish_one_is(self):
+        p = self.persona(nodes=[self.node("node_9", "A", "thought",
+                                          "I think the bakery is going to be busy today and I felt tired.")])
+        self.assertIsNone(self.v.step_payload("A", p, {"A"}))
+        p.a_mem.seq_thought.insert(0, self.node("node_10", "A", "thought", "Bugün fırın çok kalabalık olacak gibi."))
+        self.assertEqual(self.v.step_payload("A", p, {"A"})["thought"]["text"],
+                         "Bugün fırın çok kalabalık olacak gibi.")
+
     def test_a_persona_without_memory_or_chat_gives_nothing(self):
         self.assertIsNone(self.v.step_payload("A", SimpleNamespace(scratch=SimpleNamespace(chat=None)), {"A"}))
 

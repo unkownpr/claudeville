@@ -84,8 +84,8 @@ class SoulPromptTest(unittest.TestCase):
         self.assertEqual(len(quiet), 1)
         both = soul.pick(sc, [who], unknown=True, now=NOON)
         self.assertEqual(len(both), 2)
-        self.assertTrue(both[0].startswith("İnancın:"))
-        self.assertIn(who.split()[0] + " ile aranız", both[1])
+        self.assertTrue(both[0].startswith("Your belief:"))
+        self.assertIn("You and " + who.split()[0], both[1])
         # the hour turns the quiet part round
         self.assertNotEqual(soul.pick(sc, now=NOON), soul.pick(sc, now=NOON + datetime.timedelta(hours=1)))
         self.assertEqual(soul.pick(make_persona(NAME).scratch), [])

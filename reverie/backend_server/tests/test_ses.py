@@ -75,12 +75,12 @@ class VoiceDataTest(unittest.TestCase):
 class PromptTest(FreshMinds):
     def test_local_identity_block_gets_the_line(self):
         text = lp.identity_block(local_persona(voice=VOICE))
-        self.assertIn("Konuşma tarzın (örnek; aynen tekrarlama, bu tonda konuş): ", text)
+        self.assertIn("Your way of speaking (Turkish examples; do not repeat verbatim): ", text)
         self.assertIn("Hı hı. Gel, bak. Sıcak, al.", text)
 
     def test_local_identity_block_unchanged_without_voice(self):
         without = lp.identity_block(local_persona())
-        self.assertNotIn("Konuşma tarzın", without)
+        self.assertNotIn("Your way of speaking", without)
         self.assertEqual(lp.identity_block(local_persona(voice=None)), without)
         self.assertEqual(lp.identity_block(local_persona(voice=[])), without)
 
@@ -94,20 +94,20 @@ class PromptTest(FreshMinds):
                 return cs.build_initial_prompt(p)
 
         plain = initial(None)
-        self.assertNotIn("Konuşma tarzın", plain)
+        self.assertNotIn("Your way of speaking", plain)
         voiced = initial(VOICE)
-        self.assertIn("Konuşma tarzın (örnek; aynen tekrarlama, bu tonda konuş): ", voiced)
+        self.assertIn("Your way of speaking (Turkish examples; do not repeat verbatim): ", voiced)
         self.assertIn("Hı hı. Gel, bak. Sıcak, al.", voiced)
-        self.assertLess(voiced.index("YOUR SOUL"), voiced.index("Konuşma tarzın"))
-        self.assertLess(voiced.index("Konuşma tarzın"), voiced.index("YOUR LIFE"))
-        line = next(x for x in voiced.splitlines() if x.startswith("Konuşma tarzın"))
+        self.assertLess(voiced.index("YOUR SOUL"), voiced.index("Your way of speaking"))
+        self.assertLess(voiced.index("Your way of speaking"), voiced.index("YOUR LIFE"))
+        line = next(x for x in voiced.splitlines() if x.startswith("Your way of speaking"))
         self.assertEqual(voiced.replace(line + "\n", "", 1), plain)
 
     def test_set_resident_reaches_local_identity(self):
         s = Scratch(os.path.join(BASE_N6, "personas/Hasan Yılmaz/bootstrap_memory/scratch.json"))
         self.assertTrue(s.voice)
         p = local_persona(voice=s.voice, name="Hasan Yılmaz")
-        self.assertIn("Konuşma tarzın", lp.identity_block(p))
+        self.assertIn("Your way of speaking", lp.identity_block(p))
 
     def test_longest_soul_identity_growth_is_small(self):
         cast = town()["cast"]

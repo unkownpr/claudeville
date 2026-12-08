@@ -37,6 +37,14 @@ _WORD = re.compile(r"[A-Za-zÇĞİıÖŞÜçğöşü]+")
 _MARKUP = re.compile(r"<[^>]*>|[*#`]")
 
 
+def looks_english(text):
+    """True when more of the text's words are common English function words than Turkish ones."""
+    words = _WORD.findall(str(text))
+    tr = sum(1 for w in words if low(w) in _TR_WORDS)
+    en = sum(1 for w in words if w.lower() in _EN_WORDS)
+    return en > tr
+
+
 def night_key(when):
     """The simulated day a night belongs to, 'YYYY-MM-DD' (bed at 23:00 and 01:00 agree)."""
     return (when - NIGHT_SHIFT).date().isoformat()
@@ -72,9 +80,8 @@ def usable(raw, prompt=""):
     if asked and (flat in asked or asked[:80] in flat):
         return None
     words = _WORD.findall(text)
-    tr = sum(1 for w in words if low(w) in _TR_WORDS)
-    en = sum(1 for w in words if w.lower() in _EN_WORDS)
-    if en > tr or (tr == 0 and len(words) >= 5 and not _TR_LETTERS & set(text)):
+    if looks_english(text) or (not any(low(w) in _TR_WORDS for w in words)
+                               and len(words) >= 5 and not _TR_LETTERS & set(text)):
         return None
     if character.breaks(text):
         return None

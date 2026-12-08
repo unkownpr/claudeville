@@ -36,9 +36,9 @@ class SystemMessageTest(unittest.TestCase):
             self.assertNotIn("Aylin", text)
         self.assertNotEqual(lp.system_message("step"), lp.system_message("plan"))
 
-    def test_rules_turkish(self):
+    def test_rules_english(self):
         text = lp.system_message("step")
-        for word in ("Türkçe", "JSON", "aynen", "uydurma"):
+        for word in ("Turkish", "JSON", "exactly", "invent"):
             self.assertIn(word, text)
 
     def test_unknown_kind(self):
@@ -54,7 +54,7 @@ class IdentityTest(unittest.TestCase):
             self.assertIn(part, text)
 
     def test_no_soul_line_without_soul(self):
-        self.assertNotIn("İç dünyan", lp.identity_block(persona(soul=None)))
+        self.assertNotIn("Inner life", lp.identity_block(persona(soul=None)))
 
 
 class MemoryBlockTest(unittest.TestCase):
@@ -95,12 +95,12 @@ class MemoryBlockTest(unittest.TestCase):
 
 class BuildMessagesTest(unittest.TestCase):
     def test_shape(self):
-        msgs = lp.build_messages(persona(), "step", "ADIM", 8192, 320)
+        msgs = lp.build_messages(persona(), "plan", "ADIM", 8192, 320)
         self.assertEqual([m["role"] for m in msgs], ["system", "user"])
         self.assertEqual(msgs[1]["content"], "ADIM")
         system = msgs[0]["content"]
-        self.assertTrue(system.startswith(lp.system_message("step")))
-        self.assertIn("KİMSİN", system)
+        self.assertTrue(system.startswith(lp.system_message("plan")))
+        self.assertIn("WHO YOU ARE", system)
         self.assertIn("ŞU AN", system)
 
     def test_window_arithmetic(self):

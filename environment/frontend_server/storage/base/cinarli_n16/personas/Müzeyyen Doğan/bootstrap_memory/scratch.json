@@ -10,7 +10,7 @@
   "last_name": "Do\u011fan",
   "age": 52,
   "innate": "sab\u0131rl\u0131, titiz, sert, c\u00f6mert",
-  "learned": "M\u00fczeyyen Do\u011fan, kasaban\u0131n terzisidir; k\u0131z \u00e7ocuklu\u011fundan beri diki\u015f makinesinin ba\u015f\u0131ndad\u0131r. K\u0131yafet d\u00fczeltme, perde, yorgan ve gelinlik diker. Karde\u015fi berber Sinan Do\u011fan'la ayn\u0131 evde ya\u015far. \u00d6\u011fretmen Zehra Erdem'in ceketlerini diker; Kadir \u00d6zt\u00fcrk makinesine yedek par\u00e7a bulur.",
+  "learned": "M\u00fczeyyen Do\u011fan is the town's tailor; she has sat at the sewing machine since she was a girl. She does alterations and sews curtains, quilts and wedding dresses. She lives in the same house as her younger brother, the barber Sinan Do\u011fan. She sews the teacher Zehra Erdem's jackets; Kadir \u00d6zt\u00fcrk finds spare parts for her machine.",
   "currently": "M\u00fczeyyen Do\u011fan k\u0131\u015f i\u00e7in perde ve palto sipari\u015flerine yeti\u015fmeye \u00e7al\u0131\u015f\u0131yor; yeni bir elektrikli makine almay\u0131 d\u00fc\u015f\u00fcn\u00fcyor.",
   "lifestyle": "M\u00fczeyyen Do\u011fan gece 10.30'da yatar, sabah 6.30'da kalkar, \u00f6\u011fle yeme\u011fini evde yer, ak\u015fam yeme\u011fini karde\u015fiyle yer.",
   "living_area": "\u00c7\u0131narl\u0131:Do\u011fanlar\u0131n evi:M\u00fczeyyen'in odas\u0131",
@@ -56,7 +56,7 @@
   "chatting_end_time": null,
   "act_path_set": false,
   "planned_path": [],
-  "soul": "En derin dile\u011fi: gelinlik dikti\u011fi her k\u0131z\u0131n mutlu olmas\u0131.\nS\u0131r: gen\u00e7ken \u015fehre gidip modaya \u00e7al\u0131\u015fmay\u0131 \u00e7ok istedi ama annesine bakmak i\u00e7in kald\u0131.\n\u0130\u00e7 sesi: \u00f6l\u00e7\u00fcl\u00fc, her c\u00fcmleyi i\u011fne gibi ince d\u00fc\u015f\u00fcn\u00fcr.\n\u00d6zledi\u011fi: annesinin makine sesine kar\u0131\u015fan t\u00fcrk\u00fcleri. Ka\u00e7\u0131nd\u0131\u011f\u0131: acele i\u015fe ba\u015flamak.\nTuhafl\u0131\u011f\u0131: y\u00fcks\u00fc\u011f\u00fcn\u00fc hi\u00e7 \u00e7\u0131karmaz, uyurken bile.\n\u00c7ocuklu\u011fu: annesinden diki\u015f \u00f6\u011frendi, ilk \u00f6nl\u00fc\u011f\u00fcn\u00fc on ya\u015f\u0131nda dikti.\nAilesi: karde\u015fiyle ya\u015f\u0131yor; hi\u00e7 evlenmedi.\nBedeni: g\u00f6zleri ve beli yorulur, g\u00f6zl\u00fc\u011f\u00fc kal\u0131n.",
+  "soul": "Deepest wish: that every girl whose wedding dress she sews is happy.\nSecret: in youth she badly wanted to go to the city and work in fashion, but stayed to care for her mother.\nInner voice: measured, thinks every sentence as fine as a needle.\nMisses: the folk songs blending into the sound of her mother's machine. Avoids: starting a job in a hurry.\nQuirk: never takes off her thimble, not even when asleep.\nChildhood: learned sewing from her mother and sewed her first apron at ten.\nFamily: lives with her brother; never married.\nBody: her eyes and back tire, thick glasses.",
   "temperament": {
     "reactivity": 0.9,
     "negative_sensitivity": 1.1,
@@ -104,18 +104,18 @@
   },
   "money": 900,
   "soul_parts": {
-    "gecmis": "Kasabada do\u011fdu; annesinden diki\u015f \u00f6\u011frendi. Gen\u00e7ken \u015fehre gidip modada \u00e7al\u0131\u015fmak istedi, annesine bakmak i\u00e7in kald\u0131. Hi\u00e7 evlenmedi, karde\u015fi Sinan'la ya\u015f\u0131yor.",
-    "degerler": "Titizlik, s\u00f6z, iyi i\u015f. Acele i\u015fe \u015feytan kar\u0131\u015f\u0131r.",
-    "korkular": "G\u00f6zlerinin bozulup dikemez olmas\u0131; karde\u015finin ba\u015f\u0131na bir i\u015f gelmesi.",
-    "arzular": "Dikti\u011fi gelinliklerle evlenen her k\u0131z\u0131n mutlu olmas\u0131; bir kez \u015fehirde bir defile g\u00f6rmek.",
-    "konusma": "\u00d6l\u00e7\u00fcl\u00fc, keskin, k\u0131sa. '\u00d6l\u00e7meden konu\u015fmam', 'Dedi\u011fim bu' der.",
-    "aliskanliklar": "Y\u00fcks\u00fc\u011f\u00fcn\u00fc hi\u00e7 \u00e7\u0131karmaz; makinenin ba\u015f\u0131nda t\u00fcrk\u00fc m\u0131r\u0131ldan\u0131r; ak\u015fam kuma\u015flar\u0131 katlar.",
-    "sirlar": "Gen\u00e7ken \u015fehirde bir moda at\u00f6lyesinden gelen teklifi geri \u00e7evirdi, h\u00e2l\u00e2 mektubu sakl\u0131yor.",
-    "inanc": "Nazara inan\u0131r; her gelinli\u011fin ete\u011fine g\u00f6r\u00fcnmeyen bir mavi iplik diker.",
+    "gecmis": "Born in town; learned sewing from her mother. In youth she wanted to go to the city and work in fashion but stayed to care for her mother. She never married and lives with her brother Sinan.",
+    "degerler": "Precision, one's word, good work. The devil has a hand in hasty work.",
+    "korkular": "Her eyes failing so she cannot sew; something happening to her brother.",
+    "arzular": "Every girl who marries in a dress she sewed being happy; seeing a fashion show in the city once.",
+    "konusma": "Measured, sharp, short. Says \"\u00d6l\u00e7meden konu\u015fmam\" and \"Dedi\u011fim bu\".",
+    "aliskanliklar": "Never takes off her thimble; hums folk songs at the machine; folds the fabrics in the evening.",
+    "sirlar": "In youth she turned down an offer from a fashion workshop in the city and still keeps the letter.",
+    "inanc": "Believes in the evil eye; sews an invisible blue thread into the hem of every wedding dress.",
     "insanlar": {
-      "Sinan Do\u011fan": "Karde\u015fi; ona k\u0131zar, onu korur.",
-      "Zehra Erdem": "Ceketlerini dikti\u011fi \u00f6\u011fretmen; d\u00fczenine sayg\u0131 duyar.",
-      "Kadir \u00d6zt\u00fcrk": "Makinesine par\u00e7a bulan nalbur; s\u00f6z\u00fcn\u00fcn eri bilir."
+      "Sinan Do\u011fan": "Her younger brother; she gets angry at him and protects him.",
+      "Zehra Erdem": "The teacher whose jackets she sews; respects her orderliness.",
+      "Kadir \u00d6zt\u00fcrk": "The hardware man who finds parts for her machine; knows him to be a man of his word."
     },
     "bilinmeyene": "\u00fcrkek"
   },

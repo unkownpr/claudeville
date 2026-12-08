@@ -25,6 +25,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 import secrets_store
+from persona.diary import looks_english
 
 API = "https://api.elevenlabs.io"
 KEY_NAME = "ELEVENLABS_API_KEY"
@@ -167,6 +168,8 @@ class Voice:
             if self.seen.get(name) == node.node_id:
                 return None
             self.seen[name] = node.node_id
+        if looks_english(node.description):  # the resident's own English thinking is not spoken
+            return None
         lid = self.register(name, node.description, "think")
         return {"id": lid, "text": " ".join(str(node.description).split())[:THINK_MAX]} if lid else None
 

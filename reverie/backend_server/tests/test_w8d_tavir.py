@@ -164,15 +164,14 @@ class VoiceLength(unittest.TestCase):
             text, _ = self.send()
         self.assertEqual(len(llm.calls), 1, "no second call for a long line (hiz)")
         line = self.line(text)
-        self.assertFalse(character.too_long(line, VOICE))
-        self.assertTrue(LONG.startswith(line.rstrip(".")))
+        self.assertEqual(line, LONG + ".")  # no usable clause: sentence stays whole, closed with a period
         self.assertEqual(cs.parse_coercions["voice_long"], 1)
         self.assertEqual(cs.parse_coercions["character_break"], 0)
 
     def test_the_visitor_reply_is_cut_too(self):
         with FakeLLM([step_json(reply=LONG)]) as llm:
             text, _ = self.send()
-        self.assertFalse(character.too_long(json.loads(text)["visitor_reply"], VOICE))
+        self.assertEqual(json.loads(text)["visitor_reply"], LONG + ".")
         self.assertEqual(len(llm.calls), 1)
 
     def test_assistant_mode_and_long_share_the_one_retry(self):
