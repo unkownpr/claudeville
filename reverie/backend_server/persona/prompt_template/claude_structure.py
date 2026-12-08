@@ -1763,6 +1763,13 @@ def build_step_prompt(
         nearby_lines.append(
             f"- Önünde yiyecek ya da içecek yok, sana henüz bir şey getirilmedi ({where}).")
     nearby_str = "\n".join(nearby_lines) if nearby_lines else "(no one within talking range)"
+    # The state, not a ban (2026-12-08 run: "ilk müşterileri karşılıyor" in empty shops)
+    in_shop = getattr(persona, "_in_building", None)
+    shop = work.shop_state(scratch, in_shop, lambda n: getattr(_town.get(n), "scratch", None)) \
+        if in_shop is not None else None
+    if shop:
+        nearby_str += (f"\nSHOP: {shop[0]}, customers here: {', '.join(shop[1])}." if shop[1]
+                       else f"\nSHOP: {shop[0]} is empty: no customer is here now.")
 
     # Add "in sight" section if there are distant personas
     in_sight_str = ""

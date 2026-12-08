@@ -38,6 +38,21 @@ PHONE_FAR_TILES = 25
 SELF_TITLE_WORDS = 5
 # A copy of the other's line is an echo only this long: "Günaydın!" back to "Günaydın!" is talk
 ECHO_MIN_WORDS = 4
+# A line said again to the same person within this many sim minutes is dropped; hours later
+# it is a new visit ("Buyurun Zehra Hanım, ne alırsınız?" to a returning customer)
+REPEAT_WINDOW_MIN = 60
+# A greeting opening a line (folded Turkish): wrong once we spoke in this talk or greeted that
+# person today. "selam söyle X'e" is a message, not a greeting; "Hayırlısı" is not "Hayırlı günler".
+LEADING_GREETING_RE = re.compile(
+    r"^\W*(?:gunaydin|tunaydin|merhaba(?:lar)?|selam(?:un aleykum|lar)?(?!\s+(?:soyle|ver|ilet|gonder))"
+    r"|iyi (?:aksamlar|gunler|sabahlar)|hayirli (?:sabahlar|gunler|aksamlar))(?!\w)")
+# Who may follow a greeting as the address ("Günaydın ustam!"): titles and kin, plus the
+# listener's own name words; the adjectives only in front of one of those ("güzel kızım")
+GREETING_VOCATIVES = frozenset((
+    "hanim bey abla abi abim ablam usta ustam ustad hocam hoca ogretmenim babaanne anneanne anne "
+    "annecigim baba babacigim dede nine amca teyze dayi hala kardesim evlat kizim oglum "
+    "canim efendim komsu komsum arkadasim agabey agam").split())
+GREETING_ADJECTIVES = frozenset("guzel degerli sevgili aziz".split())
 # An owner at their own place with a guest nobody talks to is asked again
 # this often (one LLM call), not only when someone new comes in.
 OWNER_LOOKS_UP = datetime.timedelta(minutes=10)
@@ -393,6 +408,36 @@ def _first_name(name):
     return str(name or "").split()[0] if name else "?"
 
 
+def strip_late_greeting(line, names=()):
+    """`line` without the greeting that opens it (and the address after it: "Günaydın ustam!"),
+    capitalised; "" when nothing else is left. `names` are the listeners (their name words may
+    follow the greeting). A line not opening with a greeting comes back unchanged."""
+    if len(_fold(line)) != len(line):
+        return line
+    named = set()
+    for name in names or ():
+        named.update(_fold(str(name or "")).replace("'", " ").split())
+    known = set(GREETING_VOCATIVES) | named
+    out = line
+    while LEADING_GREETING_RE.match(_fold(out)):
+        f = _fold(out)
+        pos = end = LEADING_GREETING_RE.match(f).end()
+        while True:  # the address: name and title words, "Hasan Bey,"
+            w = re.match(r"[\s,]*([^\W\d_]+)(?=[\s,!.?]|$)", f[pos:])
+            if not w or not (w.group(1) in known or w.group(1) in GREETING_ADJECTIVES):
+                break
+            # the fold makes "hâlâ" (still) "hala" (aunt): a title is written without "â"
+            if w.group(1) not in named and "â" in out[pos + w.start(1):pos + w.end(1)].lower():
+                break
+            pos += w.end()
+            if w.group(1) not in GREETING_ADJECTIVES:
+                end = pos
+        out = out[end:].lstrip(" \t,!.;:-–—")
+    if not out:
+        return ""
+    return ("İ" if out[0] == "i" else "I" if out[0] == "ı" else out[0].upper()) + out[1:]
+
+
 def _short_line(text, limit=60):
     text = " ".join(str(text or "").split())
     return text if len(text) <= limit else text[:limit - 1] + "…"
@@ -652,6 +697,7 @@ from persona.prompt_template.claude_structure import (
     SocialDecision,
     StepResponse,
     UnifiedPersonaClient,
+    _coerced,
     _town,
     appointment_state,
     appointments_due,
@@ -2697,10 +2743,16 @@ class Persona:
         picked up; (None, False) when we walk over instead (or nobody is out of earshot)."""
         if nearby_targets or not (social.wants_to_talk and targets and social.conversation_line):
             return None, False
-        callee = next((t for t in targets if t in (personas or {})), None)
+        # the one on the call with us, if named, is the one the line goes to (review B2:
+        # [Nermin, Osman] on a call with Osman hung up on him)
+        on_call = self._phoning()
+        callee = on_call if on_call in targets and on_call in (personas or {}) else \
+            next((t for t in targets if t in (personas or {})), None)
         if not callee:
             return None, False
-        if callee != self._phoning() and not self._calls(callee, personas):
+        if on_call and callee != on_call:
+            return None, True  # on a call: no second call (a third would join the first)
+        if callee != on_call and not self._calls(callee, personas):
             return None, False  # an ongoing call is not decided again, only picked up again
         return (callee, False) if self._picks_up(callee, personas) else (None, True)
 
@@ -2976,7 +3028,8 @@ class Persona:
         now = getattr(self.scratch, "curr_time", None)
         if not names or not now:
             return False
-        chats = getattr(getattr(self, "a_mem", None), "seq_chat", None) or []
+        chats = getattr(getattr(self, "a_mem", None), "seq_chat", None)
+        chats = chats if isinstance(chats, list) else []
         lately = {getattr(n, "object", None) for n in chats
                   if getattr(n, "created", None) and datetime.timedelta(0) <= now - n.created < TALK_GAP}
         return all(name in lately for name in names)
@@ -2994,6 +3047,45 @@ class Persona:
         first = re.escape(_fold(_first_name(self.name)))
         return bool(re.search(rf"(?<!\w){first}\W+(?:hanim|bey|abla|abi)\b", head))
 
+    def _lines_to_today(self, people, within=None):
+        """Our own lines in the talks we had today (memory: the chat nodes) with each of
+        `people`, oldest first, as a list per person; `within`: instead of today, the talks
+        that long ago or later (over midnight too)."""
+        now = getattr(self.scratch, "curr_time", None)
+        chats = getattr(getattr(self, "a_mem", None), "seq_chat", None)
+        chats = chats if isinstance(chats, list) else []
+        # a node made while this talk runs may hold its lines: those are the talk loop check's
+        now_said = {e[1] for e in (self.scratch.chat or []) if len(e) >= 2 and e[0] == self.name}
+        out = []
+        for who in people:
+            lines = []
+            for n in reversed(chats):  # seq_chat is newest-first
+                created = getattr(n, "created", None)
+                # the greeting rule looks at today, the repeat rule at its window only
+                if not now or not created or getattr(n, "object", None) != who \
+                        or (created.date() != now.date() if within is None else now - created > within):
+                    continue
+                lines += [e[1] for e in (getattr(n, "filling", None) or [])
+                          if isinstance(e, (list, tuple)) and len(e) >= 2 and e[0] == self.name
+                          and e[1] not in now_said]
+            out.append(lines)
+        return out
+
+    def _greeted_today(self, people):
+        """Every one of `people` was greeted by us in an earlier talk today."""
+        past = self._lines_to_today(people)
+        return bool(past) and all(any(LEADING_GREETING_RE.match(_fold(x)) for x in lines)
+                                  for lines in past)
+
+    def _said_to_them_today(self, line, people):
+        """`line` is a near copy of one we said to every one of `people` in a talk within the last
+        REPEAT_WINDOW_MIN minutes (the talk loop check sees only this talk)."""
+        if len(line.split()) < ECHO_MIN_WORDS:
+            return False
+        past = self._lines_to_today(people, datetime.timedelta(minutes=REPEAT_WINDOW_MIN))
+        return bool(past) and all(any(recall.near_copy(line, x) for x in lines)
+                                  for lines in past)
+
     def _speech_gate(self, social, only_echo=False):
         """The talk line of this answer, held against the loop it could start (hiz). Mutates the
         decision (no line, no wish to talk). Returns "end" when the talk should end now, else None.
@@ -3008,18 +3100,28 @@ class Persona:
         line = getattr(social, "conversation_line", None)
         if not isinstance(line, str) or not line.strip():
             return None
-        if self._echo(line):
+        s = self.scratch
+        was_with = s.chatting_with
+        chat = [e for e in (s.chat or []) if len(e) >= 2]
+        targets = social.target if isinstance(social.target, list) else \
+            [social.target] if social.target else []
+        listeners = [was_with] if was_with else targets
+        if self._echo(line) or self._said_to_them_today(line, listeners):
             cli.print_info(f"  {self.name}: line held back (echo): {line[:40]}")
             social.conversation_line = None
             social.wants_to_talk = False
             return None
         if only_echo or emotions.is_farewell(line):
             return None
-        s = self.scratch
-        was_with = s.chatting_with
-        chat = [e for e in (s.chat or []) if len(e) >= 2]
-        targets = social.target if isinstance(social.target, list) else \
-            [social.target] if social.target else []
+        if listeners and LEADING_GREETING_RE.match(_fold(line)) \
+                and (any(e[0] == self.name for e in chat) or self._greeted_today(listeners)):
+            line = strip_late_greeting(line, listeners)
+            if not line:
+                cli.print_info(f"  {self.name}: late greeting held back")
+                social.conversation_line = None
+                social.wants_to_talk = False
+                return None
+            social.conversation_line = line
         verdict = None
         if was_with:
             own = [e[1] for e in chat if e[0] == self.name][-2:]
@@ -3507,6 +3609,7 @@ class Persona:
         act_address = self._said_destination(action.description, act_address, maze)
         act_address, action.description = work.closed_door(
             self.scratch, act_address, action.description)
+        action.description = self._empty_shop_caption(action.description, act_address, personas)
         kept_toilet = self._kept_toilet_walk(action, act_address, social, maze)
         toilet = bool(kept_toilet) or needs.toilet_trip(action.description, act_address)
         if kept_toilet:
@@ -3560,8 +3663,10 @@ class Persona:
             or (self.scratch.chatting_with == t and self._stepped_out(t, maze, personas))
         ]
         # Out of earshot: a call (on shift, or far) or a walk over (persona._calls)
+        on_call = self._phoning()
         phone_to, missed = self._phone_line(social, targets, nearby_targets, personas)
-        self._phone_with = phone_to  # face to face, or no talk, ends a call
+        # face to face, or no talk, ends a call; a refused second call does not
+        self._phone_with = phone_to or (on_call if missed and on_call not in targets else None)
         if phone_to:
             nearby_targets = [phone_to]
         missing_targets = [t for t in targets if t not in nearby_targets]
@@ -3644,6 +3749,12 @@ class Persona:
             chatting_with_buffer = dict(self.scratch.chatting_with_buffer or {was_with: 1}) \
                 if was_with else None
             chatting_end_time = self.scratch.curr_time + LINE_KEEPS_TALK if was_with else None
+        if chatting_with is None and was_with and self._phoning() == was_with and not nearby_targets:
+            # A line to a third was refused (no second call): the call we are on goes on
+            chatting_with = was_with
+            chat = list(self.scratch.chat or [])
+            chatting_with_buffer = dict(self.scratch.chatting_with_buffer or {was_with: 1})
+            chatting_end_time = self.scratch.chatting_end_time
         if chatting_with is None:
             if self.scratch.chatting_with:
                 # Walking off: add_new_action wipes the chat before the server
@@ -4234,6 +4345,21 @@ class Persona:
             return False
         return self._room(maze, self.scratch.curr_tile)[:2] == self._room(maze, o.curr_tile)[:2]
 
+    def _empty_shop_caption(self, description, address, personas):
+        """`description` without the customers it serves when we stay in our own place of work
+        and none is there (2026-12-08 run: "ilk müşterileri karşılıyor" in empty shops). The
+        visitor standing here is a customer (work.shop_state)."""
+        s = self.scratch
+        here = getattr(self, "_in_building", None)
+        if here is None or (address or "").split(":")[1:2] != (s.act_address or "").split(":")[1:2]:
+            return description
+        state = work.shop_state(s, here, lambda n: getattr((personas or {}).get(n), "scratch", None))
+        out = work.empty_shop_caption(description) if state and not state[1] else description
+        if out != description:
+            _coerced([], "empty_shop_customers")
+            cli.print_info(f"  {self.name}: customers in an empty shop dropped: {description[:50]}")
+        return out
+
     def _people_in_room(self, maze, personas, personas_tile, building=False):
         """Others awake in our room now; the vision radius misses the far end of a cafe.
         building: in our building (sector) instead."""
@@ -4775,9 +4901,10 @@ class Persona:
             or (self.scratch.chatting_with == t and self._stepped_out(t, maze, personas))
         ]
 
+        on_call = self._phoning()
         phone_to, missed = self._phone_line(social, targets, nearby_targets, personas)
         if social.wants_to_talk and targets:
-            self._phone_with = phone_to
+            self._phone_with = phone_to or (on_call if missed and on_call not in targets else None)
         if phone_to:
             nearby_targets = [phone_to]
 

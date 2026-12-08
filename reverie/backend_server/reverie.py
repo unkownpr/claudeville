@@ -2172,6 +2172,13 @@ class ReverieServer:
             return any(p is not None and getattr(p, "_phoning", lambda: None)() == o
                        for p, o in pairs)
 
+        def is_call(group) -> bool:
+            """Some two in the group are on the phone with each other: a call, whose line
+            reaches the two ends and nobody else (run 2026-12-08, talk a555a3e6: Recep, called
+            by Osman, answered Nermin in earshot and she became a third in Osman's call)."""
+            names = sorted(group.participants)
+            return any(phoned(x, y) for i, x in enumerate(names) for y in names[i + 1:])
+
         def picks_up(name, other):
             """The one called is on the phone with the caller from now on (Persona._phoning)."""
             if phoned(name, other) and not can_converse(self.personas_tile.get(name),
@@ -2279,6 +2286,21 @@ class ReverieServer:
             if group_id and group_id in self.active_conversations:
                 persona_to_group[name] = group_id
 
+        # Step 1a: one end of a call speaks face to face to someone outside it: the call is
+        # over for both ends (stored by both), and the new talk forms its own group in Step 3
+        # (review B3, talk a555a3e6: Recep stayed in Osman's call and Osman heard his line)
+        for name, persona in self.personas.items():
+            group = self.active_conversations.get(persona_to_group.get(name, ""))
+            partner = persona.scratch.chatting_with
+            if group is None or not partner or partner in group.participants \
+                    or partner not in self.personas or phoned(name, partner) \
+                    or not any(phoned(name, o) for o in group.participants if o != name):
+                continue
+            cli.print_info(f"  {name} hung up the call [{group.id}] to talk to {partner}")
+            self._hang_up(persona, group)
+            for who in [w for w, g in persona_to_group.items() if g == group.id]:
+                del persona_to_group[who]
+
         # Step 2: Collect all active conversationalists and their chat lines
         # The one with the floor first: of two lines in one step the later one is
         # talked over (Step 3), and that must not be the line that was asked for
@@ -2322,6 +2344,14 @@ class ReverieServer:
             if not group and partner in persona_to_group:
                 group_id = persona_to_group[partner]
                 group = self.active_conversations.get(group_id)
+                if group and is_call(group) and not phoned(name, partner):
+                    # Not admitted by standing near one end: a talk with someone on the
+                    # phone waits until the call is over
+                    cli.print_info(f"  {name} not admitted to the call [{group_id}] ({partner} is on the phone)")
+                    p = self.personas[name]
+                    p.scratch.chatting_with, p.scratch.chat = None, None
+                    p.scratch.chatting_with_buffer = {}
+                    continue
                 if group:
                     group.add_participant(name)
                     group.said_goodbye.discard(name)  # back of their own accord
@@ -2353,6 +2383,8 @@ class ReverieServer:
 
             for target in all_targets - group.said_goodbye:
                 if target in self.personas and target not in group.participants:
+                    if is_call(group) and not phoned(name, target):
+                        continue  # a call does not take a third (see is_call)
                     if reaches(name, target):
                         picks_up(name, target)
                         group.add_participant(target)
@@ -2483,7 +2515,10 @@ class ReverieServer:
                 continue
 
             # If B isn't chatting yet, set them up to receive and respond
-            if not persona_b.scratch.chatting_with and chat_lines:
+            in_call = persona_to_group.get(name) in self.active_conversations \
+                and is_call(self.active_conversations[persona_to_group[name]])
+            if not persona_b.scratch.chatting_with and chat_lines \
+                    and not (in_call and not phoned(name, partner)):  # a call takes no third
                 picks_up(name, partner)
                 persona_b.scratch.chatting_with = name
                 persona_b.scratch.chat = []
@@ -3005,6 +3040,31 @@ class ReverieServer:
                                        self.curr_time):
                 return True
         return False
+
+    def _hang_up(self, persona, group):
+        """`persona` turned from the call `group` to someone face to face: the call ends on
+        every end and is stored (the other ends are told), the group is closed; `persona`
+        keeps only the lines of the new talk."""
+        s = persona.scratch
+        said = {(e[0], e[1]) for e in group.chat}
+        new = [list(e) for e in s.chat or [] if len(e) >= 2 and (e[0], e[1]) not in said]
+        keep = (s.chatting_with, s.chatting_with_buffer, s.chatting_end_time)
+        ends = sorted(group.participants - {persona.name})
+        for other in ends:
+            p = self.personas.get(other)
+            if p is not None:
+                self._end_and_store_conversation(p, "they hung up to talk to someone next to them")
+                p.scratch.conversation_group_id = None
+            group.remove_participant(other)
+        # the call as heard on our end, then the new talk goes on
+        s.chatting_with, s.chat = (ends or [keep[0]])[0], [list(e) for e in group.chat]
+        self._end_and_store_conversation(persona)
+        s.chatting_with, s.chat = keep[0], new
+        s.chatting_with_buffer, s.chatting_end_time = keep[1], keep[2]
+        s.conversation_group_id = None
+        group.remove_participant(persona.name)
+        self.active_conversations.pop(group.id, None)
+        self._store_group(group)
 
     def _end_and_store_conversation(self, persona, reason=None, store=True):
         """

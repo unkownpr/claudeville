@@ -5,8 +5,9 @@ being open is money.shop_open; this module only tells and acts on it.
 """
 
 import datetime
+import re
 
-from persona import almanac, dayflow, health, money, places
+from persona import almanac, dayflow, health, money, places, visitor
 from persona.turkce import dative, fold
 
 LATE_AFTER_MIN = 10  # a shift this old with its worker elsewhere is told as late
@@ -150,3 +151,65 @@ def holiday_line(scratch) -> str:
 def bad_weather(now, town) -> bool:
     """Rain, snow or a storm today (the town's almanac or its owner); False off-town."""
     return bool(town and now and almanac.weather_of(now.date(), town)[0] in almanac.ROUGH)
+
+
+def _works_at(scratch, sector) -> bool:
+    """The resident owns the place or has a shift there."""
+    job = getattr(scratch, "job", None) or {}
+    want = fold(sector or "")
+    return bool(want) and (any(fold(o) == want for o in job.get("owns") or [])
+                           or any(fold(x.get("at") or "") == want for x in job.get("shifts") or []))
+
+
+def _home(scratch) -> str:
+    """Folded sector of the resident's home ("Yılmazların evi" or "Çınarlı:Yılmazların evi:...")."""
+    parts = (getattr(scratch, "living_area", None) or "").split(":")
+    return fold(parts[1] if len(parts) > 1 else parts[0])
+
+
+def visitor_customer(scratch):
+    """The visitor (the player) as this resident names them, when they stand here and talk
+    (the body channel; their lines wait or are being answered); None otherwise. A message
+    from an unknown number or an unseen voice is nobody in the shop."""
+    if not (getattr(scratch, "player_inbox", None) or getattr(scratch, "player_heard", None)) \
+            or visitor.channel(scratch) != visitor.BODY:
+        return None
+    return visitor.speaker(scratch, visitor.VISITOR)
+
+
+def shop_state(scratch, here, lookup):
+    """(sector, customers) while the resident stands in a place that sells and works there:
+    `here` are the others awake in that building, `lookup(name)` their scratch (None: unknown,
+    taken as a customer); the visitor talking to them is a customer too (visitor_customer).
+    Co-workers and people of the same household are no customers. None anywhere else."""
+    sector = _sector(getattr(scratch, "act_address", None))
+    if not sector or not _sells(sector) or not _works_at(scratch, sector):
+        return None
+    home = _home(scratch)
+    customers = []
+    for name in here or ():
+        other = lookup(name)
+        if other is not None and (_works_at(other, sector) or (home and home == _home(other))):
+            continue
+        customers.append(name)
+    guest = visitor_customer(scratch)
+    return sector, (customers + [guest] if guest else customers)
+
+
+# The caption serves customers (greets, sells, hands over) in a shop nobody is in. Waiting for
+# them or getting ready for them stays: "müşteri bekliyor", "müşterilere sunmak için düzenliyor".
+_CUSTOMER_RE = re.compile(r"musteri")
+# the serving verb forms only: "verileri", "satırları" are no serving
+_SERVING_RE = re.compile(r"karsil|\bsun|uzat|servis|tanit|agirla|hizmet|ilgilen"
+                         r"|\bver(?:iyor|ir|di|me|ip|erek|ecek)|\bsat(?:iyor|ar|ti|ma|ip|acak)")
+_NOT_YET_RE = re.compile(r"bekl|\bicin\b|hazirla|gelmesi|gelecek|diye")
+ALONE_CAPTION = "müşteri gelmesini bekleyerek kendi işine bakıyor"
+
+
+def empty_shop_caption(description):
+    """`description` with the customers it serves taken out, when it serves any; the whole
+    caption is swapped for ALONE_CAPTION (a clause cannot be cut out of free Turkish safely)."""
+    low = fold(description or "")
+    if _CUSTOMER_RE.search(low) and _SERVING_RE.search(low) and not _NOT_YET_RE.search(low):
+        return ALONE_CAPTION
+    return description
