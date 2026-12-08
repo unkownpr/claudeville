@@ -2536,6 +2536,18 @@ def parse_day_planning_response(response_text: str) -> DayPlanResponse:
 TEMPLATE_RE = re.compile(
     r"\b(work on|main task|daily tasks|activities|routine|break|relax\w*|leisure|prepare for"
     r"|sleeping|breakfast|lunch|dinner|morning|afternoon|evening|having|waking)\b", re.I)
+# A word the small model broke off ("yoğS", "geliyoRum"): two lowercase letters, then a capital
+# inside the same word. Not after an apostrophe (Hasan'ıN), not all-caps (TDK), not "iPhone".
+GARBLED_WORD_RE = re.compile(r"(?<![\w'’])\w*[a-zçğıöşü]{2}[A-ZÇĞİÖŞÜ]\w*")
+
+
+def drop_garbled(text: str) -> tuple[str, bool]:
+    """`text` without its garbled words, and whether any was dropped (shown text only)."""
+    if not isinstance(text, str) or not GARBLED_WORD_RE.search(text):
+        return text, False
+    return re.sub(r"\s{2,}", " ", GARBLED_WORD_RE.sub("", text)).strip(), True
+
+
 FIRST_PERSON_RE = re.compile(r"\w(yorum|yoruz|acağım|eceğim|malıyım|meliyim)\b", re.I)
 WAKE_JITTER_MIN = 10  # people with the same wake hour don't wake on the same tick
 
@@ -2718,7 +2730,10 @@ def parse_step_response(
                 _coerced(co, "null:event" if event_data is None else "type:event")
             event = (persona_name, "is", "idle")
 
-        description = str(action_data.get("description") or "idle")
+        description, garbled = drop_garbled(str(action_data.get("description") or "idle"))
+        if garbled:
+            _coerced(co, "garbled_word:description")
+            description = description or "idle"
         if FIRST_PERSON_RE.search(description):
             # Klaus labelled 8 actions "...yorum" until a compaction, then
             # switched to third person: two narrators in one day
@@ -2738,10 +2753,16 @@ def parse_step_response(
 
     # Parse social
     social_data = _dict_field(data, "social", co)
+    line = social_data.get("conversation_line")
+    if isinstance(line, str):
+        line, garbled = drop_garbled(line)
+        if garbled:
+            _coerced(co, "garbled_word:conversation_line")
+            line = line or None
     result.social = SocialDecision(
         wants_to_talk=_as_bool(social_data.get("wants_to_talk"), co, "wants_to_talk"),
         target=social_data.get("target"),
-        conversation_line=social_data.get("conversation_line"),
+        conversation_line=line,
         stance=stance.parse(social_data.get("stance")),
     )
     if social_data.get("stance") is not None and result.social.stance is None:
@@ -2749,7 +2770,12 @@ def parse_step_response(
 
     # The visitor's answer is its own field, never `social`; unusable (too long) is None
     if data.get("visitor_reply") is not None:
-        result.visitor_reply = visitor.usable_reply(data["visitor_reply"])
+        reply = data["visitor_reply"]
+        if isinstance(reply, str):
+            reply, garbled = drop_garbled(reply)
+            if garbled:
+                _coerced(co, "garbled_word:visitor_reply")
+        result.visitor_reply = visitor.usable_reply(reply)
         if result.visitor_reply is None:
             _coerced(co, "visitor_reply_unusable")
 
