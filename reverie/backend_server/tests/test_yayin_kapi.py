@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -365,6 +366,20 @@ class BackendLockTest(unittest.TestCase):
         self.assertEqual(st["base"], "3")
         self.server.fork_sim_code = "some_old_run"
         self.assertIsNone(self.status()["base"])
+
+    def test_status_names_the_set_a_new_town_opens_with(self):
+        # the page's "Yeni kasaba" switches its list to this set (a 6-resident run kept opening 6)
+        self.assertEqual(self.status()["default_base"], "8")
+        self.server.default_fork = reverie.START_BASES["16"]
+        self.assertEqual(self.status()["default_base"], "16")
+
+    def test_open_serve_server_keeps_the_default_set(self):
+        with (
+            mock.patch.object(reverie, "latest_run", lambda: None),
+            mock.patch.object(reverie, "ReverieServer", lambda fork, code: types.SimpleNamespace(step=0)),
+        ):
+            server = reverie.open_serve_server(reverie.START_BASES["6"])
+        self.assertEqual(server.default_fork, reverie.START_BASES["6"])
 
     def test_raising_the_limit_lets_steps_run_again(self):
         sid = self.start(base="3", budget_usd=1)

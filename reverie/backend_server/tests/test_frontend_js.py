@@ -370,7 +370,7 @@ class ModelSettingsScriptRunTest(unittest.TestCase):
     the choice survives in localStorage. Skipped where there is no node (the Docker image)."""
 
     TEMPLATES = Path(__file__).resolve().parents[3] / "environment/frontend_server/templates/home"
-    DRIVER = '\nconst vm = require("vm");\nconst fs = require("fs");\nconst code = fs.readFileSync(process.argv[2], "utf8");\nclass El {\n  constructor(id, value, options) {\n    this.id = id; this.value = value || ""; this.hidden = false; this.handlers = {};\n    this.options = (options || []).map(v => ({ value: v, textContent: v }));\n    this._cls = new Set(); this.textContent = "";\n    this.classList = { toggle: (c, on) => { if (on) this._cls.add(c); else this._cls.delete(c); },\n      add: c => this._cls.add(c), remove: c => this._cls.delete(c), contains: c => this._cls.has(c) };\n  }\n  addEventListener(t, f) { (this.handlers[t] = this.handlers[t] || []).push(f); }\n  fire(t) { for (const f of this.handlers[t] || []) f.call(this, { type: t, target: this }); }\n  appendChild(c) { this.options.push(c); return c; }\n}\nfunction env(saved, status) {\n  const els = {};\n  const add = (id, v, o) => (els[id] = new El(id, v, o));\n  add("llm-provider", "claude", ["claude", "openai"]); add("llm-model", "haiku", ["haiku", "sonnet", "opus"]);\n  for (const id of ["llm-claude-fields", "llm-local-fields", "llm-settings", "settings-pop", "llm-base-url",\n    "llm-local-model", "llm-ctx", "llm-concurrency"]) add(id);\n  els["llm-local-fields"].hidden = true;\n  const store = new Map(); if (saved) store.set("claudeville.llm", JSON.stringify(saved));\n  const calls = { fetch: 0, set: [] };\n  const sandbox = {\n    document: { getElementById: id => els[id], createElement: () => new El("new") },\n    localStorage: { getItem: k => (store.has(k) ? store.get(k) : null),\n      setItem: (k, v) => { store.set(k, v); calls.set.push(v); } },\n    fetch: async () => { calls.fetch++; return { json: async () => status }; },\n    console,\n  };\n  vm.runInNewContext(code, sandbox);\n  return { els, sandbox, calls, store };\n}\nconst tick = () => new Promise(r => setImmediate(r));\nconst view = e => ({ provider: e.els["llm-provider"].value, model: e.els["llm-model"].value,\n  claudeHidden: e.els["llm-claude-fields"].hidden, localHidden: e.els["llm-local-fields"].hidden,\n  pickLocal: e.els["settings-pop"].classList.contains("pick-local"),\n  url: e.els["llm-base-url"].value, name: e.els["llm-local-model"].value, ctx: e.els["llm-ctx"].value,\n  conc: e.els["llm-concurrency"].value, options: e.els["llm-model"].options.map(o => o.value) });\n(async () => {\n  const out = {};\n  const st = { llm: { provider: "openai", claude_model: "sonnet", base_url: "http://h:1/v1", local_model: "m/x",\n    ctx: 8192, concurrency: null } };\n  // A: nothing saved: /status fills the form, a local provider shows the local fields\n  let e = env(null, st); await tick();\n  out.a = view(e); out.a_body = e.sandbox.llmBody(); out.a_fetch = e.calls.fetch;\n  // B: a Claude model outside the list becomes an option\n  e = env(null, { llm: { provider: "claude", claude_model: "weird-model" } }); await tick();\n  out.b = view(e); out.b_body = e.sandbox.llmBody();\n  // C: a full saved choice wins and /status is not asked\n  e = env({ provider: "openai", claude_model: "haiku", base_url: "http://s/v1", local_model: "sm", ctx: "4096",\n    concurrency: "3" }, st); await tick();\n  out.c = view(e); out.c_body = e.sandbox.llmBody(); out.c_fetch = e.calls.fetch;\n  // D: a saved choice with a gap: /status fills the gap only\n  e = env({ provider: "claude", claude_model: "haiku", base_url: "", local_model: "sm", ctx: "4096", concurrency: "" }, st);\n  await tick(); out.d = view(e); out.d_fetch = e.calls.fetch;\n  // E: the provider select swaps the fields and saves the choice\n  e = env(null, { llm: { provider: "claude", claude_model: "opus" } }); await tick();\n  out.e_before = view(e);\n  e.els["llm-provider"].value = "openai"; e.els["llm-provider"].fire("change");\n  out.e_after = view(e); out.e_saved = JSON.parse(e.calls.set[e.calls.set.length - 1]);\n  e.els["llm-provider"].value = "claude"; e.els["llm-provider"].fire("change");\n  out.e_back = view(e);\n  // F: local body: empty concurrency is null, empty ctx is left out, texts are trimmed\n  e = env(null, { llm: { provider: "openai" } }); await tick();\n  e.els["llm-base-url"].value = " http://q:2/v1 "; e.els["llm-local-model"].value = "n";\n  out.f_body = e.sandbox.llmBody();\n  console.log(JSON.stringify(out));\n})();\n'
+    DRIVER = '\nconst vm = require("vm");\nconst fs = require("fs");\nconst code = fs.readFileSync(process.argv[2], "utf8");\nclass El {\n  constructor(id, value, options) {\n    this.id = id; this.value = value || ""; this.hidden = false; this.handlers = {};\n    this.options = (options || []).map(v => ({ value: v, textContent: v }));\n    this._cls = new Set(); this.textContent = "";\n    this.classList = { toggle: (c, on) => { if (on) this._cls.add(c); else this._cls.delete(c); },\n      add: c => this._cls.add(c), remove: c => this._cls.delete(c), contains: c => this._cls.has(c) };\n  }\n  addEventListener(t, f) { (this.handlers[t] = this.handlers[t] || []).push(f); }\n  fire(t) { for (const f of this.handlers[t] || []) f.call(this, { type: t, target: this }); }\n  appendChild(c) { this.options.push(c); return c; }\n}\nfunction env(saved, status) {\n  const els = {};\n  const add = (id, v, o) => (els[id] = new El(id, v, o));\n  add("llm-provider", "claude", ["claude", "openai"]); add("llm-model", "haiku", ["haiku", "sonnet", "opus"]);\n  for (const id of ["llm-claude-fields", "llm-local-fields", "llm-settings", "settings-pop", "llm-base-url",\n    "llm-local-model", "llm-ctx", "llm-concurrency"]) add(id);\n  els["llm-local-fields"].hidden = true;\n  const store = new Map(); if (saved) store.set("claudeville.llm", JSON.stringify(saved));\n  const calls = { fetch: 0, set: [] };\n  const sandbox = {\n    document: { getElementById: id => els[id], createElement: () => new El("new") },\n    localStorage: { getItem: k => (store.has(k) ? store.get(k) : null),\n      setItem: (k, v) => { store.set(k, v); calls.set.push(v); } },\n    fetch: async () => { calls.fetch++; if (!status) throw new Error("502"); return { json: async () => status }; },\n    console,\n  };\n  vm.runInNewContext(code, sandbox);\n  return { els, sandbox, calls, store };\n}\nconst tick = () => new Promise(r => setImmediate(r));\nconst view = e => ({ provider: e.els["llm-provider"].value, model: e.els["llm-model"].value,\n  claudeHidden: e.els["llm-claude-fields"].hidden, localHidden: e.els["llm-local-fields"].hidden,\n  pickLocal: e.els["settings-pop"].classList.contains("pick-local"),\n  url: e.els["llm-base-url"].value, name: e.els["llm-local-model"].value, ctx: e.els["llm-ctx"].value,\n  conc: e.els["llm-concurrency"].value, options: e.els["llm-model"].options.map(o => o.value) });\n(async () => {\n  const out = {};\n  const st = { llm: { provider: "openai", claude_model: "sonnet", base_url: "http://h:1/v1", local_model: "m/x",\n    ctx: 8192, concurrency: null } };\n  // A: nothing saved: /status fills the form, a local provider shows the local fields\n  let e = env(null, st); await tick();\n  out.a = view(e); out.a_body = e.sandbox.llmBody(); out.a_fetch = e.calls.fetch;\n  // B: a Claude model outside the list becomes an option\n  e = env(null, { llm: { provider: "claude", claude_model: "weird-model" } }); await tick();\n  out.b = view(e); out.b_body = e.sandbox.llmBody();\n  // C: a full saved choice wins and /status is not asked\n  e = env({ provider: "openai", claude_model: "haiku", base_url: "http://s/v1", local_model: "sm", ctx: "4096",\n    concurrency: "3" }, st); await tick();\n  out.c = view(e); out.c_body = e.sandbox.llmBody(); out.c_fetch = e.calls.fetch;\n  // D: a saved choice with a gap: /status fills the gap only\n  e = env({ provider: "claude", claude_model: "haiku", base_url: "", local_model: "sm", ctx: "4096", concurrency: "" }, st);\n  await tick(); out.d = view(e); out.d_fetch = e.calls.fetch;\n  // E: the provider select swaps the fields and saves the choice\n  e = env(null, { llm: { provider: "claude", claude_model: "opus" } }); await tick();\n  out.e_before = view(e);\n  e.els["llm-provider"].value = "openai"; e.els["llm-provider"].fire("change");\n  out.e_after = view(e); out.e_saved = JSON.parse(e.calls.set[e.calls.set.length - 1]);\n  e.els["llm-provider"].value = "claude"; e.els["llm-provider"].fire("change");\n  out.e_back = view(e);\n  // F: local body: empty concurrency is null, empty ctx is left out, texts are trimmed\n  e = env(null, { llm: { provider: "openai" } }); await tick();\n  e.els["llm-base-url"].value = " http://q:2/v1 "; e.els["llm-local-model"].value = "n";\n  out.f_body = e.sandbox.llmBody();\n  // G: /status unreachable and a Claude saved by an earlier page: no provider is sent\n  e = env({ provider: "claude", claude_model: "haiku" }, null); await tick();\n  out.g_body = e.sandbox.llmBody();\n  // H: the same saved Claude, the server on the local model, then Claude picked here on purpose\n  e = env({ provider: "claude", claude_model: "haiku" }, st); await tick();\n  out.h_before = e.sandbox.llmBody();\n  e.els["llm-provider"].value = "claude"; e.els["llm-provider"].fire("change");\n  out.h_after = e.sandbox.llmBody();\n  console.log(JSON.stringify(out));\n})();\n'
 
     @classmethod
     def block(cls):
@@ -415,15 +415,24 @@ class ModelSettingsScriptRunTest(unittest.TestCase):
 
     def test_saved_choice_comes_back_and_wins_over_status(self):
         got = self.run_node()
-        # C: a full saved choice: no /status call, values from storage, numbers as numbers
-        self.assertEqual(got["c_fetch"], 0)
+        # C: a full saved choice: values from storage, numbers as numbers; /status is asked for the provider
+        self.assertEqual(got["c_fetch"], 1)
         self.assertEqual(got["c"]["provider"], "openai")
         self.assertEqual(got["c_body"], {"provider": "openai", "base_url": "http://s/v1", "local_model": "sm",
                                          "ctx": 4096, "concurrency": 3})
-        # D: a saved choice with an empty address: provider and model stay, only the gap is filled
+        # D: a saved choice with an empty address: the model stays, only the gap is filled
         self.assertEqual(got["d_fetch"], 1)
-        self.assertEqual((got["d"]["provider"], got["d"]["model"]), ("claude", "haiku"))
+        self.assertEqual(got["d"]["model"], "haiku")
         self.assertEqual((got["d"]["url"], got["d"]["name"], got["d"]["ctx"]), ("http://h:1/v1", "sm", "4096"))
+
+    def test_a_saved_claude_does_not_override_the_servers_provider(self):
+        # 2026-12-08: the server was opened on the local model, the page's stored "claude" went to
+        # /start and the residents called Claude ("Invalid API key", paused as llm_down)
+        got = self.run_node()
+        self.assertEqual(got["d"]["provider"], "openai")              # the server's provider is shown
+        self.assertEqual(got["h_before"]["provider"], "openai")       # and sent
+        self.assertNotIn("provider", got["g_body"])                   # unknown: the server keeps its own
+        self.assertEqual(got["h_after"], {"provider": "claude", "model": "haiku"})  # picked on purpose: sent
 
     def test_changing_the_provider_swaps_the_fields_and_saves(self):
         got = self.run_node()
@@ -433,6 +442,71 @@ class ModelSettingsScriptRunTest(unittest.TestCase):
         self.assertEqual(got["e_saved"]["provider"], "openai")
         self.assertEqual((got["e_back"]["claudeHidden"], got["e_back"]["localHidden"], got["e_back"]["pickLocal"]),
                          (False, True, False))
+
+
+class StartBaseScriptRunTest(unittest.TestCase):
+    """The start panel's set picker (main_script `// ---- start base`), run by node: "Yeni kasaba"
+    switches to the server's default set unless a set was picked by hand. 2026-12-08: with a
+    6-resident run open the list kept 6 and a new town opened 6, never the 8 new souls."""
+
+    DRIVER = r"""
+const vm = require("vm"), fs = require("fs");
+const code = fs.readFileSync("block.js", "utf8");
+class El {
+  constructor(id, value, options) { this.id = id; this.value = value || ""; this.checked = false; this.handlers = {};
+    this.options = (options || []).map(v => ({ value: v, cloneNode() { return { value: v }; } })); }
+  addEventListener(t, f) { (this.handlers[t] = this.handlers[t] || []).push(f); }
+  async fire(t) { for (const f of this.handlers[t] || []) await f.call(this, { type: t }); }
+  appendChild(c) { this.options.push(c); return c; }
+}
+function env(running) {
+  const els = { "start-base": new El("start-base", running, ["8", "6", "16", "3", "10"]), "hero-base": new El("hero-base"),
+    "start-fresh": new El("start-fresh"), "hero-start": new El("hero-start"), "start-form": new El("start-form") };
+  const sb = { document: { getElementById: id => els[id] }, console,
+    fetch: async () => ({ json: async () => ({ base: running, default_base: "8" }) }) };
+  vm.runInNewContext(code, sb);
+  const pick = () => [els["start-base"].value, els["hero-base"].value];
+  const tick = async (on) => { els["start-fresh"].checked = on; await els["start-fresh"].fire("change"); };
+  return { els, pick, tick };
+}
+(async () => {
+  const out = {};
+  let e = env("6");
+  out.start = e.pick();
+  await e.tick(true); out.fresh = e.pick();
+  await e.tick(false); out.unfresh = e.pick();
+  e = env("6");                                     // a set picked by hand stays
+  e.els["start-base"].value = "16"; await e.els["start-base"].fire("change");
+  await e.tick(true); out.hand = e.pick();
+  e = env("6");                                     // picked on the hero, then fresh
+  e.els["hero-base"].value = "3"; await e.els["hero-base"].fire("change");
+  await e.tick(true); out.hero_hand = e.pick();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+    def test_new_town_switches_to_the_default_set_unless_picked_by_hand(self):
+        import json
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node yok")
+        js = (ModelSettingsScriptRunTest.TEMPLATES / "main_script.html").read_text()
+        block = js.split("// ---- start base")[1].split("// ---- end start base")[0].split("\n", 1)[1]
+        block = block.replace("{% url 'api_status' %}", "/api/status/")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "block.js").write_text(block, encoding="utf-8")
+            (Path(tmp) / "driver.js").write_text(self.DRIVER, encoding="utf-8")
+            done = subprocess.run([node, "driver.js"], cwd=tmp, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual(got["start"], ["6", "6"])        # the running set is shown
+        self.assertEqual(got["fresh"], ["8", "8"])        # Yeni kasaba: the server's default set
+        self.assertEqual(got["unfresh"], ["6", "6"])      # unticked: the running set again
+        self.assertEqual(got["hand"], ["16", "16"])       # picked by hand: left alone
+        self.assertEqual(got["hero_hand"], ["3", "3"])
 
 
 class BalloonScriptRunTest(unittest.TestCase):

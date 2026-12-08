@@ -400,18 +400,37 @@
 		document.getElementById("hero-message").textContent = text;
 	}
 
-	// The hero's set picker mirrors the popover's (the popover's select stays the one the form reads)
+	// ---- start base: the hero's set picker mirrors the popover's (the popover's select stays the one the form reads)
 	(function initHero() {
 		const base = document.getElementById("start-base");
 		const hero = document.getElementById("hero-base");
+		const fresh = document.getElementById("start-fresh");
+		let picked = false, before = null;  // a set chosen by hand; the set shown before "Yeni kasaba"
 		for (const o of base.options) hero.appendChild(o.cloneNode(true));
 		hero.value = base.value;
-		hero.addEventListener("change", function() { base.value = hero.value; });
-		base.addEventListener("change", function() { hero.value = base.value; });
+		hero.addEventListener("change", function() { base.value = hero.value; picked = true; });
+		base.addEventListener("change", function() { hero.value = base.value; picked = true; });
+		// "Yeni kasaba" switches to the server's default set (/status default_base) unless a set was
+		// picked by hand; unticked, the running set comes back. 2026-12-08: with a 6-resident run
+		// open the list kept 6 selected and a new town opened 6 again, never the 8 new souls.
+		fresh.addEventListener("change", async function() {
+			if (picked) return;
+			if (!fresh.checked) {
+				if (before !== null) { base.value = before; hero.value = before; before = null; }
+				return;
+			}
+			let def = null;
+			try { def = (await (await fetch("{% url 'api_status' %}")).json()).default_base; } catch (err) {}
+			if (!fresh.checked || picked || ![...base.options].some(o => o.value === def)) return;
+			if (before === null) before = base.value;
+			base.value = def;
+			hero.value = def;
+		});
 		document.getElementById("hero-start").addEventListener("click", function() {
 			document.getElementById("start-form").requestSubmit();
 		});
 	})();
+	// ---- end start base
 
 	// ---- simsui: life-sim style card (needs, goal, now / next, relations), mood colours, joining a run
 	// Needs are severities (persona/needs.py: 0 = fine, 100 = desperate), the bars show how well off
@@ -740,7 +759,7 @@
 	// An empty concurrency is null: the provider's default.
 	function llmBody() {
 		const provider = llmEl("llm-provider").value;
-		const out = { provider: provider };
+		const out = llmProviderKnown ? { provider: provider } : {};
 		if (provider === "claude") {
 			out.model = llmEl("llm-model").value;
 		} else {
@@ -757,21 +776,32 @@
 		return out;
 	}
 
+	// The provider is the server's (/status) until it is picked on this page: a "claude" saved by
+	// an earlier page sent a run the server had opened on the local model to Claude (2026-12-08,
+	// "Invalid API key" -> llm_down). Unknown (no /status) means none is sent: the server keeps its own.
+	let llmProviderKnown = false;
+
 	async function llmLoad() {
 		let saved = null;
 		try { saved = JSON.parse(localStorage.getItem(LLM_STORE_KEY) || "null"); } catch (err) {}
-		if (saved && typeof saved === "object") llmFill(saved);
-		// /status fills what the saved choice does not have (all of it when nothing is saved)
-		const gap = !saved || LLM_TEXT_FIELDS.slice(0, 3).some(f => llmEl(f[1]).value === "");
-		if (!gap) return;
+		if (saved && typeof saved === "object") llmFill(Object.assign({}, saved, { provider: null }));
+		else saved = null;
+		// /status gives the provider and fills what the saved choice does not have (all of it when nothing is saved)
 		try {
 			const r = await fetch(LLM_STATUS_URL);
 			const st = await r.json();
-			if (st && st.llm) llmFill(st.llm, !!saved);
+			if (st && st.llm) {
+				const p = st.llm.provider;
+				if (!llmProviderKnown && (p === "claude" || p === "openai")) {
+					llmEl("llm-provider").value = p;
+					llmProviderKnown = true;
+				}
+				llmFill(Object.assign({}, st.llm, { provider: null }), !!saved);
+			}
 		} catch (err) {}
 	}
 
-	llmEl("llm-provider").addEventListener("change", function() { llmSyncFields(); llmSave(); });
+	llmEl("llm-provider").addEventListener("change", function() { llmProviderKnown = true; llmSyncFields(); llmSave(); });
 	llmEl("llm-settings").addEventListener("change", llmSave);
 	llmLoad();
 	// ---- end model settings
@@ -1064,8 +1094,9 @@
 			const key = "cv-room-" + i, pad = T * 1.2, rw = (x1 - x0 + 1) * T, rh = (y1 - y0 + 1) * T;
 			roomTexture(gameScene, key, rw, rh, pad);
 			roomKeys.push(key);
+			// the texture is already in the layer's half-resolution pixels: drawn at scale 1
+			// (scale 2 opened a box twice the room's size, over the grass right and below it)
 			const img = gameScene.make.image({ key, add: false }).setOrigin(0, 0);
-			img.setScale(NIGHT_RES);
 			nightOverlay.erase(img.setAlpha(ROOM_OPEN), (x0 * T - pad) * S, (y0 * T - pad) * S);
 			lightGlow.draw(img.setAlpha(ROOM_WARM).setTint(GLOW_RGB), (x0 * T - pad) * S, (y0 * T - pad) * S);
 			img.destroy();

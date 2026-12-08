@@ -578,12 +578,15 @@ def open_serve_server(default_fork):
             with open(f"{fs_storage_runs}/{last}/reverie/meta.json") as f:
                 fork = json.load(f).get("fork_sim_code") or default_fork
             server = ReverieServer(fork, last)
+            server.default_fork = default_fork
             cli.print_info(f"Continuing {last} at step {server.step}")
             return server
         except Exception as e:
             cli.print_error(f"Could not continue {last} ({e}); opening a new town, the old folder stays.")
             _reset_modules()
-    return ReverieServer(default_fork, generate_simulation_name(default_fork))
+    server = ReverieServer(default_fork, generate_simulation_name(default_fork))
+    server.default_fork = default_fork
+    return server
 
 
 class ReverieServer:
@@ -592,6 +595,8 @@ class ReverieServer:
     started = False
     # Random per web start (/start); None when unlocked without the web (tests)
     start_id = None
+    # The set a new town opens with (the page's "Yeni kasaba" picks it: /status default_base)
+    default_fork = DEFAULT_FORK
 
     def __init__(self, fork_sim_code, sim_code):
         self._load_run(fork_sim_code, sim_code)
@@ -815,9 +820,9 @@ class ReverieServer:
         with open(f"{fs_temp_storage}/curr_step.json", "w") as outfile:
             outfile.write(json.dumps(curr_step, indent=2))
 
-    def _base_key(self):
-        """START_BASES key of this run's fork, None for a fork outside the list."""
-        fork = self.fork_sim_code.removeprefix("base_")
+    def _base_key(self, fork=None):
+        """START_BASES key of this run's fork (or of `fork`), None for a fork outside the list."""
+        fork = (fork or self.fork_sim_code).removeprefix("base_")
         for key, base in START_BASES.items():
             if base.removeprefix("base_") == fork:
                 return key
@@ -909,6 +914,7 @@ class ReverieServer:
                     "budget_usd": claude_structure.BUDGET_USD,
                     "budget_max_usd": budget_max_usd(),
                     "base": self._base_key(),
+                    "default_base": self._base_key(self.default_fork),
                     "llm": claude_structure.llm_stats(),
                     "voice": voice.VOICE.status(),
                     # Steps made and not yet taken by the page, how long the oldest has waited,
