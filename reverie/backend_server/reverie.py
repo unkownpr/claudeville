@@ -183,6 +183,7 @@ class ConversationGroup:
     nudged: bool = False  # "still sitting with ..." was said once
     said_goodbye: set = field(default_factory=set)  # left with a goodbye; not pulled back in
     stored: int = 0  # lines already written to conversations.jsonl
+    open_saved: bool = False  # a record with ended null was written; the end still is owed
     away: dict = field(default_factory=dict)  # name -> since: stepped out to the toilet
 
     def __post_init__(self):
@@ -2691,7 +2692,12 @@ class ReverieServer:
         ended=False: a talk still open at a save (a run that stops mid-talk
         lost it); later lines follow in another record with the same id.
         """
-        if len(group.chat) <= group.stored or not getattr(self, "sim_code", None):
+        if not getattr(self, "sim_code", None):
+            return
+        # An autosave wrote the talk open; if it ends with nothing new said, the end
+        # still is recorded (run of 8 Dec 2026: f959ddfb stayed "ended": null for good)
+        owed = ended and group.open_saved
+        if len(group.chat) <= group.stored and not owed:
             return
         try:
             with open(f"{fs_storage_runs}/{self.sim_code}/conversations.jsonl", "a",
@@ -2703,6 +2709,7 @@ class ReverieServer:
                         ln["stance"] = kept[ln["text"]]
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             group.stored = len(group.chat)
+            group.open_saved = not ended
         except OSError as e:  # side record only; never break the step
             cli.print_error(f"Could not write conversation record: {e}")
 

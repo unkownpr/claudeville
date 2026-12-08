@@ -2698,9 +2698,15 @@ def parse_step_response(
 
         if arena and sector in valid_arenas:
             if arena not in valid_arenas[sector]:
-                closest = _fuzzy_match(arena, valid_arenas[sector])
+                closest = (_same_name(arena, valid_arenas[sector])
+                           or _fuzzy_match(arena, valid_arenas[sector]))
                 if closest:
                     arena = closest
+        # The address is the world's own: a spelling the model got wrong ("tezgâhinin")
+        # would be stored, shown and not found by the path code (it then drops the object)
+        known = (valid_objects or {}).get(sector, {}).get(arena)
+        if obj and known and obj not in known:
+            obj = _same_name(obj, known) or obj
 
         # Parse event triple
         event_data = action_data.get("event")
@@ -2797,6 +2803,13 @@ def _spelled_sector(spoken: str, valid_sectors: list[str]) -> str | None:
         if found:  # two sectors fit: stay put rather than guess
             return None
     return None
+
+
+def _same_name(spoken: str, options) -> str | None:
+    """The one option that is the same name once folded (case, ı/i, â/a, ş/s ...), else None."""
+    key = fold(spoken).strip()
+    found = [o for o in options if fold(o).strip() == key]
+    return found[0] if len(found) == 1 else None
 
 
 def _fuzzy_match(target: str, options: list[str]) -> str | None:
