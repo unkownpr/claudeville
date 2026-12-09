@@ -14,7 +14,8 @@ Scratch fields (all optional, read with defaults): player_inbox (waiting lines),
 player_heard (lines in the call being made), player_talk (last TALK_LINES lines, both
 sides), player_tries (put-backs spent on the current line), player_reply,
 player_channel (the channel of the waiting lines), player_reply_channel, player_said_again
-(a reply that repeated the last one word for word, named once in the next block), voice_count
+(a reply that repeated the last one word for word, named once in the next block),
+player_service_again (a reply in a service-desk register, named once the same way), voice_count
 (unseen voices heard), visitor_name / visitor_name_from (the name they learned and from
 whom; None: from the owner's own mouth), phone_inbox (messages not read yet, outside.py)."""
 
@@ -195,8 +196,32 @@ def situation(scratch):
     else:
         text = _voice_text(scratch)
     form = address_form(scratch)
-    text += f' Ona "{form}" diye hitap ediyorsun. {_FORM_EXAMPLE[form]}'
+    text += f' Ona "{form}" diye hitap ediyorsun. {_FORM_EXAMPLE[form]} {_HUMAN[ch]}'
     return f"{text} {temper}".rstrip()
+
+
+# How a townsperson answers a stranger (live 2026-12-09: a text from an unknown number got
+# "mesajınız için teşekkürler"): the wrong state is named, not behaviour in general.
+_HUMAN = {
+    BODY: 'Kısa, gündelik, kendi ağzınla konuşursun; yabancıya meraklı ya da temkinlisin. '
+          '"Size nasıl yardımcı olabilirim" bir tezgâh memurunun lafıdır, Çınarlı\'da kimse böyle '
+          'konuşmaz.',
+    PHONE: 'Mesaja kısa, gündelik, kendi ağzınla yazarsın; meraklı ya da temkinlisin ("Kim bu?", '
+           '"Tanıyor muyuz?"). "Merhabalar, mesajınız için teşekkürler" bir müşteri hizmetleri '
+           'yazısıdır, Çınarlı\'da kimse böyle mesaj yazmaz.',
+    VOICE: 'Ağzından çıkan kısa, gündelik, kendi sözün olur; şaşkın ya da temkinlisin. '
+           '"Size nasıl yardımcı olabilirim" bir görevlinin lafıdır, böyle konuşmazsın.',
+}
+# A service-desk formula in a reply, folded (persona.turkce.fold). Conservative: a false
+# positive throws away a good human line, so only phrases a person does not use.
+# "yardımcı olabilirim" alone stays out: a resident offering a hand says it too.
+_SERVICE = ("mesajiniz icin tesekkur", "size nasil yardimci")
+
+
+def service_formula(text):
+    """The service-desk phrase in a reply, or None."""
+    low = fold(str(text or ""))
+    return next((p for p in _SERVICE if p in low), None)
 
 
 # The address as words (run 2: Halime, told "siz", said "gelip durma" and "Yanınızda" to one
@@ -250,6 +275,10 @@ def block(scratch, note=""):
     if again:  # the last answer repeated the one before it: not sent, named here once
         note = (f"(Az önce aynen bunu söyledin: '{_short(again, SAID_AGAIN_CHARS)}' Bu söz "
                 f"duyduğuna karşılık değildi, ona ulaşmadı.) {note}").strip()
+    service = getattr(scratch, "player_service_again", None)
+    if service:  # the last answer sounded like a service desk: not sent, named here once
+        note = (f"(Az önce şunu yazdın: '{_short(service, SAID_AGAIN_CHARS)}' Bu bir memurun "
+                f"lafıydı, sen kasabalısın; ona ulaşmadı.) {note}").strip()
     head = f"\n{MARK}\n{situation(scratch)}\n" + (f"{note}\n" if note else "")
     tail = ("Şimdi duyduğun:\n" + "\n".join(row(w, t) for w, t in heard) + "\n"
             + _ANSWER[channel(scratch)] + "\n")
@@ -306,9 +335,15 @@ def settle(scratch, reply):
         # the model copied its line from "Daha önce"). Not sent twice and no extra call: the
         # line waits like an unusable answer and the next block names the repeat.
         scratch.player_said_again, text = text, None
+    scratch.player_service_again = None
+    formula = service_formula(text) if text else None
+    if formula:  # waits like a repeat, on the phone too; logged, never rewritten
+        scratch.player_service_again, text = text, None
+        logging.getLogger(__name__).info("service formula %s: %r",
+                                         getattr(scratch, "name", "?"), formula)
     tries = getattr(scratch, "player_tries", 0) or 0
     phone = channel(scratch) == PHONE
-    if text is None and tries < MAX_TRIES and not phone:
+    if text is None and tries < MAX_TRIES and (not phone or formula):
         scratch.player_tries = tries + 1
         scratch.player_inbox = heard + list(scratch.player_inbox or [])
         return []

@@ -174,6 +174,80 @@ class TalkTest(Loop):
         self.assertEqual(p.scratch.player_tries, 1)
 
 
+class ServiceFormulaTest(unittest.TestCase):
+    """Live 2026-12-09: a stranger's text got "Merhabalar, mesajınız için teşekkürler. Sizinle
+    daha önce tanışmamız gerekiyor." (a service desk, not a townsperson)."""
+    NERMIN = "Merhabalar, mesajınız için teşekkürler. Sizinle daha önce tanışmamız gerekiyor."
+
+    def scratch(self, channel):
+        s = make_persona(NAME).scratch
+        s.player_channel = channel
+        s.player_heard = [list(VISITOR)]
+        s.player_inbox = []
+        s.player_tries = 0
+        return s
+
+    def test_detector_finds_formulas(self):
+        for text in (self.NERMIN, "MESAJINIZ İÇİN TEŞEKKÜR EDERİM.",
+                     "Merhaba! Size nasıl yardımcı olabilirim?"):
+            self.assertTrue(visitor.service_formula(text), text)
+
+    def test_detector_leaves_human_lines(self):
+        for text in ("Kim bu?", "Teşekkürler, sağ ol abi", "Numaramı nereden buldun?",
+                     "Yardım lazımsa söyle", "Tanıyor muyuz?", "Merhaba, buyur.",
+                     "Mesajın geldi, kim olduğunu bilmiyorum.",
+                     "Yardımcı olabilirim, nereye gidiyorsun?"):
+            self.assertFalse(visitor.service_formula(text), text)
+
+    def test_detector_ignores_junk(self):
+        self.assertFalse(visitor.service_formula(None))
+        self.assertFalse(visitor.service_formula(""))
+
+    def test_phone_service_reply_is_put_back_and_named_once(self):
+        s = self.scratch(visitor.PHONE)
+        self.assertEqual(visitor.settle(s, self.NERMIN), [])
+        self.assertIsNone(s.player_reply)
+        self.assertEqual((s.player_inbox, s.player_tries), ([list(VISITOR)], 1))
+        s.player_heard, s.player_inbox = s.player_inbox, []
+        self.assertIn("Merhabalar, mesajınız için", visitor.block(s))
+        self.assertEqual(visitor.settle(s, "Kim bu?"), [])
+        self.assertEqual(s.player_reply, "Kim bu?")
+        self.assertIsNone(s.player_service_again)
+        s.player_heard = [list(VISITOR)]
+        self.assertNotIn("Az önce", visitor.block(s))
+
+    def test_body_service_reply_is_put_back_and_named(self):
+        s = self.scratch(visitor.BODY)
+        self.assertEqual(visitor.settle(s, "Size nasıl yardımcı olabilirim?"), [])
+        self.assertIsNone(s.player_reply)
+        self.assertEqual(s.player_tries, 1)
+        s.player_heard, s.player_inbox = s.player_inbox, []
+        self.assertIn("Size nasıl yardımcı", visitor.block(s))
+
+    def test_tries_are_bounded(self):
+        for ch, last in ((visitor.PHONE, None), (visitor.BODY, visitor.NO_REPLY)):
+            s = self.scratch(ch)
+            for _ in range(visitor.MAX_TRIES):
+                visitor.settle(s, self.NERMIN)
+                self.assertEqual(s.player_inbox, [list(VISITOR)], ch)
+                s.player_heard, s.player_inbox = s.player_inbox, []
+            visitor.settle(s, self.NERMIN)
+            self.assertEqual((s.player_reply, s.player_tries, s.player_inbox), (last, 0, []), ch)
+
+    def test_phone_without_reply_is_still_not_retried(self):
+        s = self.scratch(visitor.PHONE)
+        visitor.settle(s, None)
+        self.assertEqual((s.player_inbox, s.player_reply), ([], None))
+
+    def test_each_channel_prompt_names_the_wrong_state(self):
+        for ch, phrase in ((visitor.PHONE, "mesajınız için teşekkürler"),
+                           (visitor.BODY, "size nasıl yardımcı olabilirim"),
+                           (visitor.VOICE, "size nasıl yardımcı olabilirim")):
+            text = visitor.block(self.scratch(ch))
+            self.assertIn(phrase, text.lower(), ch)
+            self.assertLessEqual(len(text), visitor.MAX_BLOCK, ch)
+
+
 class BlockTest(unittest.TestCase):
     def scratch(self):
         s = make_persona(NAME).scratch
