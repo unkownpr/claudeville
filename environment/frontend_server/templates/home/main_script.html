@@ -797,8 +797,20 @@
 					llmProviderKnown = true;
 				}
 				llmFill(Object.assign({}, st.llm, { provider: null }), !!saved);
+				// An empty field sends nothing of its own: show what the server uses there
+				if (st.llm.concurrency_used !== undefined && st.llm.concurrency_used !== null)
+					llmEl("llm-concurrency").placeholder = "sunucu: " + st.llm.concurrency_used;
 			}
 		} catch (err) {}
+	}
+
+	// /start ran on the server's model because the picked one is not loaded there: keep that
+	// one, so the next start does not ask for the missing model again (2026-12-09)
+	function llmTakeServerModel(data) {
+		if (!data || typeof data.local_model !== "string" || !data.local_model) return "";
+		llmEl("llm-local-model").value = data.local_model;
+		llmSave();
+		return typeof data.notice === "string" ? data.notice : "";
 	}
 
 	llmEl("llm-provider").addEventListener("change", function() { llmProviderKnown = true; llmSyncFields(); llmSave(); });
@@ -1422,6 +1434,7 @@
 			let data = {};
 			try { data = await r.json(); } catch (err) {}
 			if (r.ok && !stopping) document.getElementById("start-fresh").checked = false;
+			const notice = r.ok && !stopping ? llmTakeServerModel(data) : "";
 			if (r.ok && !stopping && data.reload) {
 				// Another resident set: the page has to spawn its sprites
 				location.reload();
@@ -1433,6 +1446,7 @@
 					updateSimStatus("Durduruldu", false);
 				} else {
 					updateSimStatus("Hazır", false);
+					if (notice) showStartMessage(notice);
 					maybeRequestSimulation();
 				}
 			} else if (stopping && r.status === 403) {
@@ -1491,6 +1505,7 @@
 				if (webStarted && !simulationActive) {
 					simulationActive = true;
 					updateSimStatus("Hazır", false);
+					if (notice) showStartMessage(notice);
 					maybeRequestSimulation();
 				}
 			} else if (r.status === 403) {

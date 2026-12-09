@@ -133,7 +133,7 @@ WARM_MAX_TOKENS = 480
 def probe(*, base_url: str, model: str, ctx_needed: int, schema: dict) -> tuple[bool, str, dict]:
     """Check the server before a run: model listed, context big enough, one
     short schema-constrained warm-up call returns valid JSON."""
-    info: dict[str, Any] = {"context_length": None, "warm_ms": None}
+    info: dict[str, Any] = {"context_length": None, "warm_ms": None, "models": []}
     try:
         status, data = _http("GET", base_url.rstrip("/") + "/models", None, 10)
     except Exception as e:  # noqa: BLE001
@@ -141,6 +141,7 @@ def probe(*, base_url: str, model: str, ctx_needed: int, schema: dict) -> tuple[
     if status != 200:
         return False, f"Model listesi alınamadı (HTTP {status}): {base_url}", info
     entries = data.get("data") if isinstance(data.get("data"), list) else []
+    info["models"] = [m["id"] for m in entries if isinstance(m, dict) and isinstance(m.get("id"), str)]
     entry = next((m for m in entries if isinstance(m, dict) and m.get("id") == model), None)
     if entry is None:
         return False, (f"Model bulunamadı: {model} sunucuda yüklü değil. Sunucuda bu modeli "

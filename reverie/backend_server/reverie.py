@@ -470,6 +470,9 @@ def check_llm(llm) -> tuple[dict, str | None]:
     applied here: the caller applies all of it or none."""
     if not isinstance(llm, dict):
         return {}, "Model ayarları geçersiz."
+    # An empty field of the page means "the server's own value": it changes nothing
+    # (concurrency None is the exception: it goes back to the server's default)
+    llm = {k: v for k, v in llm.items() if k == "concurrency" or v not in (None, "")}
     out = {}
     if "provider" in llm:
         if llm["provider"] not in LLM_PROVIDERS or type(llm["provider"]) is not str:
@@ -1023,8 +1026,13 @@ class ReverieServer:
 
                 # A local model must answer before a run starts (a blocking HTTP call: no
                 # step lock is held, the event loop is not involved)
+                notice = None
                 if claude_structure.PROVIDER == "openai" and not joining:
+                    asked = claude_structure.LLM_MODEL
                     ok, message = claude_structure.llm_probe()
+                    if claude_structure.LLM_MODEL != asked:
+                        notice = (f"Seçili model ({asked}) sunucuda yüklü değil; sunucudaki "
+                                  f"{claude_structure.LLM_MODEL} kullanılıyor.")
                     if not ok:
                         return jsonify(
                             {
@@ -1063,9 +1071,10 @@ class ReverieServer:
                 if not (self.started and self.start_id):
                     self.start_id = secrets.token_urlsafe(24)
                 self.started = True
-                return jsonify(
-                    {"status": "ok", "started": True, "start_id": self.start_id, "reload": reload}
-                )
+                answer = {"status": "ok", "started": True, "start_id": self.start_id, "reload": reload}
+                if notice:
+                    answer.update(notice=notice, local_model=claude_structure.LLM_MODEL)
+                return jsonify(answer)
             try:
                 return _apply()
             finally:

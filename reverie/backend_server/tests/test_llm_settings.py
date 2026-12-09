@@ -50,13 +50,13 @@ def pin_module_vars(case):
 class CheckLlmTest(unittest.TestCase):
     def test_every_field_has_a_bad_value(self):
         bad = {
-            "provider": ["gpt", "", None, 1, ["claude"], "Claude"],
-            "model": ["", "Opus", "a b", "-x", "x" * 65, None, 3, "o/p"],
-            "base_url": ["", "file:///etc/passwd", "javascript:alert(1)", "ftp://h/v1", "http://",
+            "provider": ["gpt", 1, ["claude"], "Claude"],
+            "model": ["Opus", "a b", "-x", "x" * 65, 3, "o/p"],
+            "base_url": ["file:///etc/passwd", "javascript:alert(1)", "ftp://h/v1", "http://",
                          "http://u:p@h/v1", "http://u@h/v1", "http://h:99999/v1", "http://h /v1",
-                         "http://" + "h" * 200, None, 7],
-            "local_model": ["", "/x", "a b", "a" * 121, None, "x;rm"],
-            "ctx": [2047, 262145, True, False, 4096.5, "4096", None, -1],
+                         "http://" + "h" * 200, 7],
+            "local_model": ["/x", "a b", "a" * 121, "x;rm"],
+            "ctx": [2047, 262145, True, False, 4096.5, "4096", -1],
             "concurrency": [0, 17, True, False, 2.5, "2", -1],
         }
         for field, values in bad.items():
@@ -65,6 +65,13 @@ class CheckLlmTest(unittest.TestCase):
                     out, message = reverie.check_llm({field: value})
                     self.assertEqual(out, {})
                     self.assertTrue(message)
+
+    def test_empty_fields_keep_the_servers_values(self):
+        # 2026-12-09: an empty field of the page must not override the server's env value
+        for field in ("provider", "model", "base_url", "local_model", "ctx"):
+            for value in ("", None):
+                with self.subTest(field=field, value=value):
+                    self.assertEqual(reverie.check_llm({field: value}), ({}, None))
 
     def test_not_an_object_is_refused(self):
         for value in ("x", [], 3, None, True):
@@ -351,6 +358,14 @@ class DjangoPassesLlmTest(unittest.TestCase):
                 _, payload = self.start(body)
                 self.assertNotIn("llm", payload)
 
+    def test_the_servers_model_notice_reaches_the_page(self):
+        reply = mock.Mock(status_code=200)
+        reply.json.return_value = {"status": "ok", "start_id": "abc", "reload": False,
+                                   "notice": "Seçili model yok", "local_model": "b/x"}
+        with mock.patch.object(views.requests, "post", return_value=reply):
+            resp = Client().post("/api/start/", data={"llm": {}}, content_type="application/json")
+        self.assertEqual((resp.json()["notice"], resp.json()["local_model"]), ("Seçili model yok", "b/x"))
+
     def test_backend_refusal_reaches_the_page(self):
         reply = mock.Mock(status_code=400)
         reply.json.return_value = {"error": "invalid llm settings", "message": "Model ayarları geçersiz."}
@@ -362,3 +377,68 @@ class DjangoPassesLlmTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StartFallsBackToTheServersModelTest(kablo.ServerCase):
+    """2026-12-09: the page remembered a local model the server no longer serves; /start
+    failed with "Model bulunamadı" although the server had another model loaded."""
+
+    def setUp(self):
+        super().setUp()
+        pin_module_vars(self)
+        for name, value in (("PROVIDER", "claude"), ("CLAUDE_MODEL", None), ("LLM_CONCURRENCY", None)):
+            p = mock.patch.object(claude_structure, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.server.step = 0
+        p = mock.patch.object(claude_structure, "has_sessions", return_value=False)
+        p.start()
+        self.addCleanup(p.stop)
+
+    post = StartLlmTest.post
+    status_llm = StartLlmTest.status_llm
+
+    def serve(self, listed):
+        def fake(method, url, body, timeout):
+            if method == "GET":
+                return 200, {"data": [{"id": m, "context_length": 32768} for m in listed]}
+            return 200, {"choices": [{"message": {"content": '{"continuing": true}'}, "finish_reason": "stop"}],
+                         "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+        p = mock.patch.object(claude_structure.llm_openai, "_http", fake)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_model_the_server_does_not_list_runs_on_the_servers_model_and_says_so(self):
+        self.serve(["loaded/b"])
+        with mock.patch.dict(os.environ, {"CLAUDEVILLE_LLM_MODEL": "loaded/b"}):
+            resp = self.post({"provider": "openai", "base_url": "http://h:1/v1", "local_model": "old/a"})
+        self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True))
+        got = resp.get_json()
+        self.assertEqual(got["local_model"], "loaded/b")
+        self.assertIn("old/a", got["notice"])
+        self.assertIn("loaded/b", got["notice"])
+        self.assertEqual(self.status_llm()["local_model"], "loaded/b")
+        # the server's model now: no notice the next time
+        resp = self.post({"provider": "openai", "local_model": "loaded/b"})
+        self.assertNotIn("notice", resp.get_json())
+
+    def test_without_the_env_model_listed_the_first_listed_is_used(self):
+        self.serve(["x/1", "x/2"])
+        with mock.patch.dict(os.environ, {"CLAUDEVILLE_LLM_MODEL": "gone/z"}):
+            resp = self.post({"provider": "openai", "local_model": "old/a"})
+        self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True))
+        self.assertEqual(claude_structure.LLM_MODEL, "x/1")
+
+    def test_an_empty_server_still_fails_with_the_message(self):
+        self.serve([])
+        resp = self.post({"provider": "openai", "local_model": "old/a"})
+        self.assertEqual(resp.status_code, 503)
+        self.assertIn("Model bulunamadı", resp.get_json()["message"])
+
+    def test_null_concurrency_keeps_the_env_value_and_status_shows_it(self):
+        with mock.patch.dict(os.environ, {"CLAUDEVILLE_LLM_CONCURRENCY": "8"}):
+            resp = self.post({"concurrency": None, "local_model": None, "base_url": ""})
+            self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True))
+            llm = self.status_llm()
+            self.assertEqual(llm["concurrency_used"], 8)
+            self.assertEqual(claude_structure._concurrency(), 8)

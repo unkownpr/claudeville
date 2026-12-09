@@ -134,7 +134,7 @@ class OutageCounterTest(SeamBase):
         stats = cs.llm_stats()
         self.assertEqual(set(stats), {"provider", "model", "calls", "failed", "waiting",
                                       "down", "last_error", "claude_model", "base_url",
-                                      "local_model", "ctx", "concurrency", "profiles",
+                                      "local_model", "ctx", "concurrency", "concurrency_used", "profiles",
                                       "assignments"})
         self.assertEqual((stats["calls"], stats["failed"], stats["waiting"]), (2, 1, 0))
         self.assertEqual(stats["last_error"], "api")

@@ -148,7 +148,11 @@ def api_start(request):
         )
     request.session["started"] = True
     request.session["start_id"] = start_id
-    return JsonResponse({"status": "ok", "started": True, "reload": bool(body.get("reload"))})
+    answer = {"status": "ok", "started": True, "reload": bool(body.get("reload"))}
+    # the server ran on its own model instead of the picked one: the page says so and keeps it
+    if isinstance(body.get("notice"), str) and isinstance(body.get("local_model"), str):
+        answer.update(notice=body["notice"], local_model=body["local_model"])
+    return JsonResponse(answer)
 
 
 def api_budget(request):

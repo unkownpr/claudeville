@@ -279,7 +279,8 @@ def llm_stats() -> dict[str, Any]:
             "failed": _stats["failed"], "waiting": _stats["waiting"], "down": llm_down(),
             "last_error": _stats["last_error"], "claude_model": _claude_model(),
             "base_url": LLM_BASE_URL, "local_model": LLM_MODEL, "ctx": LLM_CTX,
-            "concurrency": LLM_CONCURRENCY, "profiles": _profile_rows(),
+            "concurrency": LLM_CONCURRENCY, "concurrency_used": _concurrency(),
+            "profiles": _profile_rows(),
             "assignments": dict(ASSIGNMENTS)}
 
 
@@ -288,10 +289,21 @@ def llm_probe() -> tuple[bool, str]:
     Claude needs no probe. Blocking (HTTP): call it off the event loop."""
     if PROVIDER != "openai":
         return True, ""
-    ok, message, _info = llm_openai.probe(
-        base_url=LLM_BASE_URL, model=LLM_MODEL, ctx_needed=LLM_CTX,
-        schema=local_prompt.step_schema([], []))
+    global LLM_MODEL
+    ok, message, info = _probe_local()
+    listed = info.get("models") or []
+    if not ok and listed and LLM_MODEL not in listed:
+        # A model remembered by the page that the server does not serve (2026-12-09): run on
+        # the server's own model, the env's when it is listed, else the first one listed
+        env_model = os.environ.get("CLAUDEVILLE_LLM_MODEL")
+        LLM_MODEL = env_model if env_model in listed else listed[0]
+        ok, message, _info = _probe_local()
     return ok, message
+
+
+def _probe_local():
+    return llm_openai.probe(base_url=LLM_BASE_URL, model=LLM_MODEL, ctx_needed=LLM_CTX,
+                            schema=local_prompt.step_schema([], []))
 
 
 TRANSIENT_STATUS = (429, 529)
