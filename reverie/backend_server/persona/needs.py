@@ -913,14 +913,50 @@ def critical_in(scratch):
     return out
 
 
+# Run 2026-12-09 (Çınarlı, 16 residents): asked once at the CRITICAL crossing and never
+# again, 11 of 16 sat at bladder 100 at 13:58, Halime for 206 minutes, Yusuf at hunger >= 85
+# for 254. A need still critical (and not being seen to) asks again this often, awake.
+AGAIN_EVERY_MIN = {"bladder": 30, "hunger": 60}
+
+
+def _again(scratch, need, asleep):
+    """An alerted need still critical asks again AGAIN_EVERY_MIN after the last ask
+    (scratch.needs_asked_at). No stamp yet (an older save): this step is the last ask."""
+    every = AGAIN_EVERY_MIN.get(need)
+    now = scratch.curr_time
+    if every is None or asleep or not now:
+        return False
+    asked = getattr(scratch, "needs_asked_at", None)
+    if asked is None:
+        asked = scratch.needs_asked_at = {}
+    last = asked.get(need)
+    if last is not None and (now - last).total_seconds() < every * 60:
+        return False
+    asked[need] = now
+    return last is not None
+
+
+def _handling(scratch, need, action, held):
+    """On the way to it, in the toilet, or doing it now."""
+    if _heading_to_relief(scratch, need) or held == "bladder" or need == held:
+        return True
+    if need == "fatigue":
+        return is_asleep(scratch, action)
+    if need == "hunger":
+        return bool(hunger_kind(scratch.act_description or ""))
+    return _relieving(need, action)
+
+
 def urgent(scratch):
-    """True once when a need turns critical and the persona is not handling it.
+    """True when a need turns critical and the persona is not handling it; bladder and
+    hunger ask again every AGAIN_EVERY_MIN while they stay so.
 
     Exhaustion (EXHAUSTED) asks again every EXHAUSTED_EVERY_MIN: one nudge at 85
     and Klaus sat at fatigue 90-100 for his last five hours awake.
     """
     action = _low(scratch.act_description)
     held = _held(scratch)
+    asleep = is_asleep(scratch, action)
     hit = False
     for need, level in scratch.needs.items():
         if level < CRITICAL:
@@ -928,12 +964,38 @@ def urgent(scratch):
         elif _heading_to_relief(scratch, need) or held == "bladder":
             pass  # on the way to it, or in the toilet: asked once that is over
         elif need not in scratch.needs_alerted and need != held and not (
-                is_asleep(scratch, action) if need == "fatigue" else _relieving(need, action)):
+                asleep if need == "fatigue" else _relieving(need, action)):
             scratch.needs_alerted.add(need)
+            _again(scratch, need, asleep)  # stamps the ask
+            hit = True
+        elif need in scratch.needs_alerted and not _handling(scratch, need, action, held) \
+                and _again(scratch, need, asleep):
             hit = True
     starving_now = _starving_due(scratch)
     breakfast_now = breakfast_due(scratch)
     return _exhausted(scratch, action) or starving_now or breakfast_now or hit
+
+
+# The critical need named in Turkish in the step prompt's YOUR BODY: the English tier alone
+# ("you desperately need the bathroom") was read past for hours (run 2026-12-09).
+CRITICAL_LINES = {
+    "bladder": "Çişin çok sıkıştı, artık tutamıyorsun; tuvalete gitmeden başka bir şeye "
+               "odaklanamazsın.",
+    "hunger": "Karnın çok aç; bir şey yemeden kendini işine veremiyorsun.",
+}
+
+
+def critical_lines(scratch, skip=()):
+    """Turkish lines (CRITICAL_LINES) for bladder and hunger at CRITICAL or more, awake and
+    not handling it (_handling); needs in skip are left out."""
+    action = _low(getattr(scratch, "act_description", None) or "")
+    if is_asleep(scratch, action):
+        return []
+    held = _held(scratch)
+    level = getattr(scratch, "needs", None) or {}
+    return [line for need, line in CRITICAL_LINES.items()
+            if need not in skip and level.get(need, 0.0) >= CRITICAL
+            and not _handling(scratch, need, action, held)]
 
 
 # Scorer flag (hakem-kosu28): the planners wrote Klaus's morning "kahvesini içip kütüphaneye

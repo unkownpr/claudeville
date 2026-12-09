@@ -1561,6 +1561,8 @@ def build_step_prompt(
         if first:  # the body is no feeling, what an hour of it does to you may be
             emotions.note_moment(persona, "bir saattir çok açsın; açlığın kendisi duygu değil "
                                           "ama seni sinirli, sabırsız ya da dalgın yapabilir")
+    for line in needs.critical_lines(scratch, skip=("hunger",) if starving else ()):
+        body_str = _sentence_join(body_str, line)  # named, not only tiered (run 2026-12-09)
     no_coffee = needs.night_coffee_line(scratch)
     if no_coffee:  # late and worn out: the body, not the plan (hakem-24 #1)
         body_str = _sentence_join(body_str, no_coffee)

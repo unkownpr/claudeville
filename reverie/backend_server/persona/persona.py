@@ -2539,6 +2539,12 @@ class Persona:
             return
         tiles, matched = self._destination_tiles(s.act_address, maze)
         want = matched.split(":")[:3]
+        toilet = town_places.active().toilet_object() or "toilet"
+        if s.act_address.endswith(f":{toilet}") and matched != s.act_address:
+            # A toilet the map does not have is nowhere: not the room it names (Selin was
+            # relieved at her library desk, run 2026-12-09)
+            s.on_site = False
+            return
         if tiles and len(want) >= 2 and s.curr_tile:
             s.on_site = list(self._room(maze, s.curr_tile)[:len(want)]) == want
 
@@ -4478,12 +4484,15 @@ class Persona:
         if chosen and ARRIVE_FIRST_RE.search(description or ""):
             options = toilets([chosen]) or toilets([chosen, here[1]] + anywhere)
         elif chosen and chosen.lower() in self._next_slots().lower():
-            options = toilets([chosen, here[1]])
+            options = toilets([chosen, here[1]]) or toilets([chosen, here[1]] + anywhere)
         else:
             options = toilets([chosen, here[1]] + anywhere)
         if not options:
             return act_address
-        best, best_len = act_address, None
+        # A toilet the map does not have ("Çınarlı Okulu:kütüphane:tuvalet", run 2026-12-09:
+        # Selin was relieved at her library desk) is never kept: a real one, even unreached
+        real = act_address in tiles_of and act_address.endswith(f":{toilet_obj}")
+        best, best_len = (act_address if real else options[0]), None
         for address in options:
             tiles = set(tiles_of[address])
             spots = self._get_adjacent_walkable_tiles(tiles, maze) or list(tiles)
@@ -4781,33 +4790,35 @@ class Persona:
         if unoccupied_tiles:
             target_tiles = unoccupied_tiles
 
-        # Add other personas as blocked tiles so we don't path through them
-        all_blocked = extra_blocked | other_persona_tiles
-
-        # Create pathfinder with extra blocked tiles
-        path_finder = PathFinder(maze.collision_maze, collision_block_id, all_blocked)
-
-        if is_occupiable:
-            # Take the first reachable spot in center-first order
-            path = []
-            for tile in target_tiles:
-                path = path_finder.find_path(self.scratch.curr_tile, tile)
-                if path:
-                    break
-        else:
+        def plan(people):
+            """Path with `people` tiles blocked (and the object's, unless that cuts it off)."""
+            if is_occupiable:
+                # Take the first reachable spot in center-first order
+                finder = PathFinder(maze.collision_maze, collision_block_id,
+                                    extra_blocked | people)
+                for tile in target_tiles:
+                    found = finder.find_path(self.scratch.curr_tile, tile)
+                    if found:
+                        return found
+                return []
             # Find path to nearest target tile
-            path, closest_tile = path_finder.find_path_to_nearest(
-                self.scratch.curr_tile, target_tiles
-            )
-            if not path and extra_blocked:
+            found, _ = PathFinder(maze.collision_maze, collision_block_id,
+                                  extra_blocked | people).find_path_to_nearest(
+                self.scratch.curr_tile, target_tiles)
+            if not found and extra_blocked:
                 # The object's tiles are floor and the only way in (the stairs
                 # from Isabella's flat land on the cafe counter): cross them.
-                path_finder = PathFinder(
-                    maze.collision_maze, collision_block_id, other_persona_tiles
-                )
-                path, closest_tile = path_finder.find_path_to_nearest(
-                    self.scratch.curr_tile, target_tiles
-                )
+                found, _ = PathFinder(maze.collision_maze, collision_block_id, people) \
+                    .find_path_to_nearest(self.scratch.curr_tile, target_tiles)
+            return found
+
+        # Other personas are blocked so we don't path through them ...
+        path = plan(other_persona_tiles)
+        if not path and other_persona_tiles:
+            # ... unless they cut the way off: run 2026-12-09, Yusuf stood on the one-tile
+            # corridor of the bakery and Hasan could not reach its toilet for 32 minutes.
+            # People pass each other there; only a spot someone stands on stays taken.
+            path = plan(other_persona_tiles & {tuple(t) for t in target_tiles})
 
         if not path and object_name:
             # Every spot next to the object is taken or cut off (Isabella stood

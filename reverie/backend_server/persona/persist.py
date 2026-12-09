@@ -28,7 +28,7 @@ STATE_KEYS = (
     # needs (persona/needs.py, persona.py)
     "needs_alerted", "last_meal", "last_meal_kind", "meals_eaten", "hunger_high_since",
     "hunger_relief", "relief_hold", "asleep_seen", "bed_sleep", "breakfast_asked",
-    "exhausted_at", "starving_told", "starving_woke", "done_today",
+    "exhausted_at", "starving_told", "starving_woke", "done_today", "needs_asked_at",
     # appointments, invitations, promises and what was said (persona.py, claude_structure.py)
     "appointments", "appointment_offers", "promises", "invites", "invited_by", "plan_lines",
     "orders", "said_bed", "said_done", "said_words", "told",
