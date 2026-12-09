@@ -7,8 +7,10 @@ default active registry is empty: nothing changes until a town's registry is set
 
 places.json: {town, sectors: {name: {private, shop, food, service: 'counter'|'table',
 prices: {meal, snack, drink, purchase}, aliases: [], travel: [], outdoor,
-holiday_open}},
+holiday_open, shared}},
 arenas: {'sector:arena': {bedroom, wc}}, objects: {bed, toilet}}
+
+shared: a building whose rooms are separate households (a dorm); household() keys it per room.
 """
 
 import json
@@ -44,6 +46,9 @@ class Registry:
 
     def is_shop(self, sector):
         return self._flag(sector, "shop")
+
+    def is_shared(self, sector):
+        return self._flag(sector, "shared")
 
     def is_outdoor(self, sector):
         return self._flag(sector, "outdoor")
@@ -106,3 +111,13 @@ def set_active(registry):
 
 def active():
     return _active
+
+
+def household(living_area):
+    """The household key of a living_area ("world:sector:arena" or a bare sector): its sector,
+    or "sector:arena" when the registry says the sector is shared (dorm rooms). '' when none."""
+    parts = str(living_area or "").split(":")
+    sector = parts[1] if len(parts) > 1 else parts[0]
+    if len(parts) > 2 and _active.is_shared(sector):
+        return f"{sector}:{parts[2]}"
+    return sector

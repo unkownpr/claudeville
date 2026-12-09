@@ -236,8 +236,8 @@ def mind_lines(scratch):
 
 # -- the town's step ------------------------------------------------------------------------
 def _household(scratch):
-    """The sector part of living_area ('' when none): residents of one home share it."""
-    return ":".join(str(getattr(scratch, "living_area", "") or "").split(":")[:2])
+    """The sector part of living_area ('' when none): residents of one home share it (a dorm room is its own)."""
+    return places.household(getattr(scratch, "living_area", ""))
 
 
 def _first(name):

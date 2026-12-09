@@ -320,6 +320,7 @@
     },
     "Öğrenci Yurdu": {
       "private": true,
+      "shared": true,
       "shop": false,
       "food": false,
       "service": null,

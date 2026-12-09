@@ -162,9 +162,8 @@ def _works_at(scratch, sector) -> bool:
 
 
 def _home(scratch) -> str:
-    """Folded sector of the resident's home ("Yılmazların evi" or "Çınarlı:Yılmazların evi:...")."""
-    parts = (getattr(scratch, "living_area", None) or "").split(":")
-    return fold(parts[1] if len(parts) > 1 else parts[0])
+    """Folded household of the resident's home ("Yılmazların evi" or "Çınarlı:Yılmazların evi:..."; a dorm room per room)."""
+    return fold(places.household(getattr(scratch, "living_area", None)))
 
 
 def visitor_customer(scratch):
