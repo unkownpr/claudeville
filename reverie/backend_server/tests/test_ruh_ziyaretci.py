@@ -199,6 +199,27 @@ class BodyTest(StrangerCase):
         self.assertTrue(self.do(type="leave")[0])
         self.assertIsNone(self.desk.visitor["tile"])
 
+    def test_a_walk_moves_the_body_at_once_without_a_step(self):
+        # 2026-12-09: the walk waited for the next sim step; the page's poll read the old tile
+        # back, so each arrow walked from the start again (one tile, then stuck)
+        self.do(type="enter")  # entering waits for the step: the sim places the body
+        start = tuple(self.desk.visitor["tile"])
+        goal = (self.here[0] - 1, self.here[1])  # open_tile: the row round A is walkable
+        self.assertTrue(self.desk.submit({"type": "walk", "x": goal[0], "y": goal[1]})[0])
+        self.assertEqual(tuple(self.desk.visitor["tile"]), goal)
+        self.assertEqual(self.desk.visitor["near"], ["A", "B"])
+        nxt = (goal[0] - 1, goal[1])
+        reply = self.desk.submit({"type": "walk", "x": nxt[0], "y": nxt[1]})
+        self.assertTrue(reply[0], reply[1])
+        self.assertEqual([tuple(t) for t in reply.extra["path"]], [goal, nxt])
+        self.assertEqual(self.desk.submit({"type": "say", "name": "A", "text": "Selam"})[1],
+                         "Yanındasın: yüz yüze söyledin.")
+        self.step()  # the queued walks change nothing more; A has seen the stranger
+        self.assertEqual(tuple(self.desk.visitor["tile"]), nxt)
+        self.assertNotEqual(start, nxt)
+        self.assertEqual([i["type"] for i in self.desk.feed_after(0)].count("walk"), 2)
+        self.assertTrue(self.a.scratch.sightings)
+
     def walk_next_to_a(self):
         self.do(type="enter")
         self.do(type="walk", x=self.here[0], y=self.here[1] - 1)
@@ -233,6 +254,25 @@ class BodyTest(StrangerCase):
         self.do(type="say", name="A", text="iki")  # body: waits until the message is answered
         self.assertEqual(self.a.scratch.player_inbox, [[visitor.VISITOR, "bir"]])
         self.assertEqual(self.desk.queued("say", "A"), 1)
+
+
+class EntryTest(unittest.TestCase):
+    def test_the_body_comes_in_where_a_way_leads_into_town(self):
+        # 2026-12-09: two tiles of Yusuf's room open onto the strip round cinarli's map; the
+        # strip joined "town" and the body came in at (0, 0), from where no click reached town
+        from types import SimpleNamespace
+        maze = Maze("cinarli")
+        strip = maze.region({(0, 0)})
+        for base in ("cinarli_n6", "cinarli_n8", "cinarli_n16"):
+            people = {}
+            for f in glob.glob(str(REPO / f"environment/frontend_server/storage/base/{base}/personas/*/bootstrap_memory/scratch.json")):
+                with open(f, encoding="utf-8") as fh:
+                    people[f] = SimpleNamespace(scratch=SimpleNamespace(**json.load(fh)))
+            self.assertTrue(people, base)
+            desk = SimpleNamespace(entry=None)
+            entry = outside._entry_tile(desk, SimpleNamespace(maze=maze, personas=people))
+            self.assertNotIn(entry, strip, base)
+            self.assertFalse((0, 0) in outside._town(SimpleNamespace(maze=maze, personas=people)), base)
 
 
 class NameTest(StrangerCase):
@@ -417,8 +457,52 @@ const texts = el => el.children.map(r => (r.children.length ? r.children.map(c =
 """
 
 
+# A held arrow key and two map clicks against a server that moves the body at once (as
+# outside._walk_check does): each step goes on from where the body is, none asks twice.
+HELD_TAIL = r"""
+const out = { posts: [], msgs: [] };
+sandbox.webStarted = true;
+let body = [3, 4];
+sandbox.fetch = async (url, opts) => {
+  if (opts && opts.method === "POST") {
+    const c = JSON.parse(opts.body);
+    if (c.type !== "walk") return { ok: true, status: 200, json: async () => ({ message: "" }) };
+    out.posts.push([c.x, c.y]);
+    if (c.x === body[0] && c.y === body[1])
+      return { ok: false, status: 400, json: async () => ({ message: "Zaten oradasın." }) };
+    const path = [body.slice()];
+    while (body[0] !== c.x) { body[0] += Math.sign(c.x - body[0]); path.push(body.slice()); }
+    while (body[1] !== c.y) { body[1] += Math.sign(c.y - body[1]); path.push(body.slice()); }
+    return { ok: true, status: 200, json: async () => ({ message: "Yürüyorsun.", path }) };
+  }
+  return { ok: true, status: 200, json: async () => Object.assign({}, feed,
+    { visitor: { money: 5, tile: body.slice(), near: body[0] >= 9 ? ["Ayşe Demir"] : [] } }) };
+};
+const tick = () => new Promise(r => setImmediate(r));
+const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
+const press = () => keys.forEach(f => f({ key: "ArrowRight", target: { tagName: "CANVAS" }, preventDefault() {} }));
+(async () => {
+  await tick();
+  sandbox.window.setUiMode("visit");
+  sandbox.poll && await sandbox.poll();
+  byId("body-toggle").handlers.click.forEach(f => f.call(byId("body-toggle"), {})); await settle();
+  for (let i = 0; i < 3; i++) {   // held: the key repeats faster than the server answers
+    press(); press(); press();
+    await settle();
+    await new Promise(r => setTimeout(r, 160));  // the next repeat after one tile's walk
+    out.msgs.push(byId("body-msg").textContent);
+  }
+  out.after_key = body.slice();
+  sandbox.window.worldClick(9, 4); await settle();
+  out.after_click = body.slice();
+  out.state = byId("body-state").textContent;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
 class PageScriptRunTest(unittest.TestCase):
-    def test_enter_walk_and_message(self):
+    def run_page(self, tail):
         node = shutil.which("node")
         if not node:
             self.skipTest("node yok")
@@ -429,11 +513,21 @@ class PageScriptRunTest(unittest.TestCase):
                                 "vm.runInNewContext(code, sandbox);")
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "page.html").write_text(render("outside_script.html"), encoding="utf-8")
-            (Path(tmp) / "driver.js").write_text(prefix + PAGE_TAIL, encoding="utf-8")
+            (Path(tmp) / "driver.js").write_text(prefix + tail, encoding="utf-8")
             done = subprocess.run([node, "driver.js", "page.html"], cwd=tmp, capture_output=True,
                                   text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
-        got = json.loads(done.stdout.strip().splitlines()[-1])
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    def test_a_held_arrow_steps_on_and_a_click_walks_all_the_way(self):
+        got = self.run_page(HELD_TAIL)
+        self.assertEqual(got["posts"][-4:], [[4, 4], [5, 4], [6, 4], [9, 4]])
+        self.assertEqual(got["msgs"], ["", "", ""])  # no "Zaten oradasın." from a repeat
+        self.assertEqual((got["after_key"], got["after_click"]), ([6, 4], [9, 4]))
+        self.assertIn("yanında: Ayşe", got["state"])
+
+    def test_enter_walk_and_message(self):
+        got = self.run_page(PAGE_TAIL)
         self.assertEqual(got["first_tab"], "Kasabaya gir")
         self.assertEqual(got["enter"], [{"type": "enter"}])
         self.assertTrue(got["took_click"])

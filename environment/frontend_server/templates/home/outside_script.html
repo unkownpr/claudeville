@@ -351,17 +351,24 @@
 	$("phone-text").addEventListener("keydown", function (e) {
 		if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("phone-send").click(); }
 	});
-	// Ok tuşları: one tile in the Ziyaretçi mode (the server keeps the body off walls)
+	// Ok tuşları: one tile in the Ziyaretçi mode (the server keeps the body off walls). A held
+	// key repeats; a repeat while the last step is still asked, or sooner than STEP_MS after it
+	// (main_script draws one tile in 140 ms), is dropped: tile by tile, never from a stale tile
 	const ARROWS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+	const STEP_MS = 140;
+	let arrowBusy = false, arrowAt = 0;
 	if (document.addEventListener) {
-		document.addEventListener("keydown", function (e) {
+		document.addEventListener("keydown", async function (e) {
 			const step = ARROWS[e.key];
 			if (!step || !bodyTile || uiMode !== "visit") return;
 			const t = e.target || {};
 			if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return;
 			if (t.closest && t.closest("#card-tabs")) return;  // the tab row uses the arrows itself
 			e.preventDefault();
-			walkTo(bodyTile[0] + step[0], bodyTile[1] + step[1]);
+			if (arrowBusy || Date.now() - arrowAt < STEP_MS) return;
+			arrowBusy = true;
+			arrowAt = Date.now();
+			try { await walkTo(bodyTile[0] + step[0], bodyTile[1] + step[1]); } finally { arrowBusy = false; }
 		});
 	}
 	// ---- end body and phone

@@ -583,20 +583,29 @@ class Maze:
         return bool(left)
 
     def region(self, seeds):
-        """The walkable tiles joined to any of the seeds (4-neighbour, as PathFinder walks).
+        """The walkable tiles joined to most of the seeds (4-neighbour, as PathFinder walks):
+        a seed cut off from the rest does not pull its part in. cinarli's map leaves two tiles
+        of Yusuf's room open to the 7507-tile strip round the map; joined in, the strip became
+        "town" and the owner's body came in at (0, 0) with no way into town (2026-12-09).
         Kept until a wall goes up or comes down (set_block, set_break)."""
         seeds = frozenset(tuple(t) for t in seeds if self.walkable(tuple(t)))
         cached = self.__dict__.get("_region")
         if cached and cached[0] == seeds:
             return cached[1]
-        seen, queue = set(seeds), deque(seeds)
-        while queue:
-            x, y = queue.popleft()
-            for step in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                if step not in seen and self.walkable(step):
-                    seen.add(step)
-                    queue.append(step)
-        self._region = (seeds, frozenset(seen))
+        best, left = (), set(seeds)
+        while left:
+            start = left.pop()
+            seen, queue = {start}, deque([start])
+            while queue:
+                x, y = queue.popleft()
+                for step in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                    if step not in seen and self.walkable(step):
+                        seen.add(step)
+                        queue.append(step)
+            left -= seen
+            if (len(seeds & seen), len(seen)) > (len(seeds & set(best)), len(best)):
+                best = seen
+        self._region = (seeds, frozenset(best))
         return self._region[1]
 
     def place_address(self, tile):

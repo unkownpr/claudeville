@@ -1326,20 +1326,21 @@ def _walk_path(desk, reverie, cmd):
 
 
 def _walk_check(desk, cmd):
+    """The body is the owner's, not the sim's: it moves at once (under the desk lock), so the
+    next arrow or click walks on from the new tile even while the sim is paused or mid-step.
+    Who sees it waits for the step (_walk_apply)."""
     path, problem = _walk_path(desk, desk.reverie, cmd)
     if problem:
         return Reply(False, problem)
+    desk.visitor["tile"] = path[-1]
+    desk.visitor["near"] = _near(desk.reverie, desk)
+    desk.feed_add({"type": "walk", "x": path[-1][0], "y": path[-1][1]})
     reply = Reply(True, "Yürüyorsun.")
     reply.extra = {"path": path}
     return reply
 
 
 def _walk_apply(desk, reverie, cmd):
-    path, problem = _walk_path(desk, reverie, cmd)
-    if problem:  # the town changed since the check: not walked
-        return
-    desk.visitor["tile"] = path[-1]
-    desk.feed_add({"type": "walk", "x": path[-1][0], "y": path[-1][1]})
     _notice_visitor(desk, reverie, reverie.curr_time)
 
 
