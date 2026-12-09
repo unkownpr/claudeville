@@ -1787,14 +1787,19 @@ def build_step_prompt(
 
     # Format accessible locations
     location_lines = []
-    for sector, arenas in accessible_locations.items():
-        arena_list = []
-        for arena, objects in arenas.items():
-            obj_str = ", ".join(objects) if objects else "no objects"
-            arena_list.append(f"{arena} ({obj_str})")
-        location_lines.append(f"  {sector}:")
-        for arena_line in arena_list:
-            location_lines.append(f"    - {arena_line}")
+    if _is_local(persona.name):
+        # One line per place, a room without objects by its bare name (kisa: the indented
+        # list was a fifth of a local step prompt; same names, same order)
+        location_lines = [f"{sector}: " + "; ".join(
+            f"{arena} ({', '.join(objects)})" if objects else arena
+            for arena, objects in arenas.items())
+            for sector, arenas in accessible_locations.items()]
+    else:
+        for sector, arenas in accessible_locations.items():
+            location_lines.append(f"  {sector}:")
+            for arena, objects in arenas.items():
+                obj_str = ", ".join(objects) if objects else "no objects"
+                location_lines.append(f"    - {arena} ({obj_str})")
     location_str = "\n".join(location_lines) if location_lines else "(none available)"
     # Over the compaction limit a compaction waits for the scene: the session already
     # holds the static rules and the same place list, and each step prompt eats the
@@ -2007,6 +2012,10 @@ You're working but there are NO CUSTOMERS or people around right now.
 - Consider: organizing, cleaning, taking a break, reading, an errand or a short walk{_errand_text(persona)}
 - {_town_name() or 'Smallville'} is small: the people you know are all there is. Don't go looking for
   made-up regulars or customers who aren't there."""
+    elif nearby_personas and _is_local(persona.name):  # kisa: the step rules carry the rest
+        decision_guidance = """
+=== DECISION ===
+Someone is nearby: carry on, talk to them ("social") or change what you do."""
     elif nearby_personas:
         decision_guidance = """
 === DECISION ===
@@ -2253,6 +2262,23 @@ def _talk_names(persona, nearby_personas) -> list[str]:
     """Who a step may name as a talk target: the people here, then the known ones far away."""
     here = [p[0] for p in nearby_personas or []]
     return here + _known_far(persona, here)
+
+
+def _stay_here(response_text: str, address: str | None) -> str:
+    """A local step answer whose new action has no "location" stays at the current address
+    (world:sector:arena:object). kisa: in a 16-resident run 64% of new actions kept the room and
+    the object, and the address was a fifth of the answer. Anything else comes back unchanged."""
+    parts = str(address or "").split(":")
+    try:
+        data = json.loads(response_text)
+    except (TypeError, ValueError):
+        return response_text
+    action = data.get("action") if isinstance(data, dict) else None
+    if not isinstance(action, dict) or "location" in action or len(parts) < 3 or not parts[1]:
+        return response_text
+    action["location"] = {"sector": parts[1], "arena": parts[2],
+                          "object": parts[3] if len(parts) > 3 else ""}
+    return json.dumps(data, ensure_ascii=False)
 
 
 def _relation_lines(persona, names) -> list[str]:
@@ -3711,6 +3737,8 @@ Write this as your internal thoughts, not a list, in at most 300 words."""
             _sight_commit(self.persona)  # the section reached the model: now it is taken in
         else:
             _sight_failed(self.persona)
+        if extra and response_text:
+            response_text = _stay_here(response_text, self.persona.scratch.act_address)
         result = parse_step_response(
             response_text,
             self.persona_name,

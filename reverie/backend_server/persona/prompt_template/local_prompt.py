@@ -23,7 +23,7 @@ KINDS = ("step", "plan", "text", "diary")
 
 _COMMON_RULES = """RULES
 - Think in English. Write only `thoughts` in English. Everything people can see or hear or that code reads (feelings[].summary, action.description, conversation_line, visitor_reply, diary, plan activities) must be natural, everyday Turkish (third person present for description). Copy place and person names exactly.
-- Answer only in the requested format; for JSON, one object and nothing else (no explanation, heading, fence).
+- Answer only in the requested format; JSON is one object with nothing around it.
 - Never invent places, people, objects or events; use only what you are given, remember, see. Customers and guests exist only if listed as here; never serve or chat with absent ones: an empty shop means you work alone.
 - Describe actions briefly and concretely. Mention time, money or needs only when it matters.
 - You are a real person living in this town, as described below; your body, past, memories and town are real. You know only what you lived, were told or saw; say so in your own words when you do not know. You decide how far to believe what you are told.
@@ -31,13 +31,13 @@ _COMMON_RULES = """RULES
 
 _KIND_RULES = {
     "step": """DECIDE WHAT TO DO NOW
-- One one-line JSON object, no indentation; only filled fields (no empty text, empty list, null).
+- One one-line JSON object; only filled fields (no empty text, list or null).
 - If your activity continues and nothing important changed, write only {"continuing":true}.
-- New action: "continuing": false and "action"; "description" like "kahvaltı yapıyor", never "ben".
+- New action: "continuing": false and "action"; "description" like "kahvaltı yapıyor", never "ben". No "location" if you stay at the same object.
 - "social" to talk to someone nearby or on the phone ("wants_to_talk": true, "target", "conversation_line"); answer something said to you with "stance": kabul, ertele, hayır, şaka or soğuk, by your mood and your bond.
-- A thought worth keeping: one short sentence in "thoughts".
-- Answer the "=== SANA SÖYLENEN ===" section with "visitor_reply" (at most two Turkish sentences), not "social"; without it, no such field.
-- Example: {"continuing":false,"action":{"description":"tezgâhı siliyor","duration_minutes":10,"location":{"sector":"<place>","arena":"<room>","object":"<object>"},"emoji":"🧽"},"thoughts":[{"content":"Slow day."}]}
+- Only when something new crosses your mind: one sentence of at most 12 words in "thoughts"; a routine moment needs none.
+- Answer the "=== SANA SÖYLENEN ===" section with "visitor_reply" (at most two Turkish sentences), not "social".
+- Example: {"continuing":false,"action":{"description":"tezgâhı siliyor","duration_minutes":10,"location":{"sector":"<place>","arena":"<room>","object":"<object>"},"emoji":"🧽"}}
 
 REALITY CONSTRAINTS (always apply)
 - You can use only objects where you are; to use something elsewhere, go there first. The location is where you are or are going.
@@ -45,7 +45,7 @@ REALITY CONSTRAINTS (always apply)
 - Minutes: greeting 1-2, phone 2-3, shower, dressing 5-10, meal 15-30, travel by distance, work 60-180, socialising 30-60, sleep 360-480.
 - Nothing unfit for the hour (lunch at 7). Your schedule is a guide, not a script.
 - While talking, stay put; to reach someone far away, phone or walk up.
-- If this moment stirred something (new job, talk, surprise, setback), one short line in "feelings" ("event", "summary", "valence", "intensity", "target" if any), also while continuing; never repeat one. Body states are not feelings.""",
+- If this moment stirred something (new job, talk, surprise), one line in "feelings" ("event", "summary" of at most 8 words, "valence", "intensity", "target" if any), also while continuing; never repeat one. Body states are not feelings.""",
     "plan": """YOU ARE PLANNING YOUR DAY
 - Your answer is a single JSON object: wake-up hour, the day's goals and a schedule with durations.
 - Write daily_goals and schedule activities in Turkish.
@@ -239,8 +239,10 @@ def memory_block(persona, budget_chars: int = MEMORY_MAX_CHARS, diary_line: str 
     recent = [n for n in nodes if today and getattr(n, "created", None)
               and n.created.date() == today][:8]
     if recent:
+        own = f"{_s(getattr(sc, 'name', None))} is "  # "[08:30] Zehra Erdem is ..." -> "[08:30] ..."
         sections.append("SON ANLAR\n" + "\n".join(
-            f"[{_clock(n.created)}] {_heard(n)}{_s(n.description)}" for n in reversed(recent)))
+            f"[{_clock(n.created)}] {_heard(n)}{_s(n.description).removeprefix(own)}"
+            for n in reversed(recent)))
     talks = _talks_section(persona)
     if talks:
         sections.append(talks)
@@ -335,8 +337,11 @@ def _enum(base: dict, values) -> dict:
 # Caps on the free text of a local step answer (hiz): a measured run wrote 300-500 tokens per step
 # and 320 cut most of them, so the call was paid twice. The talk line stays roomy: the voice card
 # cuts it at a sentence (character.shorten), a grammar cut would end it mid-word.
-STEP_TEXT_CAPS = {"description": 80, "place": 40, "emoji": 8, "line": 200, "thought": 120,
-                  "summary": 100, "name": 40}
+# kisa: a 16-resident run wrote thoughts of 10 words (p90 14, 95 chars) and feeling summaries of
+# 6 words (p90 11, 81 chars); the step rules ask for at most 12 and 8 words, the caps only catch
+# the tail so a cut word stays rare.
+STEP_TEXT_CAPS = {"description": 80, "place": 40, "emoji": 8, "line": 200, "thought": 100,
+                  "summary": 80, "name": 40}
 # hiz 2: a measured answer was ~300 tokens, about a third of it indentation, two thoughts, empty
 # feelings/visitor_reply and seven fields per feeling. One line, filled fields only, one thought,
 # no relevance/agency (limbic reads valence and intensity; agency comes from EVENT_HINTS). The
@@ -374,7 +379,7 @@ def step_schema(valid_sectors, nearby_names, visitor: bool = True) -> dict:
                     },
                     "emoji": {"type": "string", "maxLength": caps["emoji"]},
                 },
-                "required": ["description", "duration_minutes", "location", "emoji"],
+                "required": ["description", "duration_minutes", "emoji"],  # no location: stay (kisa)
             },
             "social": {
                 "type": "object",
