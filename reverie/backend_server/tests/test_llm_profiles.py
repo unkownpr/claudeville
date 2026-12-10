@@ -327,7 +327,8 @@ class RemoteFaultTest(ProviderBase):
             with self.subTest(status=status):
                 cs.llm_reset()
                 self.fail(status)
-                self.assertEqual(self.client.last_error, "api")
+                # 502/503: a gateway saying the server is gone (transport), still a stop
+                self.assertEqual(self.client.last_error, "transport" if status in (502, 503) else "api")
                 self.assertEqual(cs._stats["streak"], 1)
 
     def test_rate_limit_is_load_not_an_outage(self):

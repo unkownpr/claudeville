@@ -109,6 +109,8 @@ def chat(
         blob = json.dumps(data, ensure_ascii=False).lower()
         if status == 400 and any(h in blob for h in _CONTEXT_HINTS):
             return Reply("", None, None, "context")
+        if status in (502, 503, 504, 530):  # a proxy/tunnel in front: the server is gone
+            return Reply("", None, None, "transport")
         return Reply("", None, None, "api", transient=status in (429, 529))
     try:
         choice = data["choices"][0]

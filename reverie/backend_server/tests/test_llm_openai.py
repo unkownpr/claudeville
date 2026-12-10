@@ -79,6 +79,12 @@ class ChatTest(unittest.TestCase):
         r = chat(lambda *a: (500, {"error": "boom"}))
         self.assertEqual(r.error, "api")
 
+    def test_gateway_codes_are_transport(self):
+        # A proxy or tunnel in front of the server answers these when the server is gone
+        # (2026-12-10: a dead Colab tunnel gave 530/502 and the outage was never noticed)
+        for code in (502, 503, 504, 530):
+            self.assertEqual(chat(lambda *a, c=code: (c, {"error": "gone"})).error, "transport", code)
+
     def test_urlerror_transport(self):
         def boom(*a):
             raise urllib.error.URLError("connection refused")
