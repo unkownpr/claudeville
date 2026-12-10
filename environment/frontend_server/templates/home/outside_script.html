@@ -709,7 +709,9 @@
 	}
 	// ---- end diary
 
-	$("outside-action").addEventListener("change", function () { updateFields(); poll(); });
+	// Another form starts at its list's first entry, so Sipariş's shop does not become the place of
+	// the next Olay (2026-12-09: every event went to the last order's shop)
+	$("outside-action").addEventListener("change", function () { $("outside-place").value = ""; updateFields(); poll(); });
 
 	// Olay tab: Herkese duyur | Yalnız seçtiklerim görsün
 	for (const b of document.querySelectorAll("#show-mode [data-show-mode]")) {

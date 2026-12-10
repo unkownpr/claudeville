@@ -98,6 +98,12 @@ async function frames(sb, n, ms = 16) {
   await frames(sb, 60);
   out.empty = { tempo: sb.tempo, thinkingShown: !sb.note.hidden, requests: sb.requests.length };
 
+  // not started (before Başlat, after Durdur): no model is awaited, so no slow walk and no "model bekleniyor"
+  sb = page(0);
+  sb.webStarted = false; sb.simulationActive = false;
+  await frames(sb, 60);
+  out.idle = { tempo: sb.tempo, noteShown: !sb.tempoNote.hidden, note: sb.tempoNote.textContent };
+
   // full buffer: the live count from /movements keeps the tempo up to TEMPO_MAX
   sb = page(40);
   sb.queuedMovements = 0;  // the last /simulate reply is old: the batch went on since
@@ -182,6 +188,12 @@ class PlayerScriptRunTest(unittest.TestCase):
         self.assertLess(e["tempo"], 1.0)
         self.assertTrue(e["thinkingShown"])
         self.assertGreater(e["requests"], 0)
+
+    def test_before_the_start_the_bar_says_no_model_wait(self):
+        # 2026-12-09: the page opened with "5x → 1,6x · model bekleniyor" before Başlat was pressed
+        i = self.got["idle"]
+        self.assertEqual(i["tempo"], 1)
+        self.assertFalse(i["noteShown"], i["note"])
 
     def test_a_full_buffer_plays_at_the_top_tempo_with_a_live_count(self):
         f = self.got["full"]

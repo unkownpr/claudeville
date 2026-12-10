@@ -2977,8 +2977,9 @@
 
 	  // Walk; time left over when a step ends carries into the next one
 	  let ms = Math.min(elapsed, 250);  // a backgrounded tab returns a huge gap
-	  // Skipping runs at full speed: the tempo would slow it while the buffer is short
-	  tempo = isSkipping ? 1 : easeTempo(tempo, movementQueue.length + queuedMovements, ms,
+	  // Skipping runs at full speed: the tempo would slow it while the buffer is short.
+	  // Not started (before Başlat, after Durdur): no model is awaited, so no slow walk or "model bekleniyor"
+	  tempo = isSkipping || !webStarted || !simulationActive ? 1 : easeTempo(tempo, movementQueue.length + queuedMovements, ms,
 	                                     lagPressure(modelWait));
 	  showSpeed();
 	  tickBubbles(ms);
@@ -3325,7 +3326,7 @@
 
 		// Update current sim info
 		document.getElementById('menu-sim-info').textContent =
-			`${sim_code} - Step ${displayedStep}`;
+			`${sim_code} · Adım ${displayedStep}`;
 
 		// Load saves list
 		loadSavesList();
@@ -3334,6 +3335,12 @@
 	function closeMenu() {
 		const menu = document.getElementById('menu-overlay');
 		menu.classList.add('hidden');
+	}
+
+	// A save's lines in the menu, in Turkish: "Adım 188 · 6 sakin", "07 Ara 05:31"
+	function saveLines(save) {
+		const n = Array.isArray(save.personas) ? save.personas.length : 0;
+		return [`Adım ${save.step} · ${n} sakin`, formatTimeTr(save.curr_time)];
 	}
 
 	async function loadSavesList() {
@@ -3358,9 +3365,10 @@
 					item.setAttribute('data-sim-code', save.sim_code);
 					const info = div();
 					info.appendChild(div('save-name', save.sim_code));
-					info.appendChild(div('save-info', `Step ${save.step} - ${save.personas.length} personas`));
+					const [line, time] = saveLines(save);
+					info.appendChild(div('save-info', line));
 					item.appendChild(info);
-					item.appendChild(div('save-info', save.curr_time));
+					item.appendChild(div('save-info', time));
 					item.addEventListener('click', function() {
 						const saveCode = this.getAttribute('data-sim-code');
 						if (saveCode !== sim_code) {

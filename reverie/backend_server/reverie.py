@@ -1158,7 +1158,8 @@ class ReverieServer:
                     "events": desk.public_events(),
                     "world": desk.public_world(),
                     "places": sorted(sectors),
-                    "shops": sorted(n for n, v in sectors.items() if v.get("shop")),
+                    # only a shop with someone to pay in this run takes an order (else "sahibi yok")
+                    "shops": sorted(n for n, v in sectors.items() if v.get("shop") and outside.till_owner(n)),
                     "stats": claude_structure.llm_stats(),
                 }
             )

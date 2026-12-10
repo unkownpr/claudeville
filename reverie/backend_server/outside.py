@@ -241,7 +241,7 @@ def _price(place, item):
     return money.PRICES[item] if price is None else price
 
 
-def _till_owner(place):
+def till_owner(place):
     """Who is paid at this place: the counter's till owner, else the resident who owns it."""
     for table in (money.TILLS, money.OWNERS):
         owner = next((o for n, o in table.items() if fold(n) == fold(place)), None)
@@ -254,7 +254,7 @@ def _order_check(desk, cmd):
     place, item = _sector(cmd.get("place")), cmd.get("item")
     if place is None:
         return Reply(False, "Orada sipariş verilemez.")
-    if _till_owner(place) is None:
+    if till_owner(place) is None:
         return Reply(False, "Bu mekânın sahibi yok; sipariş verilemez.")
     if item not in ITEMS:
         return Reply(False, "Sipariş türü yemek, atıştırmalık, içecek ya da alışveriş olmalı.")
@@ -276,7 +276,7 @@ def _order_apply(desk, reverie, cmd):
     if price > desk.visitor["money"]:
         return
     desk.visitor["money"] -= price
-    owner = _till_owner(place)
+    owner = till_owner(place)
     if owner:
         money._pending_income.setdefault(owner, []).append((desk.visitor["name"], price, place))
         boss = reverie.personas.get(owner)
@@ -351,10 +351,11 @@ def _cancel_check(desk, cmd):
 
 
 def _cancel_apply(desk, reverie, cmd):
-    kept = [e for e in desk.events if e["id"] != cmd["id"]]
-    if len(kept) != len(desk.events):
-        desk.events[:] = kept
-        desk.feed_add({"type": "event_cancel", "id": cmd["id"]})
+    gone = next((e for e in desk.events if e["id"] == cmd["id"]), None)
+    if gone is not None:
+        desk.events[:] = [e for e in desk.events if e is not gone]
+        # the feed names the event, not its number ("Olay iptal edildi: #1")
+        desk.feed_add({"type": "event_cancel", "id": cmd["id"], "text": gone.get("text", "")})
 
 
 def _news_line(event):
