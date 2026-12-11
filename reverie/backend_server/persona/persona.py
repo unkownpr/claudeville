@@ -60,6 +60,11 @@ OWNER_LOOKS_UP = datetime.timedelta(minutes=10)
 ARRIVAL_ECHO = datetime.timedelta(minutes=2)
 # A talk is held this close: the one who starts it walks up next to the other.
 WALK_UP_RANGE = 2
+# Danger (outside.py, a "tehlike" event): out of the building to open ground, no model call
+FLEE_MIN = 10        # minutes the run is the action; the model is asked again after it
+FLEE_CLEAR = 2       # open ground is this many tiles clear of any building tile
+FLEE_SEARCH = 8000   # tiles looked at for a way out
+FLEE_TEXT = "tehlikeden kaçıp binadan dışarı, açık alana koşuyor"
 # A planned path that has not moved for this many steps (10 s each) is planned again,
 # or dropped: run 16, Maria stood 17:00-17:21 on [76,26] under a path nobody walked
 PATH_STUCK_STEPS = 3
@@ -744,6 +749,29 @@ def _looks_for(name, description):
         rf"{n}y?[ae]\b{words}{_TO_VERB}",  # dative: "Klaus'a uğrayıp"
         rf"{n}n?[ıiuü]n\s+(odasına|kapısın[aı]|yanına|masasına)",  # "Klaus'un odasına"
         rf"{n}y?[ıiuü]\b{words}{_SEEK_VERB}"))  # accusative: "Maria'yı arıyor"
+
+
+# "Yusuf'a paraları toplamasını söylüyor", "Yusuf'u çağırıyor", "Zehra'yla konuşuyor": the
+# name takes the dative, accusative or "with" case (or stands before "ile") and the clause's
+# own verb is a face-to-face one. Not the genitive ("Hasan'ın fırını"), not a thought or a
+# wait ("Yusuf'u bekliyor", "Zehra'yı düşünüyor"), not "Yusuf'a el sallıyor", and not a
+# clause that moves on ("Yusuf'a el sallayıp kendi masasına oturuyor").
+_ADDRESS_CASE = r"(['’](y?[ae]|y?[ıiuü]|y?l[ae])|\s+ile)\b"
+_CONVERB = re.compile(r"\b\w*(ıp|ip|up|üp|arak|erek)\b", re.I)
+# The verb is last in a Turkish clause; matched by its stem
+_FACE_VERB = re.compile(
+    r"(\b(söyl|sor|sesl|çağır|göster|ver|uzat|konuş|anlat|öğret|tut|otur|bildir|danış|"
+    r"selamla|karşıla)\w*|\b(yardım|teslim)\s+ed\w*)$", re.I)
+
+
+def _addressed(name, description):
+    """Does the action say or do something face to face to `name` (first name enough) by a
+    case on the name?"""
+    found = re.search(rf"\b{re.escape(name.split()[0])}{_ADDRESS_CASE}", description or "", re.I)
+    if not found:
+        return False
+    rest = re.split(r"[,;.]", description[found.end():], maxsplit=1)[0].strip()
+    return not _CONVERB.search(rest) and bool(_FACE_VERB.search(rest))
 
 
 def _seen_activity(nearby_personas):
@@ -1675,8 +1703,8 @@ class Persona:
         On the way, the activity at the destination was published: Klaus
         walked the street labelled "kütüphanedeki masada okuyor" for 31 steps.
         """
-        if len(result) != 3:
-            return result
+        if len(result) != 3 or getattr(self, "_fleeing", None):
+            return result  # (a run out of danger keeps its own words)
         next_tile, emoji, description = result
         moving = bool(self.scratch.planned_path) or (
             next_tile is not None and tuple(next_tile) != tuple(curr_tile))
@@ -1734,7 +1762,12 @@ class Persona:
 
         # Never skip on new day - need fresh planning
         if new_day:
+            self._fleeing = None  # a new day's plan is asked first
             return None
+
+        run = self._flee_step()  # danger: the run out of the building is not interrupted
+        if run:
+            return run
 
         # A body need just turned critical - let the LLM react to it
         needs.update(self.scratch)
@@ -2669,6 +2702,71 @@ class Persona:
         if maze is None or other is None or not other.scratch.curr_tile:
             return True  # nothing to compare with
         return self._room(maze, self.scratch.curr_tile) == self._room(maze, other.scratch.curr_tile)
+
+    def flee_path(self, maze, avoid=()):
+        """The way out of the building to the nearest open ground (a street or an open-air
+        sector, clear of every building by FLEE_CLEAR tiles, not in `avoid`) as a list of
+        tiles from here, or None when there is none."""
+        s = self.scratch
+        start = tuple(s.curr_tile) if s.curr_tile else None
+        if start is None or not hasattr(maze, "access_tile") or not hasattr(maze, "walkable"):
+            return None
+        registry = town_places.active()
+
+        def indoors(tile):
+            try:
+                sector = maze.access_tile(tile)["sector"]
+            except (IndexError, KeyError, TypeError):
+                return False
+            return bool(sector) and not registry.is_outdoor(sector)
+
+        def open_ground(tile):
+            r = FLEE_CLEAR
+            return tile not in avoid and not any(
+                indoors((tile[0] + dx, tile[1] + dy))
+                for dx in range(-r, r + 1) for dy in range(-r, r + 1)
+                if maze.walkable((tile[0] + dx, tile[1] + dy)))
+
+        came, queue = {start: None}, [start]
+        for tile in queue:
+            if tile != start and open_ground(tile):
+                path = []
+                while tile is not None:
+                    path.append(tile)
+                    tile = came[tile]
+                path.reverse()
+                return path
+            if len(queue) > FLEE_SEARCH:
+                break
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nxt = (tile[0] + dx, tile[1] + dy)
+                if nxt not in came and maze.walkable(nxt):
+                    came[nxt] = tile
+                    queue.append(nxt)
+        return None
+
+    def start_flee(self, maze, path):
+        """Run the way flee_path found: the current action for FLEE_MIN minutes, no model call."""
+        s = self.scratch
+        try:
+            address = maze.place_address(path[-1])
+        except (IndexError, KeyError, TypeError, AttributeError):
+            address = s.act_address or ""
+        s.add_new_action(address, FLEE_MIN, FLEE_TEXT, "🏃", (self.name, "is", "fleeing"),
+                         None, None, None, None, None, None, (None, None, None))
+        s.planned_path, s.act_path_set = [tuple(t) for t in path[1:]], True
+        self._walking_up = self._approaching = None
+        self._fleeing = s.curr_time + datetime.timedelta(minutes=FLEE_MIN)
+
+    def _flee_step(self):
+        """The next tile of the run out (no model call), or None when it is over."""
+        until = getattr(self, "_fleeing", None)
+        s = self.scratch
+        if until and s.curr_time < until and s.planned_path and s.act_path_set:
+            tile, s.planned_path = s.planned_path[0], s.planned_path[1:]
+            return (tile, s.act_pronunciatio or "🏃", f"{s.act_description} @ {s.act_address}")
+        self._fleeing = None
+        return None
 
     def _far_from(self, name, personas) -> bool:
         """More than WALK_UP_RANGE tiles from someone (and they are not coming over)."""
@@ -4528,6 +4626,12 @@ class Persona:
             if (name in (personas or {}) and _goes_to(name, description)
                     and self._far_from(name, personas)):
                 return self._may_approach(name)
+        # "Yusuf'a paraları toplamasını söylüyor": said to someone in sight across the room, so
+        # the walk to them comes first (no model call; the page showed it said from afar)
+        for name, *_ in nearby_personas or []:
+            if (name in (personas or {}) and not PHONE_RE.search(description)
+                    and _addressed(name, description) and self._far_from(name, personas)):
+                return self._may_approach(name, personas)
         # Someone our plan has an unasked slot with, in the building out of sight: "Klaus'un
         # odasına gidip oyun gecesini soruyor" (run 14: Maria never crossed the corridor)
         here = [n for n in getattr(self, "_in_building", None) or [] if n in (personas or {})]

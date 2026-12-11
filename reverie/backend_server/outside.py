@@ -39,6 +39,7 @@ WORLD_MAX = 200  # the owner's walls and things on the map together
 PROP_MAX = 60  # characters of a thing's name
 WEATHER_NEWS_MIN = 120  # sim minutes a weather change stays town news
 NOTICE_R = 5  # tiles: a resident this near a new wall or thing notices it (once)
+EVAC_NEAR = 12  # tiles: a "tehlike" event at a place sends the buildings this near out too
 ITEMS = {"meal": "yemek", "snack": "atıştırmalık", "drink": "içecek", "purchase": "alışveriş"}
 
 
@@ -474,6 +475,39 @@ def _arrivals(reverie, events, now):
                 reach[name] = (min(got[0], now), True, None)
 
 
+def _near_danger(reverie, event, persona):
+    """Is the resident in the sector of a danger event or in a building near it (EVAC_NEAR
+    tiles)? An event without a place is the whole town's."""
+    if not event.get("place"):
+        return True
+    if fold(_sector_now(reverie, persona) or "") == fold(event["place"]):
+        return True
+    tile = (getattr(reverie, "personas_tile", None) or {}).get(persona.name)
+    tiles = _place_tiles(reverie, event["place"])
+    return bool(tile and tiles and min(_chebyshev(tile, t) for t in tiles) <= EVAC_NEAR)
+
+
+def _flee(reverie, event, persona):
+    """A "tehlike" event (an earthquake): the residents in or near its place who are inside a
+    building run out to open ground at once, without a model call (persona.flee_path).
+    They ask the model again when the run is over, with the event in their news."""
+    if event.get("kind") != "tehlike" or event.get("outdoor") or event.get("about"):
+        return
+    maze = getattr(reverie, "maze", None)
+    tile = (getattr(reverie, "personas_tile", None) or {}).get(persona.name)
+    if tile is None or not hasattr(maze, "walkable") or _outdoors_now(reverie, persona) \
+            or not _near_danger(reverie, event, persona):
+        return
+    s = persona.scratch
+    s.curr_tile = tuple(tile)
+    place = event.get("place")
+    avoid = _place_tiles(reverie, place) if place and places.active().is_outdoor(place) else ()
+    path = persona.flee_path(maze, set(avoid))
+    if path:  # no way out: the talk and the day go on
+        _leave_talk(reverie, persona, "danger: you ran out")
+        persona.start_flee(maze, path)
+
+
 def _refresh_news(desk, reverie):
     """Every step start: each resident's town_news is the open events (derived), and an
     event that has just started wakes each awake, idle resident once. An event at a place
@@ -519,12 +553,14 @@ def _refresh_news(desk, reverie):
         for e in starting:
             if awake:
                 _seed_news(persona, e, False)
+            _flee(reverie, e, persona)
         for e in spreading:
             reach = e["reach"].get(persona.name)
             if reach and reach[0] <= now and persona.name not in e["woke"]:
                 e["woke"].add(persona.name)
                 if awake:
                     _seed_news(persona, e, reach[1])
+                _flee(reverie, e, persona)
                 if free:
                     s.town_due = reach[0] + datetime.timedelta(
                         minutes=_due_minutes(persona.name) % 3)
@@ -1159,6 +1195,23 @@ def _feed_place(maze, tile):
         if sector else {}
 
 
+def _leave_talk(reverie, persona, why):
+    """The resident's talk is over and an answer the model owes them is dropped (it was asked
+    for the old situation)."""
+    s, name = persona.scratch, persona.name
+    if getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None):
+        group = reverie.active_conversations.get(getattr(s, "conversation_group_id", None) or "")
+        reverie._end_and_store_conversation(persona, why)
+        persona.end_talk_action()
+        s.conversation_group_id = None
+        if group:
+            group.remove_participant(name)
+            group.said_goodbye.add(name)
+    drop = getattr(reverie, "_drop_call_of", None)
+    if drop:
+        drop(name)
+
+
 def _move_apply(desk, reverie, cmd):
     """The resident is on the new tile now: a talk they were in is over, a sleeper is awake, the
     walk they planned is gone, and they (and those near) take it in once as a sighting (the
@@ -1169,17 +1222,7 @@ def _move_apply(desk, reverie, cmd):
     persona, maze = reverie.personas[name], reverie.maze
     s = persona.scratch
     old = tuple(reverie.personas_tile[name])
-    if getattr(s, "chatting_with", None) or getattr(s, "conversation_group_id", None):
-        group = reverie.active_conversations.get(getattr(s, "conversation_group_id", None) or "")
-        reverie._end_and_store_conversation(persona, "you were carried off")
-        persona.end_talk_action()
-        s.conversation_group_id = None
-        if group:
-            group.remove_participant(name)
-            group.said_goodbye.add(name)
-    drop = getattr(reverie, "_drop_call_of", None)
-    if drop:  # an answer asked on the old tile is not applied on the new one
-        drop(name)
+    _leave_talk(reverie, persona, "you were carried off")
     maze.remove_subject_events_from_tile(name, old)
     reverie.personas_tile[name] = tile
     s.curr_tile = tile
