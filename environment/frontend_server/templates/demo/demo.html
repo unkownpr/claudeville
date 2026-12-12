@@ -107,7 +107,7 @@
 
 
 {% block js_content %}
-<script src='https://cdn.jsdelivr.net/npm/phaser@3.55.2/dist/phaser.js'></script>
+<script src='{% static 'js/phaser-3.55.2.min.js' %}'></script>
 {% include 'demo/main_script.html' %}
 <script>
 	{% for p in persona_names %}
