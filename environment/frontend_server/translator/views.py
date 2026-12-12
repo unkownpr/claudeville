@@ -36,17 +36,16 @@ def _locked_reply():
     )
 
 
-def _started_post(request, path, payload=None, timeout=5):
-    """POST to the backend for a visitor who started the sim, with its start_id."""
+def _started_post(request, path, payload=None, timeout=5, method="POST"):
+    """POST (or GET) to the backend for a visitor who started the sim, with its start_id."""
     if not request.session.get("started"):
         return _locked_reply()
+    headers = {START_ID_HEADER: request.session.get("start_id", "")}
     try:
-        response = requests.post(
-            f"{BACKEND_URL}{path}",
-            json=payload,
-            timeout=timeout,
-            headers={START_ID_HEADER: request.session.get("start_id", "")},
-        )
+        if method == "GET":
+            response = requests.get(f"{BACKEND_URL}{path}", timeout=timeout, headers=headers)
+        else:
+            response = requests.post(f"{BACKEND_URL}{path}", json=payload, timeout=timeout, headers=headers)
     except requests.Timeout:
         return JsonResponse({"error": "Backend timeout"}, status=504)
     except requests.RequestException:
@@ -194,6 +193,47 @@ def api_outside(request):
     if not isinstance(body, dict) or body.get("type") not in OUTSIDE_TYPES:
         return JsonResponse({"error": "Bilinmeyen eylem.", "message": "Bilinmeyen eylem."}, status=400)
     return _started_post(request, "/outside", body)
+
+
+BAGIS_FIELDS = {"video", "acik"}
+BAGIS_DENEME_FIELDS = {"ad", "tutar", "para", "mesaj"}
+BAGIS_CURRENCIES = ("TRY", "USD", "EUR", "GBP")
+
+
+def _bad_field():
+    return JsonResponse({"error": "Geçersiz alan.", "message": "Geçersiz alan."}, status=400)
+
+
+def api_bagis(request):
+    """YouTube donations: GET reads the state, POST {video, acik} sets it (started visitors only).
+    Unknown fields are refused here; the backend checks the values."""
+    if request.method == "GET":
+        return _started_post(request, "/bagis", method="GET")
+    if request.method != "POST":
+        return JsonResponse({"error": "GET or POST required"}, status=405)
+    data = _json_body(request)
+    if not set(data) <= BAGIS_FIELDS:
+        return _bad_field()
+    if "video" in data and (not isinstance(data["video"], str) or len(data["video"]) > 200):
+        return _bad_field()
+    if "acik" in data and not isinstance(data["acik"], bool):
+        return _bad_field()
+    return _started_post(request, "/bagis", data)
+
+
+def api_bagis_deneme(request):
+    """A test donation {ad, tutar, para, mesaj} (started visitors only)."""
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+    data = _json_body(request)
+    ad, tutar, para, mesaj = (data.get(k) for k in ("ad", "tutar", "para", "mesaj"))
+    if (not set(data) <= BAGIS_DENEME_FIELDS
+            or not isinstance(ad, str) or not 0 < len(ad) <= 40
+            or isinstance(tutar, bool) or not isinstance(tutar, (int, float)) or not 0 < tutar <= 1_000_000
+            or para not in BAGIS_CURRENCIES
+            or (mesaj is not None and (not isinstance(mesaj, str) or len(mesaj) > 200))):
+        return _bad_field()
+    return _started_post(request, "/bagis/deneme", data)
 
 
 def api_feed(request):

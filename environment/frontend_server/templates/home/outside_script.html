@@ -390,6 +390,10 @@
 	}
 
 	function show(item) {
+		if (item.type === "bagis") {  // a YouTube donation: the banner (bagis_script), not a feed row; not for old history
+			if (feedPrimed && typeof window.bagisGoster === "function") window.bagisGoster(item);
+			return;
+		}
 		const f = FEED_LINES[item.type];
 		if (!f) return;
 		const byPhone = item.channel === "phone";

@@ -1676,6 +1676,7 @@
 	// Life details: lying in bed, speech bubbles, idle glances
 	// ==========================================================================
 	let gameScene = null;
+	window.cvKamera = () => (gameScene && gameScene.cameras ? gameScene.cameras.main : null);  // YouTube donation shake (bagis_script)
 	let bedPoses = {};        // "x,y" -> lying pose for every bed tile on the map
 	let glances = {};         // name -> idle look-around timer
 	let lyingWanted = {};     // name -> bed pose while the step says asleep there
@@ -3448,3 +3449,4 @@
 		joinAtLoad(RUNNING_AT_LOAD);
 	}
 </script>
+{% include 'home/bagis_script.html' %}

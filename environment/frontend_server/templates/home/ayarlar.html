@@ -61,6 +61,26 @@
     </form>
     <p id="ay-key-msg" class="ay-msg" role="status"></p>
   </section>
+  <section id="ay-yt" class="ay-sec" aria-labelledby="ay-yt-h">
+    <h2 id="ay-yt-h">YouTube</h2>
+    <p class="ay-hint">Canlı yayındaki bağışlar köyde yankılanır. Anahtar (YOUTUBE_API_KEY) yukarıdaki Anahtarlar bölümünde girilir; kasaba başlatılmış olmalı.</p>
+    <p id="ay-yt-state" class="ay-hint">Anahtar: -</p>
+    <label class="ay-row" for="ay-yt-video"><span>Video</span><input id="ay-yt-video" type="text" maxlength="200" placeholder="video ID ya da bağlantı" autocomplete="off" spellcheck="false"></label>
+    <div class="ay-row"><button id="ay-yt-toggle" type="button" class="pp-btn primary ay-submit">Aç</button></div>
+    <p id="ay-yt-err" class="ay-msg" role="status"></p>
+    <ul id="ay-yt-tiers" class="ay-list"></ul>
+    <h3>Deneme bağışı</h3>
+    <form id="ay-yt-form" class="ay-form" autocomplete="off">
+      <label class="ay-field" for="ay-yt-ad"><span>Ad</span><input id="ay-yt-ad" type="text" maxlength="40" autocomplete="off"></label>
+      <label class="ay-field" for="ay-yt-tutar"><span>Tutar</span><input id="ay-yt-tutar" type="number" min="1" step="any" value="50"></label>
+      <label class="ay-field" for="ay-yt-para"><span>Para</span>
+        <select id="ay-yt-para"><option value="TRY">TRY</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="GBP">GBP</option></select>
+      </label>
+      <label class="ay-field" for="ay-yt-mesaj"><span>Mesaj</span><input id="ay-yt-mesaj" type="text" maxlength="200" autocomplete="off"></label>
+      <button id="ay-yt-send" type="submit" class="pp-btn ay-submit">Gönder</button>
+    </form>
+    <p id="ay-yt-msg" class="ay-msg" role="status"></p>
+  </section>
 </main>
 
 <script type="text/javascript">
@@ -68,7 +88,7 @@
 	const AY_STATUS_URL = "{% url 'api_status' %}", AY_SECRETS_URL = "{% url 'api_secrets' %}";
 	const AY_VOICES_URL = "{% url 'api_voice_voices' %}", AY_VOICE_SETTINGS_URL = "{% url 'api_voice_settings' %}";
 	const AY_LLM_KEY = "claudeville.llm", AY_PROFILES_KEY = "claudeville.llm.profiles";
-	const AY_VOICE_ONLY = ["ELEVENLABS_API_KEY"];
+	const AY_VOICE_ONLY = ["ELEVENLABS_API_KEY", "YOUTUBE_API_KEY"];
 	const AY_VOICE_KEY = "claudeville.voice", AY_VOICE_ON_KEY = "claudeville.voice.on";
 	const ayEl = id => document.getElementById(id);
 	const ayJson = key => { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch (err) { return null; } };
@@ -264,5 +284,50 @@
 	keysLoad();
 	voiceLoad();
 	modelsLoad();
+</script>
+
+<script type="text/javascript">
+	// ---- YouTube donations (uses the helpers of the script above)
+	const AY_BAGIS_URL = "{% url 'api_bagis' %}", AY_BAGIS_DENEME_URL = "{% url 'api_bagis_deneme' %}";
+	let ytOpen = false;
+	function ytRender(d) {
+		ytOpen = !!d.acik;
+		ayEl("ay-yt-state").textContent = "Anahtar: " + (d.anahtar ? "var" : "yok");
+		if (typeof d.video === "string") ayEl("ay-yt-video").value = d.video;
+		ayEl("ay-yt-toggle").textContent = ytOpen ? "Kapat" : "Aç";
+		ayNote("ay-yt-err", d.hata || "", false);
+		const list = ayEl("ay-yt-tiers");
+		list.replaceChildren();
+		for (const k of d.kademeler || []) ayRow(list, "≥" + k.min_tl + " TL — " + k.etki);
+	}
+	async function ytLoad() {
+		try {
+			const r = await fetch(AY_BAGIS_URL);
+			const d = await r.json();
+			if (r.ok) ytRender(d);
+			else ayNote("ay-yt-err", r.status === 403 ? "Önce kasabada Başlat'a bas." : (d.message || "Okunamadı."), false);
+		} catch (err) { ayNote("ay-yt-err", "Sunucuya ulaşılamadı.", false); }
+	}
+	async function ytToggle() {
+		try {
+			const r = await ayPost(AY_BAGIS_URL, "POST", { video: ayEl("ay-yt-video").value.trim(), acik: !ytOpen });
+			const d = await r.json();
+			if (r.ok) ytRender(d);
+			else ayNote("ay-yt-err", d.message || "Kaydedilemedi.", false);
+		} catch (err) { ayNote("ay-yt-err", "Sunucuya ulaşılamadı.", false); }
+	}
+	async function ytTest() {
+		const body = { ad: ayEl("ay-yt-ad").value.trim(), tutar: Number(ayEl("ay-yt-tutar").value),
+			para: ayEl("ay-yt-para").value, mesaj: ayEl("ay-yt-mesaj").value.trim() };
+		try {
+			const r = await ayPost(AY_BAGIS_DENEME_URL, "POST", body);
+			const d = await r.json();
+			ayNote("ay-yt-msg", d.message || (r.ok ? "Gönderildi." : "Gönderilemedi."), r.ok && d.ok !== false);
+		} catch (err) { ayNote("ay-yt-msg", "Sunucuya ulaşılamadı.", false); }
+	}
+	ayEl("ay-yt-toggle").addEventListener("click", ytToggle);
+	ayEl("ay-yt-form").addEventListener("submit", function (e) { e.preventDefault(); ytTest(); });
+	ytLoad();
+	// ---- end YouTube
 </script>
 {% endblock content %}

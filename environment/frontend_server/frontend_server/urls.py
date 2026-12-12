@@ -35,6 +35,8 @@ urlpatterns = [
     path("api/voice/", translator_views.api_voice, name="api_voice"),
     path("api/voice/voices/", translator_views.api_voice_voices, name="api_voice_voices"),
     path("api/voice/settings/", translator_views.api_voice_settings, name="api_voice_settings"),
+    path("api/bagis/", translator_views.api_bagis, name="api_bagis"),
+    path("api/bagis/deneme/", translator_views.api_bagis_deneme, name="api_bagis_deneme"),
     path("api/secrets/", translator_views.api_secrets, name="api_secrets"),
     # Page views
     path("ayarlar", translator_views.ayarlar, name="ayarlar"),

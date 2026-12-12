@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 from flask import Flask, Response, jsonify, request
 
+import bagis
 import cli_interface as cli
 import outside
 import secrets_store
@@ -420,8 +421,8 @@ def check_profile(raw) -> tuple[dict, str | None]:
     elif type(key_env) is not str or not KEY_ENV_RE.fullmatch(key_env):
         return {}, (f"{name}: anahtar değişkeni bir ortam değişkeni ADI olmalı (ör. OPENCODE_API_KEY, "
                     "_API_KEY/_KEY/_TOKEN ile biter); anahtarın kendisi buraya yazılmaz.")
-    if key_env in secrets_store.VOICE_ONLY:
-        return {}, (f"{name}: {key_env} yalnız ses için ayrılmış; bir model profiline başka bir anahtar adı ver "
+    if key_env in secrets_store.RESERVED:
+        return {}, (f"{name}: {key_env} başka bir hizmet (ses, YouTube) için ayrılmış; bir model profiline başka bir anahtar adı ver "
                     "(ör. OPENCODE_API_KEY).")
     if kind == "claude" and key_env:
         return {}, f"{name}: Claude profilinde anahtar değişkeni olmaz."
@@ -1106,6 +1107,8 @@ class ReverieServer:
                 return _locked()
             self.started = False
             self.start_id = None
+            if self.__dict__.get("_bagis"):
+                self._bagis.stop()
             # A batch still running saves itself when it ends (SERVE) or at the next hour.
             # Calls still out keep going (their answer lands after Başlat); the save runs on
             # the loop's thread, so an answer never lands halfway through it.
@@ -1214,6 +1217,54 @@ class ReverieServer:
             if bad:
                 return jsonify({"error": "bad settings", "message": bad}), 400
             return jsonify(voice.VOICE.status())
+
+        # ---- bagis: YouTube Super Chat bridge (bagis.py); a donation is an owner action in town
+        @self.flask_app.route("/bagis", methods=["GET", "POST"])
+        def handle_bagis():
+            """GET: state + tier table. POST {video, acik}: point the poller at a live video, open or close it."""
+            if not _from_loopback():
+                return jsonify({"error": "forbidden"}), 403
+            if not _start_ok():
+                return _locked()
+            bridge = self._get_bagis()
+            if request.method == "POST":
+                data = request.get_json(silent=True)
+                data = data if isinstance(data, dict) else {}
+                video = bagis.parse_video(data.get("video")) if data.get("video") not in (None, "") else bridge.video
+                if video is None:
+                    return jsonify({"error": "bad video", "message": "Geçerli bir YouTube video kimliği ya da bağlantısı gir."}), 400
+                if data.get("acik") is True:
+                    bridge.start(video)
+                else:
+                    bridge.stop()
+                    bridge.video = video
+            return jsonify(bridge.state())
+
+        @self.flask_app.route("/bagis/deneme", methods=["POST"])
+        def handle_bagis_trial():
+            """A test donation through the same path as a real Super Chat: {ad, tutar, para, mesaj}."""
+            if not _from_loopback():
+                return jsonify({"error": "forbidden"}), 403
+            if not _start_ok():
+                return _locked()
+            data = request.get_json(silent=True)
+            data = data if isinstance(data, dict) else {}
+            ad, tutar, para, mesaj = data.get("ad"), data.get("tutar"), data.get("para"), data.get("mesaj", "")
+            problem = None
+            if not isinstance(ad, str) or not 1 <= len(ad.strip()) <= bagis.NAME_MAX:
+                problem = f"Ad 1-{bagis.NAME_MAX} karakter olmalı."
+            elif type(tutar) not in (int, float) or not math.isfinite(tutar) or not 0 < tutar <= bagis.TUTAR_MAX:
+                problem = f"Tutar 0 ile {bagis.TUTAR_MAX:,} arasında bir sayı olmalı.".replace(",", ".")
+            elif not isinstance(para, str) or not re.fullmatch(r"[A-Za-z]{3}", para):
+                problem = "Para birimi 3 harf olmalı (TRY, USD, EUR, GBP)."
+            elif not isinstance(mesaj, str) or len(mesaj) > bagis.MSG_MAX:
+                problem = f"Mesaj en çok {bagis.MSG_MAX} karakter olmalı."
+            if problem:
+                return jsonify({"ok": False, "message": problem, "kademe": ""}), 400
+            kademe, queued = self._get_bagis().donate(ad, int(tutar * 1_000_000), para, mesaj)
+            message = (f"Bağış sıraya alındı ({kademe}); köy etkisi {bagis.EFFECT_GAP_S} saniyede bir işlenir."
+                       if queued else f"Bağış işlendi ({kademe}).")
+            return jsonify({"ok": True, "message": message, "kademe": kademe})
 
         # ---- secrets: named keys typed on the Ayarlar page. A value never comes back.
         @self.flask_app.route("/secrets", methods=["GET", "POST", "DELETE"])
@@ -1404,6 +1455,21 @@ class ReverieServer:
             if desk is None or desk.run_dir != run_dir:
                 desk = self._desk = outside.Desk(run_dir, self)
             return desk
+
+    def _get_bagis(self):
+        """The donation bridge (one per server; it reads the current run's desk each time)."""
+        with _DESK_LOCK:
+            if self.__dict__.get("_bagis") is None:
+                self._bagis = bagis.Bridge(self._get_desk, self._flush_owner)
+            return self._bagis
+
+    def _flush_owner(self, desk):
+        """Apply the owner's queued commands now when no step runs; else the next step start does."""
+        if self._step_lock.acquire(blocking=False):
+            try:
+                _on_loop(lambda: self._apply_owner(desk))
+            finally:
+                self._step_lock.release()
 
     def _take_player_reply(self, name):
         persona = self.personas[name]

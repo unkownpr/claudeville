@@ -1,0 +1,128 @@
+<script type="text/javascript">
+(function () {
+	// YouTube donations on the town page. A "bagis" feed item (outside_script.html hands it over)
+	// becomes a banner at the top of the screen; several donations wait in a queue. The viewer's
+	// message is text from outside: set as plain text only, never as HTML. A donation with a "Gökten Ses"
+	// line speaks it through /api/voice/ (one clip at a time); a "felaket" shakes the camera.
+	const VOICE_URL = "{% url 'api_voice' %}";
+	const VOICE_ON_KEY = "claudeville.voice.on";
+	const BAND_MS = 8000;
+	const SHAKE_MS = 1500, SHAKE_FORCE = 0.01;
+	const VOWELS = "aeıioöuü", BACK = "aıou", ROUND = "ouöü";
+
+	function lastVowel(w) {
+		for (let i = w.length - 1; i >= 0; i--) if (VOWELS.includes(w[i].toLowerCase())) return w[i].toLowerCase();
+		return "e";
+	}
+	// "Nermin" -> "Nermin'in", "Ali" -> "Ali'nin"; the vowel follows the name's last vowel
+	function genitive(name) {
+		const v = lastVowel(name), end = VOWELS.includes(name.slice(-1).toLowerCase());
+		const h = BACK.includes(v) ? (ROUND.includes(v) ? "u" : "ı") : (ROUND.includes(v) ? "ü" : "i");
+		return name + "'" + (end ? "n" : "") + h + "n";
+	}
+	// "Nermin" -> "Nermin'e", "Ayşe" -> "Ayşe'ye", "Can" -> "Can'a"
+	function dative(name) {
+		const end = VOWELS.includes(name.slice(-1).toLowerCase());
+		return name + "'" + (end ? "y" : "") + (BACK.includes(lastVowel(name)) ? "a" : "e");
+	}
+	const firstName = t => String(t || "").split(" ")[0];
+
+	// The effect line under the amount, one per tier
+	const EFFECT = {
+		tesekkur: it => "Teşekkürler!",
+		telefon: it => it.hedef ? genitive(firstName(it.hedef)) + " telefonuna mesaj" : "Bir telefona mesaj",
+		not: it => "Köye bir not bırakıldı",
+		gok: it => "Gökten bir ses!",
+		hava: it => "Hava değişiyor!",
+		hediye: it => it.hedef ? dative(firstName(it.hedef)) + " hediye" : "Bir hediye!",
+		kutlama: it => "Köyde kutlama!",
+		felaket: it => it.olay || "Felaket!",
+	};
+
+	let band = null, mainEl = null, effectEl = null, msgEl = null;
+	const queue = [];
+	let showing = false;
+
+	function build() {
+		band = document.createElement("div");
+		band.setAttribute("role", "status");
+		Object.assign(band.style, { position: "fixed", top: "16px", left: "50%", transform: "translateX(-50%)",
+			zIndex: "9999", maxWidth: "80vw", padding: "14px 32px", borderRadius: "14px", textAlign: "center",
+			color: "#fff", background: "rgba(20,24,40,0.9)", pointerEvents: "none", overflowWrap: "anywhere",
+			fontFamily: "system-ui, sans-serif", boxShadow: "0 4px 24px rgba(0,0,0,0.5)" });
+		mainEl = document.createElement("div");
+		Object.assign(mainEl.style, { fontSize: "36px", fontWeight: "700", lineHeight: "1.2" });
+		effectEl = document.createElement("div");
+		Object.assign(effectEl.style, { fontSize: "26px", marginTop: "4px" });
+		msgEl = document.createElement("div");
+		Object.assign(msgEl.style, { fontSize: "22px", marginTop: "6px", fontStyle: "italic", opacity: "0.9" });
+		band.appendChild(mainEl); band.appendChild(effectEl); band.appendChild(msgEl);
+		band.hidden = true;
+		document.body.appendChild(band);
+	}
+
+	function voiceOn() {
+		try { return localStorage.getItem(VOICE_ON_KEY) === "1"; } catch (err) { return false; }
+	}
+
+	// "Gökten Ses" clips play one after the other: each waits for the one before it
+	let voiceChain = Promise.resolve(), voiceCtx = null;
+	function playVoice(ses) {
+		const Ctx = typeof AudioContext !== "undefined" ? AudioContext : null;
+		if (!Ctx) return Promise.resolve();
+		return fetch(VOICE_URL, { method: "POST",
+			headers: { "Content-Type": "application/json", "X-CSRFToken": typeof CSRF_TOKEN === "string" ? CSRF_TOKEN : "" },
+			body: JSON.stringify({ name: ses.name, line: ses.line }) })
+			.then(r => { if (!r.ok) throw new Error("voice"); return r.arrayBuffer(); })
+			.then(buf => {
+				if (!voiceCtx) voiceCtx = new Ctx();
+				if (voiceCtx.state === "suspended") voiceCtx.resume();
+				return voiceCtx.decodeAudioData(buf);
+			})
+			.then(audio => new Promise(done => {
+				const src = voiceCtx.createBufferSource();
+				src.buffer = audio;
+				src.connect(voiceCtx.destination);
+				src.onended = done;
+				src.start();
+			}))
+			.catch(() => {});
+	}
+	function speak(ses) {
+		if (!ses || typeof ses.name !== "string" || typeof ses.line !== "string" || !voiceOn()) return;
+		voiceChain = voiceChain.then(() => playVoice(ses));
+	}
+
+	function shake() {
+		const cam = typeof window.cvKamera === "function" ? window.cvKamera() : null;
+		if (cam && typeof cam.shake === "function") cam.shake(SHAKE_MS, SHAKE_FORCE);
+	}
+
+	function next() {
+		const it = queue.shift();
+		if (!it) { showing = false; if (band) band.hidden = true; return; }
+		showing = true;
+		if (!band) build();
+		const effect = EFFECT[it.kademe] || (() => "");
+		mainEl.textContent = it.ad + " · " + it.tutar_tl + " TL";
+		effectEl.textContent = effect(it);
+		const msg = typeof it.mesaj === "string" ? it.mesaj.trim() : "";
+		msgEl.textContent = msg;
+		msgEl.hidden = !msg;
+		msgEl.style.display = msg ? "" : "none";
+		band.style.background = it.kademe === "kutlama" ? "linear-gradient(90deg,#c2185b,#f9a825,#2e7d32)"
+			: it.kademe === "felaket" ? "rgba(150,20,20,0.92)" : "rgba(20,24,40,0.9)";
+		band.hidden = false;
+		if (it.kademe === "felaket") shake();
+		speak(it.ses);
+		setTimeout(next, BAND_MS);
+	}
+
+	// item: a feed line {type: "bagis", ad, tutar_tl, kademe, mesaj, hedef, ses}
+	window.bagisGoster = function (item) {
+		if (!item || item.type !== "bagis" || typeof item.ad !== "string") return;
+		queue.push(item);
+		if (!showing) next();
+	};
+})();
+</script>

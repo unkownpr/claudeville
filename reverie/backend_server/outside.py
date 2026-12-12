@@ -200,13 +200,28 @@ def _amount(cmd):
     return amount if isinstance(amount, int) and not isinstance(amount, bool) else None
 
 
+class Credit(int):
+    """The wallet top-up a donation's give carries (bagis.py). A request body cannot build one."""
+
+
+def _credit(cmd):
+    """The top-up a give carries: 0 when none; None when the field is there but is not a real Credit."""
+    if "kredi" not in cmd:
+        return 0
+    k, amount = cmd["kredi"], _amount(cmd)
+    return k if type(k) is Credit and amount is not None and 0 <= k <= amount else None
+
+
 def _give_check(desk, cmd):
     if cmd.get("name") not in desk.roster():
         return Reply(False, "Böyle bir sakin yok.")
     amount = _amount(cmd)
     if amount is None or amount < 1:
         return Reply(False, "Miktar 1 TL ya da daha fazla, tam sayı olmalı.")
-    if amount > desk.spendable():
+    kredi = _credit(cmd)
+    if kredi is None:
+        return Reply(False, "Bilinmeyen alan: kredi.")
+    if amount - kredi > desk.spendable():
         return Reply(False, f"Yeterli paran yok ({desk.spendable()} TL kaldı).", 409)
     return Reply(True, "Para verildi.")
 
@@ -214,15 +229,19 @@ def _give_check(desk, cmd):
 def _give_apply(desk, reverie, cmd):
     name, amount = cmd["name"], cmd["amount"]
     persona = reverie.personas.get(name)
-    if persona is None or amount > desk.visitor["money"]:
+    kredi = _credit(cmd) or 0  # a donation's top-up lands now, with the give, never before
+    if persona is None:
         return
-    desk.visitor["money"] -= amount
+    with desk._lock:
+        if amount > desk.visitor["money"] + kredi:
+            return
+        desk.visitor["money"] += kredi - amount
     persona.scratch.money += amount
     now = persona.scratch.curr_time
     text = f"Tanımadığım biri bana {amount} TL verdi"
     persona.a_mem.add_thought(now, now + datetime.timedelta(days=30), name,
                               "thought", text[:50], text, {"thought", "visitor"}, 4, text, None)
-    desk.feed_add({"type": "give", "name": name, "amount": amount})
+    desk.feed_add({"type": "give", "name": name, "amount": amount, **({"kredi": int(kredi)} if kredi else {})})
     try:
         heart.seed_gift(persona, amount)  # good news; a feeling must never undo the give
     except (AttributeError, TypeError, ValueError):
@@ -274,9 +293,10 @@ def _order_check(desk, cmd):
 def _order_apply(desk, reverie, cmd):
     place, item = _sector(cmd["place"]), cmd["item"]
     price = _price(place, item)
-    if price > desk.visitor["money"]:
-        return
-    desk.visitor["money"] -= price
+    with desk._lock:
+        if price > desk.visitor["money"]:
+            return
+        desk.visitor["money"] -= price
     owner = till_owner(place)
     if owner:
         money._pending_income.setdefault(owner, []).append((desk.visitor["name"], price, place))
@@ -1538,8 +1558,8 @@ class Desk:
         now = getattr(self.reverie, "curr_time", None)  # the saved sim time on a resume
         for item in self._feed:
             kind = item.get("type")
-            if kind == "give":
-                spent += item.get("amount", 0)
+            if kind == "give":  # a donation's give brought its own money (kredi)
+                spent += item.get("amount", 0) - item.get("kredi", 0)
             elif kind == "order":
                 spent += item.get("price", 0)
             elif kind == "say":
@@ -1675,7 +1695,7 @@ class Desk:
             queued = 0
             for c in self._queue:
                 if c["type"] == "give":
-                    queued += c["amount"]
+                    queued += c["amount"] - c.get("kredi", 0)
                 elif c["type"] == "order":
                     queued += _price(_sector(c["place"]), c["item"])
             return self.visitor["money"] - queued
