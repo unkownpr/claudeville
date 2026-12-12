@@ -161,8 +161,10 @@ ASSIGNMENTS: dict[str, str] = {}  # resident name -> profile name
 
 def _default_profile() -> dict[str, Any]:
     local = PROVIDER == "openai"
+    # CLI mode has no profile form: DeepSeek as the plain setting takes its key from DEEPSEEK_API_KEY
+    key_env = "DEEPSEEK_API_KEY" if local and llm_openai.is_deepseek(LLM_BASE_URL) else None
     return {"name": DEFAULT_PROFILE, "kind": PROVIDER, "model": LLM_MODEL if local else _claude_model(),
-            "base_url": LLM_BASE_URL, "ctx": LLM_CTX, "concurrency": LLM_CONCURRENCY, "key_env": None}
+            "base_url": LLM_BASE_URL, "ctx": LLM_CTX, "concurrency": LLM_CONCURRENCY, "key_env": key_env}
 
 
 def profile_of(persona_name: str | None = None) -> dict[str, Any]:
@@ -334,6 +336,7 @@ def llm_reset() -> None:
     """Zero the counters, the outage streak and the coercion counter."""
     _stats.update(calls=0, failed=0, waiting=0, streak=0, last_error=None)
     parse_coercions.clear()
+    _remote_cost.clear()
 
 
 def set_run_dir(path: str | None) -> None:
@@ -434,6 +437,40 @@ def _usage_tokens(usage: dict | None) -> tuple[int, int]:
     return tokens_in, _to_int(tokens_out, 0)
 
 
+# Token and USD totals of the calls that report cache hit/miss tokens (DeepSeek), since llm_reset;
+# written to <run>/maliyet.json after each such call. Numbers only, never a prompt or a key.
+COST_FILE = "maliyet.json"
+_remote_cost: dict[str, Any] = {}
+
+
+def _record_remote_cost(model: str, usage: dict[str, Any], cost: float | None) -> None:
+    t = _remote_cost
+    if not t:
+        t.update(calls=0, cache_hit_tokens=0, cache_miss_tokens=0, out_tokens=0, cost_usd=0.0,
+                 unpriced_calls=0, models=[])
+    t["calls"] += 1
+    for k in ("cache_hit_tokens", "cache_miss_tokens", "out_tokens"):
+        t[k] += _to_int(usage.get(k), 0)
+    if cost is None:
+        t["unpriced_calls"] += 1
+    else:
+        t["cost_usd"] = round(t["cost_usd"] + cost, 9)
+    if model not in t["models"]:
+        t["models"].append(model)
+    path = _call_log_path()
+    if not path:
+        return
+    try:
+        with _log_lock:
+            target = os.path.join(os.path.dirname(path) or ".", COST_FILE)
+            os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+            with open(target + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(t, f, ensure_ascii=False, indent=1)
+            os.replace(target + ".tmp", target)
+    except OSError:
+        pass
+
+
 def _log_call(row: dict[str, Any]) -> None:
     """One JSON line per call; never the prompt or the answer. Failing to write is silent."""
     path = _call_log_path()
@@ -470,6 +507,11 @@ def _account_call(persona_name: str, kind: str, reply: ModelReply, ms: int,
            "persona": persona_name, "kind": kind, "provider": prof["kind"],
            "profile": prof["name"], "model": prof["model"], "ms": ms, "ok": error is None, "error": error,
            "finish": reply.finish, "in_tokens": tokens_in, "out_tokens": tokens_out}
+    if isinstance(reply.usage, dict) and "cache_hit_tokens" in reply.usage:
+        cost = llm_openai.cost_usd(prof["model"], reply.usage)
+        row.update(cache_hit_tokens=_to_int(reply.usage.get("cache_hit_tokens"), 0),
+                   cache_miss_tokens=_to_int(reply.usage.get("cache_miss_tokens"), 0), cost_usd=cost)
+        _record_remote_cost(prof["model"], reply.usage, cost)
     if broke:
         row["character_break"] = broke  # this call is the retry of an answer in assistant mode
     _log_call(row)
@@ -3092,7 +3134,11 @@ class UnifiedPersonaClient:
         first_in, first_out = _usage_tokens(reply.usage)
         if second.usage is not None or first_in or first_out:
             second_in, second_out = _usage_tokens(second.usage)
-            second.usage = {"in_tokens": first_in + second_in, "out_tokens": first_out + second_out}
+            merged = {"in_tokens": first_in + second_in, "out_tokens": first_out + second_out}
+            for k in ("cache_hit_tokens", "cache_miss_tokens"):  # DeepSeek: the retry is paid too
+                if k in (reply.usage or {}) or k in (second.usage or {}):
+                    merged[k] = _to_int((reply.usage or {}).get(k), 0) + _to_int((second.usage or {}).get(k), 0)
+            second.usage = merged
         return second
 
     async def _call_claude(self, prompt: str, timeout: float) -> ModelReply:

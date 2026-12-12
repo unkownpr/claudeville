@@ -17,7 +17,7 @@ from pathlib import Path
 # Same shape as reverie.KEY_ENV_RE (a profile's key_env): a test keeps the two equal
 NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,62}(?:_API_KEY|_KEY|_TOKEN)")
 # Names the Ayarlar page lists even before anything is stored
-KNOWN_NAMES = ("ELEVENLABS_API_KEY", "OPENCODE_API_KEY", "YOUTUBE_API_KEY")
+KNOWN_NAMES = ("ELEVENLABS_API_KEY", "OPENCODE_API_KEY", "YOUTUBE_API_KEY", "DEEPSEEK_API_KEY")
 # Names kept for their own service (voice call, YouTube poller): a model profile must not name one as
 # its key_env, or the key would go to whatever base_url the profile points at (2026-12-06 review)
 RESERVED = frozenset({"ELEVENLABS_API_KEY", "YOUTUBE_API_KEY"})
