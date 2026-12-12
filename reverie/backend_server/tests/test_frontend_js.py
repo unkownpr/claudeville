@@ -567,6 +567,11 @@ out.a_caps = e.caps.map(c => c[1]);
 out.a_chips = e.chips.length;
 e.api.showNewChatLines(mv(5));
 out.a_fifth = e.live().map(b => b.text);
+// g: a group talk; a resident who joined late carries the same line at another index (2026-12-12 live run)
+e = mk({});
+e.api.showNewChatLines({ persona: { A: { chat: [["A", "g1"], ["B", "g2"]], chatting_with: "B" },
+                                    B: { chat: [["B", "g2"]], chatting_with: "A" } } });
+out.g_talk = e.talk.filter(t => t[0] === t[1]).map(t => t[2]);
 // b: action bubble
 e = mk({});
 e.api.showActionBubble("A", "Çay demliyor", false);
@@ -646,6 +651,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(got["a_caps"], ["l1", "l2", "l3", "l4"])
         self.assertEqual(got["a_chips"], 2)  # only the first line of a conversation dots the chips
         self.assertEqual(got["a_fifth"], ["l5"])
+        self.assertEqual(got["g_talk"], ["g1", "g2"])  # the late joiner's copy is not shown again
 
     def test_action_bubble_follows_a_changed_action_only(self):
         got = self.run_node()

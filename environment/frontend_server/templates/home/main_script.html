@@ -2081,7 +2081,9 @@
 			if (!chat || chat.length === 0) continue;
 			for (let i = 0; i < chat.length; i++) {
 				const [speaker, line] = chat[i];
-				const key = speaker + "|" + i + "|" + line;
+				// residents of a group talk carry the same line at different indexes: key on the line only
+				// ponytail: the exact same line said again within the last ~200 is not shown twice
+				const key = speaker + "|" + line;
 				if (shownLines.has(key)) continue;
 				shownLines.add(key);
 				if (shownLines.size > 500) shownLines = new Set([...shownLines].slice(-200));
