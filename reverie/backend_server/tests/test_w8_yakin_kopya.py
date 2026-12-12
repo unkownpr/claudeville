@@ -15,8 +15,8 @@ from persona.prompt_template.claude_structure import ThoughtDecision
 from tests.test_bellek import ME, NOW, new_memory, resident
 
 # W8C_RUN: the folder of that run (its personas/ is enough); colima sees only a copy under $HOME/.cache
-RUN = os.environ.get("W8C_RUN") or (""
-                                    "environment/frontend_server/storage/runs/"
+RUN = os.environ.get("W8C_RUN") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                                                "environment/frontend_server/storage/runs/"
                                     "base_cinarli_n6_20261205_134356")
 
 
