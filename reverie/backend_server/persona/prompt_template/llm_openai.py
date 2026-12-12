@@ -170,12 +170,17 @@ def chat(
 WARM_MAX_TOKENS = 480
 
 
-def probe(*, base_url: str, model: str, ctx_needed: int, schema: dict) -> tuple[bool, str, dict]:
+def probe(*, base_url: str, model: str, ctx_needed: int, schema: dict,
+          api_key: str | None = None) -> tuple[bool, str, dict]:
     """Check the server before a run: model listed, context big enough, one
     short schema-constrained warm-up call returns valid JSON."""
     info: dict[str, Any] = {"context_length": None, "warm_ms": None, "models": []}
     try:
-        status, data = _http("GET", base_url.rstrip("/") + "/models", None, 10)
+        url = base_url.rstrip("/") + "/models"
+        if api_key:
+            status, data = _http("GET", url, None, 10, {"Authorization": f"Bearer {api_key}"})
+        else:
+            status, data = _http("GET", url, None, 10)
     except Exception as e:  # noqa: BLE001
         return False, _unreachable(e, base_url), info
     if status != 200:
@@ -199,6 +204,7 @@ def probe(*, base_url: str, model: str, ctx_needed: int, schema: dict) -> tuple[
         schema=schema,
         temperature=0.0,
         timeout=60,
+        api_key=api_key,
     )
     info["warm_ms"] = int((time.perf_counter() - t0) * 1000)
     if reply.error:

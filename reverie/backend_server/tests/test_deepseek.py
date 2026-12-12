@@ -172,3 +172,15 @@ class DeepSeekRunTest(ProviderBase):
         result = self.step()
         self.assertEqual(fake.call_count, 2)
         self.assertTrue(result.parse_errors)
+
+
+class ProbeKeyTest(unittest.TestCase):
+    def test_probe_sends_the_account_key_to_models_and_warm_up(self):
+        models = {"data": [{"id": "deepseek-flash"}]}
+        fake = mock.Mock(side_effect=[(200, models), completion('{"say": "hazırım"}', hit=0, miss=5, ct=2)])
+        with mock.patch.object(lo, "_http", fake):
+            ok, _msg, _info = lo.probe(base_url="https://api.deepseek.com", model="deepseek-flash",
+                                       ctx_needed=1000, schema=SCHEMA, api_key="sk-test-key")
+        self.assertTrue(ok)
+        for call in fake.call_args_list:
+            self.assertEqual(call.args[4], {"Authorization": "Bearer sk-test-key"})

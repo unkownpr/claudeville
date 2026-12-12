@@ -305,7 +305,8 @@ def llm_probe() -> tuple[bool, str]:
 
 def _probe_local():
     return llm_openai.probe(base_url=LLM_BASE_URL, model=LLM_MODEL, ctx_needed=LLM_CTX,
-                            schema=local_prompt.step_schema([], []))
+                            schema=local_prompt.step_schema([], []),
+                            api_key=secrets_store.resolve(_default_profile().get("key_env")))
 
 
 TRANSIENT_STATUS = (429, 529)
