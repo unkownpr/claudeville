@@ -11,6 +11,8 @@ from unittest import mock
 from flask import Flask
 
 import bagis
+import canli_okuyucu
+import canli_youtube
 import outside
 import reverie
 import secrets_store
@@ -66,6 +68,7 @@ class Base(unittest.TestCase):
         self.clock = Clock()
         self.flushed = 0
         self.bridge = bagis.Bridge(lambda: self.desk, self.flush, clock=self.clock, rng=FirstRng())
+        self.yt = self.bridge.readers["youtube"]
         places.set_active(places.Registry(json.loads(PLACES.read_text("utf-8"))))
         self.addCleanup(places.set_active, None)
         voice.VOICE.reset(self.dir + "/voice")
@@ -157,11 +160,11 @@ class VideoTest(unittest.TestCase):
         for text in (vid, f"https://www.youtube.com/watch?v={vid}&t=3", f"https://youtu.be/{vid}?si=x",
                      f"https://www.youtube.com/live/{vid}?feature=share"):
             with self.subTest(text=text):
-                self.assertEqual(bagis.parse_video(text), vid)
+                self.assertEqual(canli_youtube.parse_video(text), vid)
         for bad in ("", "kısa", "https://evil.com/watch?v=" + vid, "https://youtube.com/", None, 5,
                     vid + "xx"):
             with self.subTest(bad=bad):
-                self.assertIsNone(bagis.parse_video(bad))
+                self.assertIsNone(canli_youtube.parse_video(bad))
 
 
 class TargetTest(Base):
@@ -444,10 +447,10 @@ class PollerTest(Base):
                                            "YOUTUBE_API_KEY": "yt-secret-key-123456"})
         env.start()
         self.addCleanup(env.stop)
-        patch = mock.patch.object(bagis, "_fetch", side_effect=self.fetch)
+        patch = mock.patch.object(canli_youtube, "_fetch", side_effect=self.fetch)
         patch.start()
         self.addCleanup(patch.stop)
-        self.bridge.video = "dQw4w9WgXcQ"
+        self.yt.video = "dQw4w9WgXcQ"
 
     def fetch(self, url):
         self.urls.append(url)
@@ -460,91 +463,91 @@ class PollerTest(Base):
         self.replies = [self.live(), chat_page([superchat("old1")]),
                         chat_page([superchat("n1", text="yeni"), plain("p1")], "T2"),
                         chat_page([superchat("n1", text="yeni")], "T3")]
-        self.bridge._poll_once()
+        self.yt._poll_once()
         self.assertEqual(self.feed(), [])
         self.assertIn("liveStreamingDetails", self.urls[0])
         self.assertIn("liveChatId=CHAT1", self.urls[1])
-        self.bridge._poll_once()
+        self.yt._poll_once()
         self.assertIn("pageToken=T1", self.urls[2])
         self.assertEqual([i["mesaj"] for i in self.feed()], ["yeni"])
-        self.bridge._poll_once()
+        self.yt._poll_once()
         self.assertEqual(len(self.feed()), 1)  # same id: not again
 
     def test_seen_ids_are_bounded(self):
-        for i in range(bagis.SEEN_MAX + 50):
-            self.bridge._remember(f"m{i}")
-        self.assertEqual(len(self.bridge._seen), bagis.SEEN_MAX)
+        for i in range(canli_okuyucu.SEEN_MAX + 50):
+            self.yt._remember(f"m{i}")
+        self.assertEqual(len(self.yt._seen), canli_okuyucu.SEEN_MAX)
 
     def test_wait_is_at_least_the_floor(self):
         self.replies = [self.live(), chat_page([], interval=5000)]
-        self.assertEqual(self.bridge._poll_once(), bagis.POLL_S)
+        self.assertEqual(self.yt._poll_once(), canli_youtube.POLL_S)
         self.replies = [chat_page([], interval=120000)]
-        self.assertEqual(self.bridge._poll_once(), 120)
-        self.assertEqual(bagis.POLL_S, 45)
+        self.assertEqual(self.yt._poll_once(), 120)
+        self.assertEqual(canli_youtube.POLL_S, 45)
 
     def test_not_live_gives_a_turkish_reason(self):
         self.replies = [(200, {"items": [{"liveStreamingDetails": {}}]})]
-        self.bridge._poll_once()
-        self.assertEqual(self.bridge.hata, "Video canlı değil ya da sohbet kapalı")
+        self.yt._poll_once()
+        self.assertEqual(self.yt.hata, "Video canlı değil ya da sohbet kapalı")
 
     def test_http_errors_back_off_and_recover(self):
         self.replies = [self.live(), chat_page([]), (500, {}), (503, {}), (403, {"error": {"errors": [{"reason": "quotaExceeded"}]}})]
-        self.bridge._poll_once()
-        w1 = self.bridge._poll_once()
-        self.assertTrue(self.bridge.hata)
-        w2 = self.bridge._poll_once()
+        self.yt._poll_once()
+        w1 = self.yt._poll_once()
+        self.assertTrue(self.yt.hata)
+        w2 = self.yt._poll_once()
         self.assertGreater(w2, w1)
-        w3 = self.bridge._poll_once()
-        self.assertIn("kota", self.bridge.hata)
+        w3 = self.yt._poll_once()
+        self.assertIn("kota", self.yt.hata)
         self.assertLessEqual(w3, 300)
         for _ in range(10):
             self.replies = [(500, {})]
-            w = self.bridge._poll_once()
+            w = self.yt._poll_once()
         self.assertEqual(w, 300)
         self.replies = [chat_page([])]
-        self.assertEqual(self.bridge._poll_once(), bagis.POLL_S)
-        self.assertIsNone(self.bridge.hata)
+        self.assertEqual(self.yt._poll_once(), canli_youtube.POLL_S)
+        self.assertIsNone(self.yt.hata)
 
     def test_the_key_never_reaches_state_or_errors(self):
         self.replies = [(403, {})]
-        self.bridge._poll_once()
-        blob = json.dumps(self.bridge.state()) + self.bridge.hata
+        self.yt._poll_once()
+        blob = json.dumps(self.bridge.state()) + self.yt.hata
         self.assertNotIn("yt-secret", blob)
         self.assertNotIn("123456", blob)
 
     def test_missing_key_is_reported_without_a_call(self):
         with mock.patch.dict(os.environ, {"YOUTUBE_API_KEY": ""}):
-            self.bridge._poll_once()
-        self.assertIn("YOUTUBE_API_KEY", self.bridge.hata)
+            self.yt._poll_once()
+        self.assertIn("YOUTUBE_API_KEY", self.yt.hata)
         self.assertEqual(self.urls, [])
 
     def test_a_closed_poller_handles_nothing_from_its_last_answer(self):
         ev = threading.Event()
-        self.bridge._stop, self.bridge._chat, self.bridge._first = ev, "CHAT1", False
+        self.yt._stop, self.yt._chat, self.yt._first = ev, "CHAT1", False
 
         def slow(url):
             self.bridge.stop()  # Kapat while the answer is on its way
             return chat_page([superchat("late1", text="eski video")])
-        with mock.patch.object(bagis, "_fetch", side_effect=slow):
-            self.bridge._poll_once(ev)
+        with mock.patch.object(canli_youtube, "_fetch", side_effect=slow):
+            self.yt._poll_once(ev)
         self.assertEqual(self.feed(), [])
-        self.assertEqual(self.bridge._seen, {})
+        self.assertEqual(self.yt._seen, {})
 
     def test_an_old_thread_cannot_stop_the_new_one(self):
         old = threading.Event()
-        self.bridge._stop, self.bridge._chat, self.bridge._first = old, "CHAT1", False
+        self.yt._stop, self.yt._chat, self.yt._first = old, "CHAT1", False
         new = threading.Event()
 
         def slow(url):
-            self.bridge._stop = new  # Kapat, then Aç with another video while the answer is out
+            self.yt._stop = new  # Kapat, then Aç with another video while the answer is out
             return 403, {"error": {"errors": [{"reason": "liveChatEnded"}]}}
-        with mock.patch.object(bagis, "_fetch", side_effect=slow):
-            self.bridge._poll_once(old)
+        with mock.patch.object(canli_youtube, "_fetch", side_effect=slow):
+            self.yt._poll_once(old)
         self.assertFalse(new.is_set())
-        self.assertIsNone(self.bridge.hata)
+        self.assertIsNone(self.yt.hata)
 
     def test_quota_comment_documents_the_interval(self):
-        src = Path(bagis.__file__).read_text("utf-8")
+        src = Path(canli_youtube.__file__).read_text("utf-8")
         self.assertIn("9600", src)
 
 
@@ -597,7 +600,7 @@ class RouteTest(Base):
 
     def test_post_opens_and_closes_the_poller(self):
         secrets_store.put("YOUTUBE_API_KEY", "yt-key-value-1234")
-        with mock.patch.object(bagis, "_fetch", return_value=(500, {})):
+        with mock.patch.object(canli_youtube, "_fetch", return_value=(500, {})):
             body = self.client.post("/bagis", json={"video": "https://youtu.be/dQw4w9WgXcQ", "acik": True}).get_json()
             self.assertEqual((body["acik"], body["video"]), (True, "dQw4w9WgXcQ"))
             body = self.client.post("/bagis", json={"video": "dQw4w9WgXcQ", "acik": False}).get_json()

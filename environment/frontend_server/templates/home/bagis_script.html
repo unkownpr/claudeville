@@ -1,6 +1,6 @@
 <script type="text/javascript">
 (function () {
-	// YouTube donations on the town page. A "bagis" feed item (outside_script.html hands it over)
+	// Live stream events (YouTube, Twitch, TikTok) on the town page. A "bagis" feed item (outside_script.html hands it over)
 	// becomes a banner at the top of the screen; several donations wait in a queue. The viewer's
 	// message is text from outside: set as plain text only, never as HTML. A donation with a "Gökten Ses"
 	// line speaks it through /api/voice/ (one clip at a time); a "felaket" shakes the camera.
@@ -37,7 +37,20 @@
 		hediye: it => it.hedef ? dative(firstName(it.hedef)) + " hediye" : "Bir hediye!",
 		kutlama: it => "Köyde kutlama!",
 		felaket: it => it.olay || "Felaket!",
+		selam: it => it.hedef ? dative(firstName(it.hedef)) + " selam" : "Selam!",
+		dedikodu: it => it.hedef ? firstName(it.hedef) + " hakkında dedikodu" : "Bir dedikodu dolaşıyor",
 	};
+	// The platform name comes from this table, never from the item itself
+	const PLATFORM = { youtube: "YouTube", twitch: "Twitch", tiktok: "TikTok" };
+	function headline(it) {
+		const parts = [];
+		if (Object.prototype.hasOwnProperty.call(PLATFORM, it.platform)) parts.push(PLATFORM[it.platform]);
+		parts.push(it.ad);
+		if (it.tur === "abone") parts.push("abone oldu");
+		else if (it.tur === "sohbet") parts.push("sohbet oyu");
+		else if (typeof it.tutar_tl === "number") parts.push(it.tutar_tl + " TL");
+		return parts.join(" · ");
+	}
 
 	let band = null, mainEl = null, effectEl = null, msgEl = null;
 	const queue = [];
@@ -104,7 +117,7 @@
 		showing = true;
 		if (!band) build();
 		const effect = EFFECT[it.kademe] || (() => "");
-		mainEl.textContent = it.ad + " · " + it.tutar_tl + " TL";
+		mainEl.textContent = headline(it);
 		effectEl.textContent = effect(it);
 		const msg = typeof it.mesaj === "string" ? it.mesaj.trim() : "";
 		msgEl.textContent = msg;
@@ -118,7 +131,7 @@
 		setTimeout(next, BAND_MS);
 	}
 
-	// item: a feed line {type: "bagis", ad, tutar_tl, kademe, mesaj, hedef, ses}
+	// item: a feed line {type: "bagis", platform?, tur?, ad, tutar_tl, kademe, mesaj, hedef, ses}
 	window.bagisGoster = function (item) {
 		if (!item || item.type !== "bagis" || typeof item.ad !== "string") return;
 		queue.push(item);

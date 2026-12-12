@@ -1,32 +1,29 @@
-"""YouTube live Super Chat bridge: a donation becomes an owner action in town (outside.Desk.submit).
+"""Live stream bridge: a paid event or a chat vote from YouTube, Twitch or TikTok becomes an owner action in town.
 
-No model call: every tier maps to an action that already exists (phone, show, event, weather, give).
-Leaf-ish module: stdlib + the town's own helpers; the network goes through `_fetch` only, so a test
-patches that one function. The API key is read with secrets_store.resolve and is never logged,
-stored in state, or put in an error text.
+No model call: every tier and every chat command maps to an action that already exists (phone, show, event,
+weather, give). The platform readers (canli_youtube, canli_twitch) turn their chat into one event shape,
+`{platform, ad, tutar_tl, mesaj, tur}`, and hand it to Bridge.olay. Viewer text is untrusted data: it is
+filtered here, and a free chat line never reaches the town as text, only as a vote for a fixed template.
 """
 
 import collections
-import json
 import random
 import re
 import threading
 import traceback
 import time
 import unicodedata
-import urllib.error
-import urllib.parse
-import urllib.request
 
+import canli_twitch
+import canli_youtube
 import outside
-import secrets_store
 import voice
 from persona import places
 from persona.turkce import fold
 
 SPEAKER = "Gökten Ses"
-KEY_NAME = "YOUTUBE_API_KEY"
-API = "https://www.googleapis.com/youtube/v3"
+PLATFORMS = {"youtube": "YouTube", "twitch": "Twitch", "tiktok": "TikTok"}
+TURLER = ("sohbet", "bagis", "abone", "hediye")
 
 # ponytail: hand-set TL per unit of currency; change it here when the rate drifts, no live rate call
 RATES = {"TRY": 1, "USD": 40, "EUR": 45, "GBP": 52}
@@ -43,22 +40,27 @@ TIERS = [
     {"ad": "felaket", "min_tl": 1000, "etki": "Köyde felaket olur: !sel, !yangın ya da !deprem (yoksa deprem)."},
 ]
 ORDER = [t["ad"] for t in TIERS]
+# Free chat commands, same table style: `oy` distinct viewers must ask the same thing within VOTE_WINDOW_S.
+KOMUTLAR = [
+    {"ad": "selam", "oy": 3, "etki": "!selam <sakin>: sakinin telefonuna uzaklardan selam düşer."},
+    {"ad": "dedikodu", "oy": 3, "etki": "!dedikodu <sakin>: biri, o sakin hakkında konuşulduğunu duyar."},
+    {"ad": "hava", "oy": 5, "etki": "!hava yağmur | kar | fırtına | güneş: hava değişir."},
+]
+NEEDS = {k["ad"]: k["oy"] for k in KOMUTLAR}
 VOICED_MIN_TL = 100  # from this amount the message is a registered line the page may voice
 TUTAR_MAX = 1_000_000  # largest test donation the routes accept (keeps the micros math finite)
 GIFT_MAX = 500  # TL one gift may carry
 EFFECT_GAP_S = 20  # real seconds between two village effects
 QUEUE_MAX = 20  # waiting effects; beyond it a donation is written as thanks only
-SEEN_MAX = 500
 MSG_MAX = 200
 NAME_MAX = 40
 ANON = "Bir izleyici"
-
-# Quota: liveChatMessages.list costs 5 units and the default daily quota is 10,000 units.
-# A 30 s poll is 2880 calls/day = 14400 units: over the quota. 45 s is 1920 calls/day = 9600 units,
-# so a 24 hour stream fits.
-POLL_S = 45
-BACKOFF_MAX_S = 300
 TICK_S = 1.0
+VOTE_WINDOW_S = 120  # a vote counts this long
+CHAT_GAP_S = 10  # one command per viewer per this many seconds
+FREE_GAP_S = 60  # at most one chat effect per this many seconds
+VOTES_MAX = 30  # open (command, argument) pairs; a new pair beyond it is refused
+VIEWERS_MAX = 500  # remembered viewers for the per-viewer gap
 
 WEATHER_WORDS = {"yagmur": "yağmurlu", "kar": "karlı", "firtina": "fırtınalı", "gunes": "açık"}
 DISASTERS = {"sel": "Köyü sel bastı!", "yangin": "Köyde yangın çıktı!", "deprem": "Köyde deprem oldu!"}
@@ -77,11 +79,14 @@ SUBSTR = ("siktir", "sikeyim", "sikik", "orospu", "yarrak", "amcik", "aminakoy",
           "serefsiz", "haysiyetsiz", "gerizekali", "itoglu", "fuck", "shit", "bitch", "ibne")
 TOKENS = ("amk", "aq", "pic", "oc", "bok", "salak", "aptal", "puşt", "yarak")
 LEET = str.maketrans("013457@$!", "oieastasi")
-_SUBSTR = tuple(re.sub(r"(.)\1+", r"\1", w) for w in SUBSTR)
-_TOKENS = frozenset(re.sub(r"(.)\1+", r"\1", fold(w)) for w in TOKENS)
 
-VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
-YT_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"}
+
+def _squash(text: str) -> str:
+    return re.sub(r"(.)\1+", r"\1", text)
+
+
+_SUBSTR = tuple(_squash(w) for w in SUBSTR)
+_TOKENS = frozenset(_squash(fold(w)) for w in TOKENS)
 
 
 # ---- pure helpers ---------------------------------------------------------------------------
@@ -103,10 +108,6 @@ def to_tl(amount_micros, currency) -> int:
     if rate is None or micros <= 0:
         return 0
     return int(micros / 1e6 * rate)
-
-
-def _squash(text: str) -> str:
-    return re.sub(r"(.)\1+", r"\1", text)
 
 
 def profane(text) -> bool:
@@ -136,32 +137,6 @@ def clean_text(text) -> str:
 def clean_name(name) -> str:
     out = clean_text(name)[:NAME_MAX].strip()
     return ANON if not out or profane(out) else out
-
-
-def parse_video(text):
-    """A video id from an id or a youtube.com/watch?v=, youtu.be/, youtube.com/live/ link; else None."""
-    if not isinstance(text, str):
-        return None
-    text = text.strip()
-    if VIDEO_ID_RE.fullmatch(text):
-        return text
-    try:
-        u = urllib.parse.urlparse(text if "//" in text else "https://" + text)
-        host = (u.hostname or "").lower()
-        if u.scheme not in ("http", "https") or host not in YT_HOSTS:
-            return None
-        parts = [p for p in u.path.split("/") if p]
-        if host.endswith("youtu.be"):
-            vid = parts[0] if parts else ""
-        elif parts[:1] == ["watch"]:
-            vid = (urllib.parse.parse_qs(u.query).get("v") or [""])[0]
-        elif parts[:1] == ["live"] and len(parts) > 1:
-            vid = parts[1]
-        else:
-            return None
-    except ValueError:
-        return None
-    return vid if VIDEO_ID_RE.fullmatch(vid) else None
 
 
 def find_target(text, names):
@@ -209,65 +184,42 @@ def _square():
     return None
 
 
-# ---- network (the only function a test must patch) -----------------------------------------
-def _fetch(url: str, timeout: float = 15.0):
-    """GET -> (status, parsed json or {}); 0 when the network failed. Nothing here prints the URL."""
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:  # noqa: S310 - fixed https host
-            return r.status, json.loads(r.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        try:
-            return e.code, json.loads(e.read().decode("utf-8"))
-        except (OSError, ValueError):
-            return e.code, {}
-    except (OSError, ValueError):
-        return 0, {}
-
-
-def _reason(status, body) -> str:
-    reasons = [str(e.get("reason")) for e in ((body or {}).get("error") or {}).get("errors") or []
-               if isinstance(e, dict)]
-    if "quotaExceeded" in reasons or "rateLimitExceeded" in reasons:
-        return "YouTube günlük kotası doldu"
-    if "liveChatEnded" in reasons:
-        return "Canlı yayın sohbeti bitti"
-    if "liveChatDisabled" in reasons:
-        return "Video canlı değil ya da sohbet kapalı"
-    if status == 0:
-        return "YouTube'a ulaşılamadı"
-    if status in (400, 401, 403):
-        return "YouTube anahtarı reddedildi ya da izin yok"
-    if status == 404:
-        return "Video ya da sohbet bulunamadı"
-    return f"YouTube hata verdi (HTTP {status})"
-
-
 class Bridge:
-    """Donation intake: filter, tier, village effect with fallback, rate limit, optional YouTube poller."""
+    """Event intake for every platform: filter, tier, village effect with fallback, rate limit, chat votes."""
 
     def __init__(self, desk_fn, flush_fn, clock=time.monotonic, rng=random):
         self._desk_fn, self._flush, self._clock, self._rng = desk_fn, flush_fn, clock, rng
         self._lock = threading.RLock()
         self._queue = collections.deque()
         self._last_effect = None
-        self._seen = collections.OrderedDict()
-        self.video = None
-        self.hata = None
-        self._chat = None
-        self._token = None
-        self._first = True
-        self._backoff = POLL_S
-        self._stop = None
-        self._thread = None
+        self._last_free = None
+        self._votes = collections.OrderedDict()  # (komut, arg) -> {"t": first vote, "voters": {(platform, ad)}}
+        self._viewers = collections.OrderedDict()  # (platform, ad) -> time of the last command
         self._drainer = None
         self._drain_stop = threading.Event()
+        self.readers = {"youtube": canli_youtube.YouTube(self), "twitch": canli_twitch.Twitch(self)}
 
-    # -- donation ----------------------------------------------------------------------------
-    def donate(self, ad, amount_micros, currency, mesaj):
-        """Take one donation: (tier name, queued?). The feed item is always written, now or when its turn comes."""
-        tl = to_tl(amount_micros, currency)
-        raw = clean_text(mesaj)
-        item = {"ad": clean_name(ad), "tl": tl, "raw": raw, "tier": tier_for(tl)}
+    # -- events ------------------------------------------------------------------------------
+    def olay(self, ev):
+        """One event from any reader: {platform, ad, tutar_tl, mesaj, tur}. Returns (kademe or komut, info):
+        info is "queued?" for a paid event and a Turkish line for a chat line."""
+        platform = ev.get("platform") if ev.get("platform") in PLATFORMS else "youtube"
+        if ev.get("tur") == "sohbet":
+            return self.chat(platform, ev.get("kimlik") or ev.get("ad"), ev.get("mesaj"))
+        try:
+            tl = max(0, int(ev.get("tutar_tl") or 0))
+        except (TypeError, ValueError):
+            tl = 0
+        tur = ev.get("tur") if ev.get("tur") in TURLER else "bagis"
+        return self._take(clean_name(ev.get("ad")), tl, ev.get("mesaj"), platform, tur)
+
+    def donate(self, ad, amount_micros, currency, mesaj, platform="youtube"):
+        """A money donation in micros of a currency: (tier name, queued?)."""
+        return self._take(clean_name(ad), to_tl(amount_micros, currency), mesaj, platform, "bagis")
+
+    def _take(self, ad, tl, mesaj, platform, tur):
+        """Take one paid event: (tier name, queued?). The feed item is always written, now or when its turn comes."""
+        item = {"ad": ad, "tl": tl, "raw": clean_text(mesaj), "tier": tier_for(tl), "platform": platform, "tur": tur}
         with self._lock:
             self.drain()  # no poller needed: any entry empties a queue whose window has opened
             if item["tier"] == "tesekkur":
@@ -279,10 +231,91 @@ class Bridge:
                 self._finish(item, "tesekkur", None, None)
                 return "tesekkur", False
             self._queue.append(item)
-            if self._drainer is None:  # the poller may be off: a small timer takes the queue's turn
-                self._drainer = threading.Thread(target=self._drain_loop, args=(self._drain_stop,), daemon=True)
-                self._drainer.start()
+            self._wake()
             return item["tier"], True
+
+    def _wake(self):
+        if self._drainer is None:  # no reader may be on: a small timer takes the queue's and the votes' turn
+            self._drainer = threading.Thread(target=self._drain_loop, args=(self._drain_stop,), daemon=True)
+            self._drainer.start()
+
+    # -- free chat votes ---------------------------------------------------------------------
+    def chat(self, platform, kimlik, mesaj):
+        """A chat line: a known `!komut` is one vote. `kimlik` is the platform's account id where it has one (a
+        display name can be changed at will). Returns (komut or "", Turkish result line)."""
+        komut, arg = self._parse(clean_text(mesaj))
+        if not komut:
+            return "", "Komut değil; sohbet köye gitmez."
+        now, who = self._clock(), (platform, str(kimlik or "")[:NAME_MAX * 2])
+        with self._lock:
+            self.drain()
+            last = self._viewers.get(who)
+            if last is not None and now - last < CHAT_GAP_S:
+                return komut, f"Çok sık; {CHAT_GAP_S} saniyede bir komut."
+            self._viewers[who] = now
+            self._viewers.move_to_end(who)
+            while len(self._viewers) > VIEWERS_MAX:
+                self._viewers.popitem(last=False)
+            if (komut, arg) not in self._votes and len(self._votes) >= VOTES_MAX:
+                return komut, "Çok fazla açık oylama var; biraz sonra tekrar dene."
+            vote = self._votes.setdefault((komut, arg), {"t": now, "voters": set()})
+            vote["voters"].add(who)
+            need = NEEDS[komut]
+            self._vote_turn()
+            if (komut, arg) not in self._votes:
+                return komut, f"Oylama tamam: {komut}."
+            self._wake()
+            return komut, f"Oy alındı: {komut} {min(len(vote['voters']), need)}/{need}."
+
+    def _parse(self, text):
+        """(komut, arg) from a chat line, or (None, None). The argument is a resident or a weather word only."""
+        m = re.match(r"\s*!(\w+)\s*(.*)", text or "")
+        komut = fold(m.group(1)) if m else None
+        if komut not in NEEDS:
+            return None, None
+        rest = m.group(2)
+        if komut == "hava":
+            word = fold((rest.split() or [""])[0].lstrip("!"))
+            return (komut, WEATHER_WORDS[word]) if word in WEATHER_WORDS else (None, None)
+        target = find_target(rest, list(self._desk_fn().roster()))
+        return (komut, target) if target else (None, None)
+
+    def _vote_turn(self):
+        """Drop old votes; fire the oldest full vote when no paid event waits and both gaps are open."""
+        now = self._clock()
+        for key in [k for k, v in self._votes.items() if now - v["t"] >= VOTE_WINDOW_S]:
+            del self._votes[key]
+        if self._queue or not self._ready() or (self._last_free is not None and now - self._last_free < FREE_GAP_S):
+            return
+        for (komut, arg), vote in list(self._votes.items()):
+            if len(vote["voters"]) >= NEEDS[komut]:
+                del self._votes[(komut, arg)]
+                if self._free_effect(komut, arg, vote["voters"]):
+                    self._last_free = now  # the paid gap stays as it was: a vote never makes a donor wait
+                return
+
+    def _free_effect(self, komut, arg, voters):
+        """A fixed template only: the viewers' own words never reach the town."""
+        desk = self._desk_fn()
+        if komut == "hava":
+            cmd = {"type": "weather", "weather": arg}
+        elif komut == "selam":
+            cmd = {"type": "phone", "name": arg, "text": "Uzaklardan bir mesaj: Birkaç kişi sana selam söylüyor!"}
+        else:
+            others = [n for n in desk.roster() if n != arg] or [arg]
+            cmd = {"type": "show", "names": [self._rng.choice(others)],
+                   "text": f"Kulağına bir dedikodu çalındı: kasabada {arg} hakkında fısıldaşılıyor."}
+        try:
+            if not desk.submit(cmd)[0]:
+                return False
+        except Exception:
+            return False
+        platform = collections.Counter(p for p, _ in voters).most_common(1)[0][0]
+        desk.feed_add({"type": "bagis", "platform": platform, "tur": "sohbet", "ad": f"{len(voters)} izleyici",
+                       "tutar_tl": None, "kademe": komut, "mesaj": None,
+                       "hedef": None if komut == "hava" else arg, "ses": None})
+        self._flush(desk)
+        return True
 
     def _drain_loop(self, stop):
         while not stop.wait(TICK_S):
@@ -300,11 +333,12 @@ class Bridge:
         return self._last_effect is None or self._clock() - self._last_effect >= EFFECT_GAP_S
 
     def drain(self):
-        """Process the oldest waiting donation when the effect window is open."""
+        """Process the oldest waiting paid event when the effect window is open, else a full chat vote."""
         with self._lock:
             if self._queue and self._ready():
                 self._process(self._queue.popleft())
-            if not self._queue:
+            self._vote_turn()
+            if not self._queue and not self._votes:
                 self._drainer = None  # the timer thread ends itself when nothing waits
 
     def _process(self, item):
@@ -328,9 +362,10 @@ class Bridge:
         desk, text, target, ad = self._desk_fn(), ctx["text"], ctx["target"], ctx["ad"]
         place = _square()
         try:
-            if tier == "hediye":
-                return self._gift(desk, target, min(ctx["tl"], GIFT_MAX)) if target else None
-            if tier == "telefon":
+            if tier == "hediye":  # the wallet top-up rides on the give and lands when it is applied
+                amount = min(ctx["tl"], GIFT_MAX)
+                cmd = target and {"type": "give", "name": target, "amount": amount, "kredi": outside.Credit(amount)}
+            elif tier == "telefon":
                 cmd = text and target and {"type": "phone", "name": target,
                                            "text": f"{ad}: {text}"[:outside.SAY_MAX]}
             elif tier == "not":
@@ -350,12 +385,6 @@ class Bridge:
         except Exception:  # an odd roster must not lose the donation
             return None
 
-    def _gift(self, desk, target, amount):
-        """Give the donation to the resident; the wallet is topped up by the same amount when it is applied."""
-        # the top-up rides on the give and lands when it is applied (outside._give_apply)
-        ok = desk.submit({"type": "give", "name": target, "amount": amount, "kredi": outside.Credit(amount)})[0]
-        return {} if ok else None
-
     def _finish(self, item, tier, ctx, done):
         desk = self._desk_fn()
         text = ctx["text"] if ctx else _commands(item["raw"])[2]
@@ -365,135 +394,32 @@ class Bridge:
             lid = voice.VOICE.register(SPEAKER, text, "say")
             ses = {"name": SPEAKER, "line": lid} if lid else None
         hedef = ctx["target"] if ctx and tier in ("telefon", "not", "hediye") else None
-        entry = {"type": "bagis", "ad": item["ad"], "tutar_tl": item["tl"], "kademe": tier, "mesaj": text,
-                 "hedef": hedef, "ses": ses}
+        entry = {"type": "bagis", "platform": item["platform"], "tur": item["tur"], "ad": item["ad"],
+                 "tutar_tl": item["tl"], "kademe": tier, "mesaj": text, "hedef": hedef, "ses": ses}
         if tier == "felaket":
             entry["olay"] = DISASTERS[(ctx and ctx["disaster"]) or "deprem"]
         desk.feed_add(entry)
         if tier != "tesekkur":
             self._flush(desk)
 
-    # -- poller ------------------------------------------------------------------------------
+
+    # -- readers -----------------------------------------------------------------------------
     def state(self):
         with self._lock:
             self.drain()
-            alive = bool(self._thread and self._thread.is_alive() and self._stop and not self._stop.is_set())
-            return {"acik": alive, "video": self.video, "hata": self.hata,
-                    "anahtar": bool(secrets_store.resolve(KEY_NAME)),
-                    "kademeler": [dict(t) for t in TIERS]}
-
-    def start(self, video):
-        with self._lock:
-            self._halt_poller()
-            self.video, self._chat, self._token, self._first = video, None, None, True
-            self._backoff, self.hata = POLL_S, None
-            if not secrets_store.resolve(KEY_NAME):
-                self.hata = f"YouTube API anahtarı yok; Ayarlar'dan {KEY_NAME} ekle."
-                return
-            self._stop = threading.Event()
-            self._thread = threading.Thread(target=self._run, args=(self._stop,), daemon=True)
-            self._thread.start()
-
-    def _halt_poller(self):
-        """Close the poller; its thread finds its own stop event set and writes nothing more."""
-        if self._stop is not None:
-            self._stop.set()
-        self._stop = self._thread = None
+            yt = self.readers["youtube"].state()
+            # ponytail: the flat YouTube keys are the older /bagis contract; drop them once the page reads platformlar
+            return {**yt, "kademeler": [dict(t) for t in TIERS], "komutlar": [dict(k) for k in KOMUTLAR],
+                    "platformlar": {"youtube": yt, "twitch": self.readers["twitch"].state(),
+                                    "tiktok": {"acik": False, "hata": None}}}
 
     def stop(self):
-        """Close the poller and write what still waits as thanks: a donation is never lost."""
+        """Close every reader and write what still waits as thanks: a paid event is never lost."""
         with self._lock:
-            self._halt_poller()
+            for r in self.readers.values():
+                r.stop()
             self._drain_stop.set()
             self._drain_stop, self._drainer = threading.Event(), None
+            self._votes.clear()
             while self._queue:
                 self._finish(self._queue.popleft(), "tesekkur", None, None)
-
-    def _run(self, stop):
-        due = 0.0
-        while not stop.is_set():
-            if self._clock() >= due:
-                due = self._clock() + self._poll_once(stop)
-            try:
-                self.drain()
-            except Exception:
-                pass
-            stop.wait(TICK_S)
-
-    def _remember(self, mid):
-        self._seen[mid] = True
-        while len(self._seen) > SEEN_MAX:
-            self._seen.popitem(last=False)
-
-    def _fail(self, status, body):
-        self.hata = _reason(status, body)
-        if self.hata == "Canlı yayın sohbeti bitti" and self._stop is not None:
-            self._stop.set()  # the caller checked this is its own stop event
-        wait = min(self._backoff, BACKOFF_MAX_S)
-        self._backoff = min(self._backoff * 2, BACKOFF_MAX_S)
-        return wait
-
-    def _poll_once(self, stop=None):
-        """One poll step; returns the seconds to wait before the next. Never raises. `stop` is the calling
-        thread's own event: once the poller was closed or reopened it is no longer self._stop, and the
-        answer in flight is dropped without touching any shared state."""
-        try:
-            key = secrets_store.resolve(KEY_NAME)
-            q = urllib.parse.quote
-            with self._lock:
-                if stop is not self._stop:
-                    return POLL_S
-                if not key:
-                    self.hata = f"YouTube API anahtarı yok; Ayarlar'dan {KEY_NAME} ekle."
-                    return BACKOFF_MAX_S
-                video, chat, token = self.video, self._chat, self._token
-            if not chat:
-                status, body = _fetch(f"{API}/videos?part=liveStreamingDetails&id={q(video or '')}&key={q(key)}")
-                with self._lock:
-                    if stop is not self._stop:
-                        return POLL_S
-                    if status != 200:
-                        return self._fail(status, body)
-                    items = body.get("items") or []
-                    chat = ((items[0] if items else {}).get("liveStreamingDetails") or {}).get("activeLiveChatId")
-                    if not chat:
-                        self.hata = "Video canlı değil ya da sohbet kapalı"
-                        wait = min(self._backoff, BACKOFF_MAX_S)
-                        self._backoff = min(self._backoff * 2, BACKOFF_MAX_S)
-                        return wait
-                    self._chat = chat
-            url = f"{API}/liveChat/messages?liveChatId={q(chat)}&part=snippet,authorDetails&key={q(key)}"
-            if token:
-                url += f"&pageToken={q(token)}"
-            status, body = _fetch(url)
-            with self._lock:
-                if stop is not self._stop:
-                    return POLL_S
-                if status != 200:
-                    return self._fail(status, body)
-                self.hata, self._backoff = None, POLL_S
-                self._token = body.get("nextPageToken") or self._token
-                first, self._first = self._first, False
-                for it in body.get("items") or []:
-                    self._take(it, skip=first)
-            try:
-                gap = float(body.get("pollingIntervalMillis") or 0) / 1000
-            except (TypeError, ValueError):
-                gap = 0
-            return max(gap, POLL_S)
-        except Exception:
-            with self._lock:
-                if stop is self._stop:
-                    self.hata = "Beklenmeyen bir hata oldu; yeniden denenecek"
-            return min(self._backoff, BACKOFF_MAX_S)
-
-    def _take(self, it, skip):
-        if not isinstance(it, dict) or not it.get("id") or it["id"] in self._seen:
-            return
-        self._remember(it["id"])
-        snip = it.get("snippet") or {}
-        if skip or snip.get("type") != "superChatEvent":
-            return
-        det = snip.get("superChatDetails") or {}
-        self.donate((it.get("authorDetails") or {}).get("displayName"), det.get("amountMicros"),
-                    det.get("currency"), det.get("userComment"))

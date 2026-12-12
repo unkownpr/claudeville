@@ -195,9 +195,12 @@ def api_outside(request):
     return _started_post(request, "/outside", body)
 
 
-BAGIS_FIELDS = {"video", "acik"}
-BAGIS_DENEME_FIELDS = {"ad", "tutar", "para", "mesaj"}
+BAGIS_FIELDS = {"platform", "video", "kanal", "acik"}
+BAGIS_DENEME_FIELDS = {"ad", "tutar", "para", "mesaj", "platform", "tur"}
 BAGIS_CURRENCIES = ("TRY", "USD", "EUR", "GBP")
+# Same lists as bagis.PLATFORMS and bagis.TURLER (the Django process does not import the backend)
+BAGIS_PLATFORMS = ("youtube", "twitch", "tiktok")
+BAGIS_TURLER = ("sohbet", "bagis", "abone", "hediye")
 
 
 def _bad_field():
@@ -205,8 +208,8 @@ def _bad_field():
 
 
 def api_bagis(request):
-    """YouTube donations: GET reads the state, POST {video, acik} sets it (started visitors only).
-    Unknown fields are refused here; the backend checks the values."""
+    """Live stream readers: GET reads the state, POST {platform, video | kanal, acik} sets one (started
+    visitors only). Unknown fields are refused here; the backend checks the values."""
     if request.method == "GET":
         return _started_post(request, "/bagis", method="GET")
     if request.method != "POST":
@@ -214,23 +217,29 @@ def api_bagis(request):
     data = _json_body(request)
     if not set(data) <= BAGIS_FIELDS:
         return _bad_field()
-    if "video" in data and (not isinstance(data["video"], str) or len(data["video"]) > 200):
+    if "platform" in data and data["platform"] not in ("youtube", "twitch"):
         return _bad_field()
+    for k in ("video", "kanal"):
+        if k in data and (not isinstance(data[k], str) or len(data[k]) > 200):
+            return _bad_field()
     if "acik" in data and not isinstance(data["acik"], bool):
         return _bad_field()
     return _started_post(request, "/bagis", data)
 
 
 def api_bagis_deneme(request):
-    """A test donation {ad, tutar, para, mesaj} (started visitors only)."""
+    """A test event {ad, tutar, para, mesaj, platform?, tur?} (started visitors only); a chat line needs no amount."""
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
     data = _json_body(request)
     ad, tutar, para, mesaj = (data.get(k) for k in ("ad", "tutar", "para", "mesaj"))
+    chat = data.get("tur") == "sohbet"
     if (not set(data) <= BAGIS_DENEME_FIELDS
+            or data.get("platform", "youtube") not in BAGIS_PLATFORMS
+            or data.get("tur", "bagis") not in BAGIS_TURLER
             or not isinstance(ad, str) or not 0 < len(ad) <= 40
-            or isinstance(tutar, bool) or not isinstance(tutar, (int, float)) or not 0 < tutar <= 1_000_000
-            or para not in BAGIS_CURRENCIES
+            or (not chat and (isinstance(tutar, bool) or not isinstance(tutar, (int, float))
+                              or not 0 < tutar <= 1_000_000 or para not in BAGIS_CURRENCIES))
             or (mesaj is not None and (not isinstance(mesaj, str) or len(mesaj) > 200))):
         return _bad_field()
     return _started_post(request, "/bagis/deneme", data)

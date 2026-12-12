@@ -361,10 +361,98 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(post.call_args[0][0], "http://127.0.0.1:5000/bagis/deneme")
         self.assertEqual(post.call_args[1]["json"], body)
 
+    def test_new_fields_pass_and_bad_values_stop(self):
+        c = self.client()
+        with mock.patch("translator.views.requests.post", return_value=backend_reply(STATE)) as post:
+            for body in ({"platform": "twitch", "kanal": "abc", "acik": True},):
+                self.assertEqual(self.post(c, "/api/bagis/", body).status_code, 200)
+                self.assertEqual(post.call_args[1]["json"], body)
+            chat = {"ad": "A", "mesaj": "!selam x", "platform": "twitch", "tur": "sohbet"}
+            self.assertEqual(self.post(c, "/api/bagis/deneme/", chat).status_code, 200)
+            self.assertEqual(post.call_args[1]["json"], chat)
+            n = post.call_count
+            for path, bad in (("/api/bagis/", {"platform": "tiktok", "acik": True}),
+                              ("/api/bagis/", {"platform": "twitch", "kanal": 5}),
+                              ("/api/bagis/deneme/", {**chat, "platform": "kick"}),
+                              ("/api/bagis/deneme/", {**chat, "tur": "bedava"}),
+                              ("/api/bagis/deneme/", {"ad": "A", "mesaj": "x", "tur": "hediye"})):
+                self.assertEqual(self.post(c, path, bad).status_code, 400, bad)
+            self.assertEqual(post.call_count, n)
+
+
     def test_methods(self):
         c = self.client()
         self.assertEqual(c.get("/api/bagis/deneme/").status_code, 405)
         self.assertEqual(c.delete("/api/bagis/").status_code, 405)
+
+
+PLATFORM_DRIVER = BANNER_DRIVER.split("const out = {};")[0] + r"""
+const out = [];
+for (const o of [{ platform: "twitch", ad: "Ali", tutar_tl: 40, kademe: "telefon", hedef: "Ayşe Yılmaz" },
+                 { platform: "tiktok", tur: "hediye", ad: "Su", tutar_tl: 300, kademe: "hediye", hedef: "Can Er" },
+                 { platform: "twitch", tur: "abone", ad: "Veli", tutar_tl: 200, kademe: "gok" },
+                 { platform: "youtube", tur: "sohbet", ad: "3 izleyici", tutar_tl: null, kademe: "selam", hedef: "Ayşe Yılmaz" },
+                 { platform: "twitch", tur: "sohbet", ad: "5 izleyici", tutar_tl: null, kademe: "dedikodu", hedef: "Mehmet Kaya" },
+                 { platform: "<b>x</b>", ad: "Ali", tutar_tl: 5 }]) {
+  bagis(item(o)); out.push([view().main, view().effect]); fire();
+}
+console.log(JSON.stringify(out));
+"""
+
+
+class BannerPlatformTest(unittest.TestCase):
+    def test_platform_name_type_and_chat_effects(self):
+        got = node_run({"page.html": render_to_string("home/bagis_script.html", {})}, PLATFORM_DRIVER)
+        self.assertEqual(got, [["Twitch · Ali · 40 TL", "Ayşe'nin telefonuna mesaj"],
+                               ["TikTok · Su · 300 TL", "Can'a hediye"],
+                               ["Twitch · Veli · abone oldu", "Gökten bir ses!"],
+                               ["YouTube · 3 izleyici · sohbet oyu", "Ayşe'ye selam"],
+                               ["Twitch · 5 izleyici · sohbet oyu", "Mehmet hakkında dedikodu"],
+                               ["Ali · 5 TL", "Teşekkürler!"]])
+
+
+AYARLAR_TWITCH_DRIVER = AYARLAR_DRIVER.split("(async () => {")[0].replace(
+    'let state = { acik: false,',
+    'let state = { platformlar: { twitch: { acik: false, kanal: null, bagli: false, hata: null } }, '
+    'komutlar: [{ ad: "selam", oy: 3, etki: "!selam <sakin>: selam" }], acik: false,').replace(
+    'if (url === "/u/api_bagis" && method === "POST") {',
+    'if (url === "/u/api_bagis" && method === "POST" && body.platform === "twitch") { state = Object.assign({}, state, '
+    '{ platformlar: { twitch: { acik: body.acik, kanal: body.kanal, bagli: false, hata: null } } }); return reply(200, state); }\n'
+    '    if (url === "/u/api_bagis" && method === "POST") {') + r"""
+(async () => {
+  const out = {};
+  await settle();
+  const e = id => doc.getElementById(id);
+  out.state0 = e("ay-tw-state").textContent; out.toggle0 = e("ay-tw-toggle").textContent;
+  out.cmds = e("ay-yt-komutlar").children.map(c => c.textContent);
+  e("ay-tw-kanal").value = " yayinci "; e("ay-tw-toggle").fire("click"); await settle();
+  out.post = calls.filter(c => c.method === "POST").map(c => c.body);
+  out.state1 = e("ay-tw-state").textContent; out.toggle1 = e("ay-tw-toggle").textContent;
+  e("ay-yt-platform").value = "twitch"; e("ay-yt-tur").value = "sohbet";
+  e("ay-yt-ad").value = "Deniz"; e("ay-yt-mesaj").value = "!selam Ayşe";
+  e("ay-yt-form").fire("submit"); await settle();
+  e("ay-yt-platform").value = "tiktok"; e("ay-yt-tur").value = "hediye"; e("ay-yt-tutar").value = "300"; e("ay-yt-para").value = "TRY";
+  e("ay-yt-form").fire("submit"); await settle();
+  out.deneme = calls.filter(c => c.url === "/u/api_bagis_deneme").map(c => c.body);
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+class AyarlarTwitchTest(unittest.TestCase):
+    def test_connect_state_commands_and_trial_types(self):
+        html = render_to_string("home/ayarlar.html", {})
+        html = html.replace("/api/bagis/deneme/", "/u/api_bagis_deneme").replace("/api/bagis/", "/u/api_bagis")
+        for ident in ("ay-tw-state", "ay-tw-kanal", "ay-tw-toggle", "ay-tw-err", "ay-yt-komutlar", "ay-yt-platform", "ay-yt-tur"):
+            self.assertIn(f'id="{ident}"', html)
+        got = node_run({"page.html": html}, AYARLAR_TWITCH_DRIVER)
+        self.assertEqual((got["state0"], got["toggle0"]), ("Durum: kapalı", "Bağla"))
+        self.assertEqual(got["cmds"], ["!selam <sakin>: selam (3 kişi)"])
+        self.assertEqual(got["post"], [{"platform": "twitch", "kanal": "yayinci", "acik": True}])
+        self.assertEqual((got["state1"], got["toggle1"]), ("Durum: bağlanıyor", "Kopar"))
+        self.assertEqual(got["deneme"], [
+            {"ad": "Deniz", "mesaj": "!selam Ayşe", "platform": "twitch", "tur": "sohbet"},
+            {"ad": "Deniz", "tutar": 300, "para": "TRY", "mesaj": "!selam Ayşe", "platform": "tiktok", "tur": "hediye"}])
 
 
 if __name__ == "__main__":

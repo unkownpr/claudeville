@@ -62,21 +62,40 @@
     <p id="ay-key-msg" class="ay-msg" role="status"></p>
   </section>
   <section id="ay-yt" class="ay-sec" aria-labelledby="ay-yt-h">
-    <h2 id="ay-yt-h">YouTube</h2>
-    <p class="ay-hint">Canlı yayındaki bağışlar köyde yankılanır. Anahtar (YOUTUBE_API_KEY) yukarıdaki Anahtarlar bölümünde girilir; kasaba başlatılmış olmalı.</p>
+    <h2 id="ay-yt-h">Canlı yayın</h2>
+    <p class="ay-hint">Yayındaki bağışlar ve sohbet komutları köyde yankılanır; kasaba başlatılmış olmalı.</p>
+    <h3>YouTube</h3>
+    <p class="ay-hint">Anahtar (YOUTUBE_API_KEY) yukarıdaki Anahtarlar bölümünde girilir.</p>
     <p id="ay-yt-state" class="ay-hint">Anahtar: -</p>
     <label class="ay-row" for="ay-yt-video"><span>Video</span><input id="ay-yt-video" type="text" maxlength="200" placeholder="video ID ya da bağlantı" autocomplete="off" spellcheck="false"></label>
     <div class="ay-row"><button id="ay-yt-toggle" type="button" class="pp-btn primary ay-submit">Aç</button></div>
     <p id="ay-yt-err" class="ay-msg" role="status"></p>
+    <h3>Twitch</h3>
+    <p class="ay-hint">Anahtar gerekmez: sohbet, Bits ve abonelikler anonim okunur.</p>
+    <p id="ay-tw-state" class="ay-hint">Durum: kapalı</p>
+    <label class="ay-row" for="ay-tw-kanal"><span>Kanal</span><input id="ay-tw-kanal" type="text" maxlength="200" placeholder="kanal adı ya da bağlantı" autocomplete="off" spellcheck="false"></label>
+    <div class="ay-row"><button id="ay-tw-toggle" type="button" class="pp-btn primary ay-submit">Bağla</button></div>
+    <p id="ay-tw-err" class="ay-msg" role="status"></p>
+    <h3>TikTok</h3>
+    <p class="ay-hint">TikTok'un resmî canlı yayın API'si yok; bağlantı kurulmaz. Hediyeler aşağıdaki denemeyle denenir.</p>
+    <h3>Bağış kademeleri</h3>
     <ul id="ay-yt-tiers" class="ay-list"></ul>
-    <h3>Deneme bağışı</h3>
+    <h3>Sohbet komutları</h3>
+    <ul id="ay-yt-komutlar" class="ay-list"></ul>
+    <h3>Deneme olayı</h3>
     <form id="ay-yt-form" class="ay-form" autocomplete="off">
+      <label class="ay-field" for="ay-yt-platform"><span>Platform</span>
+        <select id="ay-yt-platform"><option value="youtube">YouTube</option><option value="twitch">Twitch</option><option value="tiktok">TikTok</option></select>
+      </label>
+      <label class="ay-field" for="ay-yt-tur"><span>Tür</span>
+        <select id="ay-yt-tur"><option value="bagis">Bağış</option><option value="abone">Abone</option><option value="hediye">Hediye</option><option value="sohbet">Sohbet</option></select>
+      </label>
       <label class="ay-field" for="ay-yt-ad"><span>Ad</span><input id="ay-yt-ad" type="text" maxlength="40" autocomplete="off"></label>
       <label class="ay-field" for="ay-yt-tutar"><span>Tutar</span><input id="ay-yt-tutar" type="number" min="1" step="any" value="50"></label>
       <label class="ay-field" for="ay-yt-para"><span>Para</span>
         <select id="ay-yt-para"><option value="TRY">TRY</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="GBP">GBP</option></select>
       </label>
-      <label class="ay-field" for="ay-yt-mesaj"><span>Mesaj</span><input id="ay-yt-mesaj" type="text" maxlength="200" autocomplete="off"></label>
+      <label class="ay-field" for="ay-yt-mesaj"><span>Mesaj</span><input id="ay-yt-mesaj" type="text" maxlength="200" autocomplete="off" placeholder="sohbette ör. !selam Ayşe"></label>
       <button id="ay-yt-send" type="submit" class="pp-btn ay-submit">Gönder</button>
     </form>
     <p id="ay-yt-msg" class="ay-msg" role="status"></p>
@@ -287,18 +306,27 @@
 </script>
 
 <script type="text/javascript">
-	// ---- YouTube donations (uses the helpers of the script above)
+	// ---- YouTube donations, Twitch, chat commands (uses the helpers of the script above)
 	const AY_BAGIS_URL = "{% url 'api_bagis' %}", AY_BAGIS_DENEME_URL = "{% url 'api_bagis_deneme' %}";
-	let ytOpen = false;
+	let ytOpen = false, twOpen = false;
 	function ytRender(d) {
 		ytOpen = !!d.acik;
 		ayEl("ay-yt-state").textContent = "Anahtar: " + (d.anahtar ? "var" : "yok");
 		if (typeof d.video === "string") ayEl("ay-yt-video").value = d.video;
 		ayEl("ay-yt-toggle").textContent = ytOpen ? "Kapat" : "Aç";
 		ayNote("ay-yt-err", d.hata || "", false);
+		const tw = (d.platformlar && d.platformlar.twitch) || {};
+		twOpen = !!tw.acik;
+		ayEl("ay-tw-state").textContent = "Durum: " + (!twOpen ? "kapalı" : tw.bagli ? "bağlı" : "bağlanıyor");
+		if (typeof tw.kanal === "string") ayEl("ay-tw-kanal").value = tw.kanal;
+		ayEl("ay-tw-toggle").textContent = twOpen ? "Kopar" : "Bağla";
+		ayNote("ay-tw-err", tw.hata || "", false);
 		const list = ayEl("ay-yt-tiers");
 		list.replaceChildren();
 		for (const k of d.kademeler || []) ayRow(list, "≥" + k.min_tl + " TL — " + k.etki);
+		const cmds = ayEl("ay-yt-komutlar");
+		cmds.replaceChildren();
+		for (const k of d.komutlar || []) ayRow(cmds, k.etki + " (" + k.oy + " kişi)");
 	}
 	async function ytLoad() {
 		try {
@@ -308,17 +336,23 @@
 			else ayNote("ay-yt-err", r.status === 403 ? "Önce kasabada Başlat'a bas." : (d.message || "Okunamadı."), false);
 		} catch (err) { ayNote("ay-yt-err", "Sunucuya ulaşılamadı.", false); }
 	}
-	async function ytToggle() {
+	async function bagisPost(body, errId) {
 		try {
-			const r = await ayPost(AY_BAGIS_URL, "POST", { video: ayEl("ay-yt-video").value.trim(), acik: !ytOpen });
+			const r = await ayPost(AY_BAGIS_URL, "POST", body);
 			const d = await r.json();
 			if (r.ok) ytRender(d);
-			else ayNote("ay-yt-err", d.message || "Kaydedilemedi.", false);
-		} catch (err) { ayNote("ay-yt-err", "Sunucuya ulaşılamadı.", false); }
+			else ayNote(errId, d.message || "Kaydedilemedi.", false);
+		} catch (err) { ayNote(errId, "Sunucuya ulaşılamadı.", false); }
 	}
+	const ytToggle = () => bagisPost({ video: ayEl("ay-yt-video").value.trim(), acik: !ytOpen }, "ay-yt-err");
+	const twToggle = () => bagisPost({ platform: "twitch", kanal: ayEl("ay-tw-kanal").value.trim(), acik: !twOpen }, "ay-tw-err");
 	async function ytTest() {
-		const body = { ad: ayEl("ay-yt-ad").value.trim(), tutar: Number(ayEl("ay-yt-tutar").value),
-			para: ayEl("ay-yt-para").value, mesaj: ayEl("ay-yt-mesaj").value.trim() };
+		const platform = ayEl("ay-yt-platform").value || "youtube", tur = ayEl("ay-yt-tur").value || "bagis";
+		const body = { ad: ayEl("ay-yt-ad").value.trim() };
+		if (tur !== "sohbet") { body.tutar = Number(ayEl("ay-yt-tutar").value); body.para = ayEl("ay-yt-para").value; }
+		body.mesaj = ayEl("ay-yt-mesaj").value.trim();
+		if (platform !== "youtube") body.platform = platform;
+		if (tur !== "bagis") body.tur = tur;
 		try {
 			const r = await ayPost(AY_BAGIS_DENEME_URL, "POST", body);
 			const d = await r.json();
@@ -326,6 +360,7 @@
 		} catch (err) { ayNote("ay-yt-msg", "Sunucuya ulaşılamadı.", false); }
 	}
 	ayEl("ay-yt-toggle").addEventListener("click", ytToggle);
+	ayEl("ay-tw-toggle").addEventListener("click", twToggle);
 	ayEl("ay-yt-form").addEventListener("submit", function (e) { e.preventDefault(); ytTest(); });
 	ytLoad();
 	// ---- end YouTube

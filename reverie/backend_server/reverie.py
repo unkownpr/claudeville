@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from flask import Flask, Response, jsonify, request
 
 import bagis
+import canli_twitch
+import canli_youtube
 import cli_interface as cli
 import outside
 import secrets_store
@@ -275,6 +277,11 @@ SERVE = os.environ.get("CLAUDEVILLE_SERVE") == "1"
 # restart or a stop carries an old one and is refused.
 START_ID_HEADER = "X-Start-Id"
 # Resident sets the web start may pick: a fixed list, never a path from the request
+# Live stream readers a page can open: platform -> (request field and reader attribute, parser, Turkish refusal)
+LIVE_READERS = {
+    "youtube": ("video", canli_youtube.parse_video, "Geçerli bir YouTube video kimliği ya da bağlantısı gir."),
+    "twitch": ("kanal", canli_twitch.parse_channel, "Geçerli bir Twitch kanal adı ya da bağlantısı gir."),
+}
 START_BASES = {
     "6": "base_cinarli_n6",
     "8": "base_cinarli_n8",
@@ -1218,10 +1225,11 @@ class ReverieServer:
                 return jsonify({"error": "bad settings", "message": bad}), 400
             return jsonify(voice.VOICE.status())
 
-        # ---- bagis: YouTube Super Chat bridge (bagis.py); a donation is an owner action in town
+        # ---- bagis: live stream bridge (bagis.py); a paid event or a chat vote is an owner action in town
         @self.flask_app.route("/bagis", methods=["GET", "POST"])
         def handle_bagis():
-            """GET: state + tier table. POST {video, acik}: point the poller at a live video, open or close it."""
+            """GET: state, tier and command tables. POST {platform, video | kanal, acik}: point a reader at a
+            YouTube video or a Twitch channel, open or close it."""
             if not _from_loopback():
                 return jsonify({"error": "forbidden"}), 403
             if not _start_ok():
@@ -1230,19 +1238,25 @@ class ReverieServer:
             if request.method == "POST":
                 data = request.get_json(silent=True)
                 data = data if isinstance(data, dict) else {}
-                video = bagis.parse_video(data.get("video")) if data.get("video") not in (None, "") else bridge.video
-                if video is None:
-                    return jsonify({"error": "bad video", "message": "Geçerli bir YouTube video kimliği ya da bağlantısı gir."}), 400
+                platform = data.get("platform", "youtube")
+                if platform not in LIVE_READERS:
+                    return jsonify({"error": "bad platform", "message": "Bu platform bağlanamıyor."}), 400
+                field, parse, problem = LIVE_READERS[platform]
+                reader = bridge.readers[platform]
+                given = data.get(field)
+                target = parse(given) if given not in (None, "") else getattr(reader, field)
+                if target is None:
+                    return jsonify({"error": "bad " + field, "message": problem}), 400
                 if data.get("acik") is True:
-                    bridge.start(video)
+                    reader.start(target)
                 else:
-                    bridge.stop()
-                    bridge.video = video
+                    reader.stop()
+                    setattr(reader, field, target)
             return jsonify(bridge.state())
 
         @self.flask_app.route("/bagis/deneme", methods=["POST"])
         def handle_bagis_trial():
-            """A test donation through the same path as a real Super Chat: {ad, tutar, para, mesaj}."""
+            """A test event through the same path as a real one: {ad, tutar, para, mesaj, platform?, tur?}."""
             if not _from_loopback():
                 return jsonify({"error": "forbidden"}), 403
             if not _start_ok():
@@ -1250,20 +1264,32 @@ class ReverieServer:
             data = request.get_json(silent=True)
             data = data if isinstance(data, dict) else {}
             ad, tutar, para, mesaj = data.get("ad"), data.get("tutar"), data.get("para"), data.get("mesaj", "")
+            platform, tur = data.get("platform", "youtube"), data.get("tur", "bagis")
             problem = None
-            if not isinstance(ad, str) or not 1 <= len(ad.strip()) <= bagis.NAME_MAX:
+            if platform not in bagis.PLATFORMS:
+                problem = "Platform youtube, twitch ya da tiktok olmalı."
+            elif tur not in bagis.TURLER:
+                problem = "Tür sohbet, bagis, abone ya da hediye olmalı."
+            elif not isinstance(ad, str) or not 1 <= len(ad.strip()) <= bagis.NAME_MAX:
                 problem = f"Ad 1-{bagis.NAME_MAX} karakter olmalı."
-            elif type(tutar) not in (int, float) or not math.isfinite(tutar) or not 0 < tutar <= bagis.TUTAR_MAX:
+            elif tur != "sohbet" and (type(tutar) not in (int, float) or not math.isfinite(tutar)
+                                      or not 0 < tutar <= bagis.TUTAR_MAX):
                 problem = f"Tutar 0 ile {bagis.TUTAR_MAX:,} arasında bir sayı olmalı.".replace(",", ".")
-            elif not isinstance(para, str) or not re.fullmatch(r"[A-Za-z]{3}", para):
+            elif tur != "sohbet" and (not isinstance(para, str) or not re.fullmatch(r"[A-Za-z]{3}", para)):
                 problem = "Para birimi 3 harf olmalı (TRY, USD, EUR, GBP)."
             elif not isinstance(mesaj, str) or len(mesaj) > bagis.MSG_MAX:
                 problem = f"Mesaj en çok {bagis.MSG_MAX} karakter olmalı."
             if problem:
                 return jsonify({"ok": False, "message": problem, "kademe": ""}), 400
-            kademe, queued = self._get_bagis().donate(ad, int(tutar * 1_000_000), para, mesaj)
-            message = (f"Bağış sıraya alındı ({kademe}); köy etkisi {bagis.EFFECT_GAP_S} saniyede bir işlenir."
-                       if queued else f"Bağış işlendi ({kademe}).")
+            bridge = self._get_bagis()
+            if tur == "sohbet":
+                komut, message = bridge.chat(platform, ad.strip(), mesaj)
+                return jsonify({"ok": bool(komut), "message": message, "kademe": komut})
+            micros = int(tutar * 1_000_000)
+            kademe, queued = bridge.olay({"platform": platform, "tur": tur, "ad": ad, "mesaj": mesaj,
+                                          "tutar_tl": bagis.to_tl(micros, para)})
+            message = (f"Olay sıraya alındı ({kademe}); köy etkisi {bagis.EFFECT_GAP_S} saniyede bir işlenir."
+                       if queued else f"İşlendi ({kademe}).")
             return jsonify({"ok": True, "message": message, "kademe": kademe})
 
         # ---- secrets: named keys typed on the Ayarlar page. A value never comes back.
