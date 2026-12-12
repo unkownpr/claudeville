@@ -10,6 +10,7 @@ import re
 import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, NamedTuple
 
@@ -27,6 +28,39 @@ class Reply(NamedTuple):
     error: str | None
     # an 'api' fault that is only load (HTTP 429 / 529), not a fault of the key or account
     transient: bool = False
+
+
+DEEPSEEK_HOST = "api.deepseek.com"
+# DeepSeek takes response_format text | json_object only; json_object needs the word "json" and the
+# shape in the prompt. The shape goes at the END of the system message so what comes before it
+# (rules, identity) stays byte-identical between calls and hits the prefix cache.
+_JSON_SCHEMA_NOTE = ("Reply with exactly one JSON object and nothing else. "
+                     "It must match this JSON Schema:\n")
+# ponytail: USD per 1M tokens (hit, miss, out), normal hours, from api-docs.deepseek.com; the
+# discount hours (half price) are not modelled, so the summary is an upper bound. Update by hand.
+PRICES_PER_M = {"deepseek-flash": (0.006, 0.3, 1.2)}
+
+
+def is_deepseek(base_url: str) -> bool:
+    return urllib.parse.urlsplit(base_url).hostname == DEEPSEEK_HOST
+
+
+def cost_usd(model: str, usage: dict | None) -> float | None:
+    """USD of one call (or a sum of calls) from cache hit/miss/out tokens; None when the usage has
+    no cache fields (not DeepSeek) or the model has no price in the table."""
+    price = PRICES_PER_M.get(model)
+    if price is None or not usage or "cache_hit_tokens" not in usage:
+        return None
+    hit, miss, out = price
+    return (usage["cache_hit_tokens"] * hit + usage.get("cache_miss_tokens", 0) * miss
+            + usage.get("out_tokens", 0) * out) / 1_000_000
+
+
+def _with_schema_note(messages: list[dict], schema: dict) -> list[dict]:
+    note = _JSON_SCHEMA_NOTE + json.dumps(schema, ensure_ascii=False, sort_keys=True)
+    if messages and messages[0].get("role") == "system":
+        return [{**messages[0], "content": f"{messages[0]['content']}\n\n{note}"}, *messages[1:]]
+    return [{"role": "system", "content": note}, *messages]
 
 
 def _http(method: str, url: str, body: dict | None, timeout: float,
@@ -95,7 +129,11 @@ def chat(
     }
     if not api_key:
         body["chat_template_kwargs"] = {"enable_thinking": False}
-    if schema is not None:
+    if schema is not None and is_deepseek(base_url):
+        body["messages"] = _with_schema_note(messages, schema)
+        body["response_format"] = {"type": "json_object"}
+        body["thinking"] = {"type": "disabled"}  # on by default; its tokens bill as output (2026-12-12: 56% of a run)
+    elif schema is not None:
         body["response_format"] = {"type": "json_schema", "json_schema": {"name": "reply", "schema": schema}}
     try:
         url = base_url.rstrip("/") + "/chat/completions"
@@ -117,12 +155,12 @@ def chat(
         text = _THINK.sub("", choice["message"]["content"] or "").strip()
         finish = choice.get("finish_reason")
         usage = data.get("usage") or {}
-        return Reply(
-            text,
-            {"in_tokens": int(usage.get("prompt_tokens") or 0), "out_tokens": int(usage.get("completion_tokens") or 0)},
-            finish,
-            None,
-        )
+        counted = {"in_tokens": int(usage.get("prompt_tokens") or 0),
+                   "out_tokens": int(usage.get("completion_tokens") or 0)}
+        if "prompt_cache_hit_tokens" in usage:  # DeepSeek's automatic prefix cache
+            counted["cache_hit_tokens"] = int(usage.get("prompt_cache_hit_tokens") or 0)
+            counted["cache_miss_tokens"] = int(usage.get("prompt_cache_miss_tokens") or 0)
+        return Reply(text, counted, finish, None)
     except (KeyError, IndexError, TypeError, ValueError):
         return Reply("", None, None, "api")
 
