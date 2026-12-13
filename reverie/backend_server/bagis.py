@@ -1,7 +1,7 @@
 """Live stream bridge: a paid event or a chat vote from YouTube, Twitch or TikTok becomes an owner action in town.
 
 No model call: every tier and every chat command maps to an action that already exists (phone, show, event,
-weather, give). The platform readers (canli_youtube, canli_twitch) turn their chat into one event shape,
+weather, give). The platform readers (canli_youtube, canli_twitch, canli_kick, canli_tiktok) turn their chat into one event shape,
 `{platform, ad, tutar_tl, mesaj, tur}`, and hand it to Bridge.olay. Viewer text is untrusted data: it is
 filtered here, and a free chat line never reaches the town as text, only as a vote for a fixed template.
 """
@@ -14,19 +14,20 @@ import traceback
 import time
 import unicodedata
 
+import canli_kick
+import canli_tiktok
 import canli_twitch
 import canli_youtube
+import kur
 import outside
 import voice
 from persona import places
 from persona.turkce import fold
 
 SPEAKER = "Gökten Ses"
-PLATFORMS = {"youtube": "YouTube", "twitch": "Twitch", "tiktok": "TikTok"}
+PLATFORMS = {"youtube": "YouTube", "twitch": "Twitch", "kick": "Kick", "tiktok": "TikTok"}
 TURLER = ("sohbet", "bagis", "abone", "hediye")
 
-# ponytail: hand-set TL per unit of currency; change it here when the rate drifts, no live rate call
-RATES = {"TRY": 1, "USD": 40, "EUR": 45, "GBP": 52}
 
 # One table: (ad, min TL, what it does in town). The largest tier the amount reaches is used.
 TIERS = [
@@ -99,15 +100,11 @@ def tier_for(tl: int) -> str:
 
 
 def to_tl(amount_micros, currency) -> int:
-    """TL value of a donation (whole TL, rounded down); 0 for a bad amount or an unknown currency."""
+    """Micros of a currency -> kur.tl."""
     try:
-        micros = int(amount_micros)
+        return kur.tl(int(amount_micros) / 1e6, currency)
     except (TypeError, ValueError):
         return 0
-    rate = RATES.get(str(currency or "").upper())
-    if rate is None or micros <= 0:
-        return 0
-    return int(micros / 1e6 * rate)
 
 
 def profane(text) -> bool:
@@ -197,7 +194,8 @@ class Bridge:
         self._viewers = collections.OrderedDict()  # (platform, ad) -> time of the last command
         self._drainer = None
         self._drain_stop = threading.Event()
-        self.readers = {"youtube": canli_youtube.YouTube(self), "twitch": canli_twitch.Twitch(self)}
+        self.readers = {"youtube": canli_youtube.YouTube(self), "twitch": canli_twitch.Twitch(self),
+                        "kick": canli_kick.Kick(self), "tiktok": canli_tiktok.TikTok(self)}
 
     # -- events ------------------------------------------------------------------------------
     def olay(self, ev):
@@ -409,9 +407,8 @@ class Bridge:
             self.drain()
             yt = self.readers["youtube"].state()
             # ponytail: the flat YouTube keys are the older /bagis contract; drop them once the page reads platformlar
-            return {**yt, "kademeler": [dict(t) for t in TIERS], "komutlar": [dict(k) for k in KOMUTLAR],
-                    "platformlar": {"youtube": yt, "twitch": self.readers["twitch"].state(),
-                                    "tiktok": {"acik": False, "hata": None}}}
+            return {**yt, "kademeler": [dict(t) for t in TIERS], "komutlar": [dict(k) for k in KOMUTLAR], "kur": kur.state(),
+                    "platformlar": {name: r.state() for name, r in self.readers.items()}}
 
     def stop(self):
         """Close every reader and write what still waits as thanks: a paid event is never lost."""

@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from flask import Flask, Response, jsonify, request
 
 import bagis
+import canli_kick
+import canli_tiktok
 import canli_twitch
 import canli_youtube
 import cli_interface as cli
@@ -281,6 +283,8 @@ START_ID_HEADER = "X-Start-Id"
 LIVE_READERS = {
     "youtube": ("video", canli_youtube.parse_video, "Geçerli bir YouTube video kimliği ya da bağlantısı gir."),
     "twitch": ("kanal", canli_twitch.parse_channel, "Geçerli bir Twitch kanal adı ya da bağlantısı gir."),
+    "kick": ("kanal", canli_kick.parse_channel, "Geçerli bir Kick kanal adı, bağlantısı ya da sohbet odası numarası gir."),
+    "tiktok": ("kanal", canli_tiktok.parse_channel, "Geçerli bir TikTok kullanıcı adı ya da bağlantısı gir."),
 }
 START_BASES = {
     "6": "base_cinarli_n6",
@@ -1267,7 +1271,7 @@ class ReverieServer:
             platform, tur = data.get("platform", "youtube"), data.get("tur", "bagis")
             problem = None
             if platform not in bagis.PLATFORMS:
-                problem = "Platform youtube, twitch ya da tiktok olmalı."
+                problem = "Platform youtube, twitch, kick ya da tiktok olmalı."
             elif tur not in bagis.TURLER:
                 problem = "Tür sohbet, bagis, abone ya da hediye olmalı."
             elif not isinstance(ad, str) or not 1 <= len(ad.strip()) <= bagis.NAME_MAX:

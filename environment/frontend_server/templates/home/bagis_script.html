@@ -41,7 +41,7 @@
 		dedikodu: it => it.hedef ? firstName(it.hedef) + " hakkında dedikodu" : "Bir dedikodu dolaşıyor",
 	};
 	// The platform name comes from this table, never from the item itself
-	const PLATFORM = { youtube: "YouTube", twitch: "Twitch", tiktok: "TikTok" };
+	const PLATFORM = { youtube: "YouTube", twitch: "Twitch", kick: "Kick", tiktok: "TikTok" };
 	function headline(it) {
 		const parts = [];
 		if (Object.prototype.hasOwnProperty.call(PLATFORM, it.platform)) parts.push(PLATFORM[it.platform]);

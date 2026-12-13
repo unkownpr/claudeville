@@ -199,7 +199,7 @@ BAGIS_FIELDS = {"platform", "video", "kanal", "acik"}
 BAGIS_DENEME_FIELDS = {"ad", "tutar", "para", "mesaj", "platform", "tur"}
 BAGIS_CURRENCIES = ("TRY", "USD", "EUR", "GBP")
 # Same lists as bagis.PLATFORMS and bagis.TURLER (the Django process does not import the backend)
-BAGIS_PLATFORMS = ("youtube", "twitch", "tiktok")
+BAGIS_PLATFORMS = ("youtube", "twitch", "kick", "tiktok")
 BAGIS_TURLER = ("sohbet", "bagis", "abone", "hediye")
 
 
@@ -217,7 +217,7 @@ def api_bagis(request):
     data = _json_body(request)
     if not set(data) <= BAGIS_FIELDS:
         return _bad_field()
-    if "platform" in data and data["platform"] not in ("youtube", "twitch"):
+    if "platform" in data and data["platform"] not in BAGIS_PLATFORMS:
         return _bad_field()
     for k in ("video", "kanal"):
         if k in data and (not isinstance(data[k], str) or len(data[k]) > 200):
