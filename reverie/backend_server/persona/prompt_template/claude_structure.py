@@ -58,21 +58,24 @@ class BudgetExceeded(RuntimeError):
 
 
 def spent_usd() -> float:
-    return _spent_usd
+    """Claude spend plus priced remote calls (DeepSeek); a local model adds nothing."""
+    return _spent_usd + _remote_cost.get("cost_usd", 0.0)
+
+
+def _remote_out() -> bool:
+    """Priced remote calls (DeepSeek) reached the limit; a free local model never does."""
+    cost = _remote_cost.get("cost_usd", 0.0)
+    return cost > 0 and cost >= BUDGET_USD
 
 
 def over_budget() -> bool:
-    if PROVIDER == "openai":  # a local model costs nothing: no budget
-        return False
-    return _spent_usd >= BUDGET_USD
+    return _remote_out() or (PROVIDER != "openai" and _spent_usd >= BUDGET_USD)
 
 
 def _budget_out(persona_name: str) -> bool:
-    """The resident's call is a Claude call and the money is gone (an OpenAI-compatible
-    profile has no budget here, a Claude profile of a resident has it)."""
-    if _is_local(persona_name):
-        return False
-    return over_budget() or (PROVIDER == "openai" and _spent_usd >= BUDGET_USD)
+    """The money is gone for this resident's call: a Claude call counts Claude spend, any call
+    stops once priced remote (DeepSeek) calls reach the limit."""
+    return _remote_out() or (not _is_local(persona_name) and _spent_usd >= BUDGET_USD)
 
 
 def set_budget_usd(value: float) -> None:
