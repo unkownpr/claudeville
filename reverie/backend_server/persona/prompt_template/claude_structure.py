@@ -1856,6 +1856,12 @@ def build_step_prompt(
                 obj_str = ", ".join(objects) if objects else "no objects"
                 location_lines.append(f"    - {arena} ({obj_str})")
     location_str = "\n".join(location_lines) if location_lines else "(none available)"
+    town_now_str = ""
+    if _town_name():
+        rooms = _room_uses_line(accessible_locations)
+        if rooms:
+            location_str += f"\n{rooms}"
+        town_now_str = _town_now(persona)
     # Over the compaction limit a compaction waits for the scene: the session already
     # holds the static rules and the same place list, and each step prompt eats the
     # slack to the ceiling (run 16: 4 of 9 compactions hit it mid-scene, ~4K a call)
@@ -2118,7 +2124,7 @@ YOUR MONEY (keep the figures to yourself: never quote a price, a total or what s
 {perception_str}
 
 === NEARBY PEOPLE (can talk) ===
-{nearby_str}{in_sight_str}
+{nearby_str}{in_sight_str}{town_now_str}
 
 === ACCESSIBLE LOCATIONS ===
 {location_str}{copy_rule}
@@ -2311,6 +2317,87 @@ def _known_far(persona, here=()) -> list[str]:
             return float("inf")
         return max(abs(there[0] - tile[0]), abs(there[1] - tile[1]))
     return sorted(names, key=far)[:KNOWN_CALL_MAX]
+
+
+# What a room is for, by a word of its (Turkish) arena name; the registry's wc and bedroom
+# flags decide first and last. Seen by the resident, so Turkish (2026-12-13: residents did
+# things in the wrong room and could not say where the others were).
+ROOM_USES = (
+    ("fırın salonu", "ekmek pişirilir, satılır"),
+    ("lokanta salonu", "yemek yenir"),
+    ("kıraathane salonu", "çay içilir, sohbet edilir, oyun oynanır"),
+    ("mutfa", "yemek pişirilir, yenir"),
+    ("oturma odası", "oturulur, sohbet edilir"),
+    ("sınıf", "ders yapılır"),
+    ("kütüphane", "kitap okunur, ders çalışılır"),
+    ("koridor", "geçilir"),
+    ("bahçe", "açık havada oturulur"),
+    ("meydan", "buluşulur, gezilir"),
+    ("dükkân", "alışveriş yapılır"),
+)
+TOWN_NOW_MAX = 16  # residents listed in the town-now section
+TOWN_ACT_CHARS = 40  # a resident's action, shortened
+
+
+def room_use(sector, arena) -> str:
+    """ "yemek pişirilir, yenir" for a kitchen: what the room is for, or ''."""
+    flags = places.active().arenas.get(f"{sector}:{arena}") or {}
+    if flags.get("wc"):
+        return "tuvalet, yıkanılır"
+    name = fold(arena)
+    for word, use in ROOM_USES:
+        if fold(word) in name:
+            return use
+    if flags.get("bedroom"):
+        return "uyunur, oturulur" if name == "ana oda" else "uyunur"
+    return ""
+
+
+def _room_uses_line(accessible_locations) -> str:
+    """ 'ODALAR NE İÇİN: mutfak, lokanta mutfağı: yemek pişirilir, yenir; ...' for the rooms
+    on the list, grouped by use."""
+    rooms = {}  # use -> arena names
+    for sector, arenas in (accessible_locations or {}).items():
+        for arena in arenas or {}:
+            use = room_use(sector, arena)
+            if use and arena not in rooms.setdefault(use, []):
+                rooms[use].append(arena)
+    groups = [f"{', '.join(names)}: {use}" for use, names in rooms.items() if names]
+    return "ODALAR NE İÇİN: " + "; ".join(groups) if groups else ""
+
+
+def _town_now(persona) -> str:
+    """One line for the persona ("Sen — Has Fırın, fırın salonu (...): hamur açıyor") and one
+    per other resident of _town: where they are now and what they do, so a resident can say
+    where they are and where the others are without seeing them."""
+    me = persona.scratch
+    now = getattr(me, "curr_time", None)
+
+    def line(who, s, own=False):
+        parts = (getattr(s, "act_address", None) or "").split(":")
+        if len(parts) < 3 or not parts[1]:
+            return ""
+        where = f"{parts[1]}, {parts[2]}"
+        use = room_use(parts[1], parts[2]) if own else ""
+        if use:
+            where += f" ({use})"
+        if getattr(s, "on_site", True) is False:
+            where += " yolunda"
+        act = _short(getattr(s, "act_description", None) or "", TOWN_ACT_CHARS)
+        return f"- {who} — {where}" + (f": {act}" if act else "")
+
+    lines = [line("Sen", me, own=True)]
+    for name in sorted(_town):
+        other = getattr(_town[name], "scratch", None)
+        then = getattr(other, "curr_time", None)
+        if name == persona.name or other is None or (now and then and then.date() != now.date()):
+            continue  # a resident of another day is a stale entry
+        lines.append(line(name, other))
+    lines = [x for x in lines if x][:TOWN_NOW_MAX + 1]
+    if not lines:
+        return ""
+    return ("\n\n=== KASABADA KİM NEREDE, NE YAPIYOR (şu an; sorulursa buna göre söyle) ===\n"
+            + "\n".join(lines))
 
 
 def _talk_names(persona, nearby_personas) -> list[str]:

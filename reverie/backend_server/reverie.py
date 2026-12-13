@@ -554,6 +554,7 @@ def _reset_modules():
     almanac.set_owner_weather(None)
     emotions._minds.clear()
     emotions._store = None
+    claude_structure._town.clear()  # else a smaller set still lists the last set's residents
 
 
 _DESK_LOCK = threading.Lock()
