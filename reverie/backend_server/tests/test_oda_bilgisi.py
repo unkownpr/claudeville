@@ -2,6 +2,7 @@
 other resident is and what they do (2026-12-13: "kişiler hangi odada ne yaptığını bilsin").
 The data rides in the existing step prompt, no new model call. No real model call."""
 
+import unittest
 from unittest import mock
 
 from persona import places
@@ -82,3 +83,13 @@ class RoomKnowledgeTest(Base):
 
         reverie._reset_modules()
         self.assertEqual(cs._town, {})
+
+
+class DeepSeekBudgetTest(unittest.TestCase):
+    def test_priced_remote_calls_hit_the_limit(self):
+        with mock.patch.object(cs, "BUDGET_USD", 20.0), mock.patch.object(cs, "_spent_usd", 0.0), \
+                mock.patch.dict(cs._remote_cost, {"cost_usd": 19.99}, clear=True):
+            self.assertFalse(cs.over_budget())
+            cs._remote_cost["cost_usd"] = 20.0
+            self.assertTrue(cs.over_budget())
+            self.assertTrue(cs._budget_out("Hasan Yılmaz"))
