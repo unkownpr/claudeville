@@ -371,9 +371,9 @@ class ProxyTest(unittest.TestCase):
             self.assertEqual(self.post(c, "/api/bagis/deneme/", chat).status_code, 200)
             self.assertEqual(post.call_args[1]["json"], chat)
             n = post.call_count
-            for path, bad in (("/api/bagis/", {"platform": "tiktok", "acik": True}),
+            for path, bad in (("/api/bagis/", {"platform": "mixer", "acik": True}),
                               ("/api/bagis/", {"platform": "twitch", "kanal": 5}),
-                              ("/api/bagis/deneme/", {**chat, "platform": "kick"}),
+                              ("/api/bagis/deneme/", {**chat, "platform": "mixer"}),
                               ("/api/bagis/deneme/", {**chat, "tur": "bedava"}),
                               ("/api/bagis/deneme/", {"ad": "A", "mesaj": "x", "tur": "hediye"})):
                 self.assertEqual(self.post(c, path, bad).status_code, 400, bad)

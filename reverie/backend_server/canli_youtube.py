@@ -199,6 +199,6 @@ class YouTube(Okuyucu):
                                platform="youtube")
         elif snip.get("type") == "textMessageEvent":
             text = (snip.get("textMessageDetails") or {}).get("messageText") or snip.get("displayMessage")
-            if isinstance(text, str) and text.lstrip().startswith("!"):
+            if isinstance(text, str):
                 self.bridge.olay({"platform": "youtube", "ad": ad, "kimlik": author.get("channelId") or ad,
                                  "tutar_tl": None, "mesaj": text, "tur": "sohbet"})

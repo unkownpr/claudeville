@@ -13,6 +13,7 @@ from flask import Flask
 import bagis
 import canli_okuyucu
 import canli_youtube
+import kur
 import outside
 import reverie
 import secrets_store
@@ -105,16 +106,16 @@ class TierTest(Base):
 
     def test_currency_conversion(self):
         self.assertEqual(bagis.to_tl("20000000", "TRY"), 20)
-        self.assertEqual(bagis.to_tl(5_000_000, "USD"), 5 * bagis.RATES["USD"])
-        self.assertEqual(bagis.to_tl(2_000_000, "eur"), 2 * bagis.RATES["EUR"])
-        self.assertEqual(bagis.to_tl(1_000_000, "GBP"), bagis.RATES["GBP"])
+        self.assertEqual(bagis.to_tl(5_000_000, "USD"), 5 * kur.FALLBACK["USD"])
+        self.assertEqual(bagis.to_tl(2_000_000, "eur"), 2 * kur.FALLBACK["EUR"])
+        self.assertEqual(bagis.to_tl(1_000_000, "GBP"), kur.FALLBACK["GBP"])
         self.assertEqual(bagis.to_tl(19_990_000, "TRY"), 19)
         self.assertEqual(bagis.tier_for(bagis.to_tl(5_000_000, "JPY")), "tesekkur")
         self.assertEqual(bagis.to_tl("abc", "TRY"), 0)
         self.assertEqual(bagis.to_tl(-5, "TRY"), 0)
 
     def test_usd_reaches_a_higher_tier(self):
-        self.assertEqual(bagis.tier_for(bagis.to_tl(1_000_000, "USD")), "telefon")
+        self.assertEqual(bagis.tier_for(bagis.to_tl(1_000_000, "USD")), "not")  # 1 USD ≈ 51 TL
 
 
 class FilterTest(unittest.TestCase):
