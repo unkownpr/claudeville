@@ -2780,16 +2780,7 @@
 
 	  // Mouse wheel zoom
 	  this.input.on('wheel', function(pointer, gameObjects, deltaX, deltaY, deltaZ) {
-	    if (deltaY !== 0) zoomLevel = stepZoom(zoomLevel, deltaY < 0 ? 1 : -1);
-
-	    camera.setZoom(zoomLevel);
-	    fitBounds();
-	    worldLabelShow();
-
-	    const zoomIndicator = document.getElementById('zoom-indicator');
-	    if (zoomIndicator) {
-	      zoomIndicator.textContent = '%' + Math.round(zoomLevel * 100);
-	    }
+	    setZoomLevel(deltaY !== 0 ? stepZoom(zoomLevel, deltaY < 0 ? 1 : -1) : zoomLevel);
 	  });
 
 	  // Handle window resize
@@ -3198,6 +3189,53 @@
 		if (typeof syncCard === 'function') syncCard(null);
 		paintChips();
 	}
+
+	// Zoom to `z`: camera, bounds, name labels and the % indicator (the wheel and the camera tour)
+	function setZoomLevel(z) {
+		zoomLevel = z;
+		mainCamera.setZoom(z);
+		mainCamera.setBounds(...cameraBounds(mapBounds.width, mapBounds.height, mainCamera.width, mainCamera.height, z));
+		worldLabelShow();
+		const zoomIndicator = document.getElementById('zoom-indicator');
+		if (zoomIndicator) zoomIndicator.textContent = '%' + Math.round(zoomLevel * 100);
+	}
+
+	// ---- camera tour (?tur=1, for the 24/7 stream): every resident in turn, then a slow pan over the map, forever
+	const TUR_PERSON_MS = 12000;   // per resident; zoom 2 keeps voices audible (VOICE_ZOOM_MIN)
+	const TUR_OVERVIEW_MS = 25000; // the whole wide-view phase
+	const TUR_PATH = [[0.25, 0.3], [0.75, 0.3], [0.75, 0.7], [0.25, 0.7]];  // pan targets, fractions of the map
+
+	function tourResident(names) {
+		const name = names.shift();
+		if (name === undefined) return tourOverview();
+		if (!personas[name]) return tourResident(names);  // sprite missing or gone
+		setZoomLevel(2);
+		selectPersona(name);
+		setTimeout(() => tourResident(names), TUR_PERSON_MS);
+	}
+
+	function tourOverview() {
+		closeCard();
+		setZoomLevel(0.75);
+		const leg = TUR_OVERVIEW_MS / TUR_PATH.length;
+		TUR_PATH.forEach((p, i) => setTimeout(() =>
+			mainCamera.pan(p[0] * mapBounds.width, p[1] * mapBounds.height, leg, 'Sine.easeInOut'), i * leg));
+		setTimeout(tourLoop, TUR_OVERVIEW_MS);
+	}
+
+	// Residents are re-read each loop: a new run's cast is picked up
+	function tourLoop() {
+		tourResident(Object.keys(personas).sort());
+	}
+
+	// Waits for create() to build the scene and the personas
+	function startTour() {
+		if (!/[?&]tur=1(&|$)/.test(location.search)) return;
+		if (!mainCamera || !Object.keys(personas).length) return setTimeout(startTour, 500);
+		tourLoop();
+	}
+	startTour();
+	// ---- end camera tour
 
 	// Space and Enter select, like a click (the global Space hotkey leaves the strip alone)
 	function onChipKey(e, act) {
