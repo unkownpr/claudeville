@@ -1233,7 +1233,8 @@ class ReverieServer:
         @self.flask_app.route("/bagis", methods=["GET", "POST"])
         def handle_bagis():
             """GET: state, tier and command tables. POST {platform, video | kanal, acik}: point a reader at a
-            YouTube video or a Twitch channel, open or close it."""
+            YouTube video or a Twitch channel, open or close it. POST {soylenti?, sor?}: the owner's switches for
+            viewer text (booleans; a body with only these leaves the readers alone)."""
             if not _from_loopback():
                 return jsonify({"error": "forbidden"}), 403
             if not _start_ok():
@@ -1242,7 +1243,13 @@ class ReverieServer:
             if request.method == "POST":
                 data = request.get_json(silent=True)
                 data = data if isinstance(data, dict) else {}
-                platform = data.get("platform", "youtube")
+                switches = {k: data[k] for k in ("soylenti", "sor") if k in data}
+                if any(not isinstance(v, bool) for v in switches.values()):
+                    return jsonify({"error": "bad switch", "message": "Söylenti ve !sor açık ya da kapalı olmalı."}), 400
+                if switches and not set(data) & {"platform", "video", "kanal", "acik"}:
+                    bridge.ayarla(**switches)
+                    return jsonify(bridge.state())
+                platform = data.get("platform", "youtube")  # everything is checked before anything changes
                 if platform not in LIVE_READERS:
                     return jsonify({"error": "bad platform", "message": "Bu platform bağlanamıyor."}), 400
                 field, parse, problem = LIVE_READERS[platform]
@@ -1251,6 +1258,7 @@ class ReverieServer:
                 target = parse(given) if given not in (None, "") else getattr(reader, field)
                 if target is None:
                     return jsonify({"error": "bad " + field, "message": problem}), 400
+                bridge.ayarla(**switches)
                 if data.get("acik") is True:
                     reader.start(target)
                 else:
@@ -1287,7 +1295,7 @@ class ReverieServer:
                 return jsonify({"ok": False, "message": problem, "kademe": ""}), 400
             bridge = self._get_bagis()
             if tur == "sohbet":
-                komut, message = bridge.chat(platform, ad.strip(), mesaj)
+                komut, message = bridge.chat(platform, ad.strip(), mesaj, ad)
                 return jsonify({"ok": bool(komut), "message": message, "kademe": komut})
             micros = int(tutar * 1_000_000)
             kademe, queued = bridge.olay({"platform": platform, "tur": tur, "ad": ad, "mesaj": mesaj,

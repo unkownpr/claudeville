@@ -455,5 +455,101 @@ class AyarlarTwitchTest(unittest.TestCase):
             {"ad": "Deniz", "tutar": 300, "para": "TRY", "mesaj": "!selam Ayşe", "platform": "tiktok", "tur": "hediye"}])
 
 
+LIVE_DRIVER = BANNER_DRIVER.split("const out = {};")[0] + r"""
+const out = {};
+const bandEl = () => body.children.find(c => c.attrs.role === "status");
+const boxEl = () => body.children.find(c => c.attrs["aria-label"] === "Kasaba oylaması");
+const bview = () => [bandEl().children[0].textContent, bandEl().children[1].textContent];
+const fireBand = () => { const i = timers.findIndex(t => t.ms === 8000); timers.splice(i, 1)[0].f(); };
+bagis(item({ platform: "twitch", tur: "izleyici", ad: "Ali", tutar_tl: null, kademe: "soylenti", hedef: "Ayşe Yılmaz", mesaj: "Değirmen bozuk" }));
+out.soy = bview(); fireBand();
+bagis(item({ platform: "twitch", tur: "izleyici", ad: "Bir izleyici", tutar_tl: null, kademe: "sor", hedef: "Ayşe Yılmaz" }));
+out.anon = bview(); fireBand();
+bagis(item({ platform: "kick", tur: "izleyici", ad: "Nermin", tutar_tl: null, kademe: "sor", hedef: "Can Er", mesaj: "naber" }));
+out.sor = bview(); fireBand();
+const poll = (acik, kalan, oy) => ({ type: "bagis", ad: "Kasaba oylaması", tur: "oylama", kademe: "oylama", oylama: { acik, kalan,
+  secenekler: [{ no: 1, ad: "Yağmur yağsın", oy: oy[0] }, { no: 2, ad: "<b>x</b>", oy: oy[1] }, { no: 3, ad: "Ayşe selam alsın", oy: oy[2] }] } });
+bagis(poll(true, 42, [0, 0, 0]));
+out.box1 = boxEl().children.map(c => c.textContent); out.boxHidden1 = boxEl().hidden; out.bandHidden = bandEl().hidden;
+out.boxStyle = [boxEl().style.position, boxEl().style.fontSize, boxEl().style.bottom, boxEl().style.right];
+bagis(poll(true, 30, [2, 1, 0]));
+out.box2 = boxEl().children.map(c => c.textContent);
+bagis(poll(false, 0, [2, 1, 0]));
+out.boxHidden3 = boxEl().hidden; out.nodes = body.children.length;
+bagis(item({ platform: null, tur: "oylama", ad: "Kasaba oylaması · 3 oy", tutar_tl: null, kademe: "hava" }));
+out.res = bview(); fireBand();
+bagis(item({ platform: null, tur: "oylama", ad: "Kasaba oylaması · 2 oy", tutar_tl: null, kademe: "oylama_yok" }));
+out.yok = bview();
+console.log(JSON.stringify(out));
+"""
+
+
+class BannerLiveTest(unittest.TestCase):
+    def test_names_on_the_band_and_one_small_vote_box(self):
+        got = node_run({"page.html": render_to_string("home/bagis_script.html", {})}, LIVE_DRIVER)
+        self.assertEqual(got["soy"], ["Twitch · Ali", "Ali'nin söylentisi Ayşe'ye ulaştı"])
+        self.assertEqual(got["sor"], ["Kick · Nermin", "Nermin'in sorusu Can'a ulaştı"])
+        self.assertEqual(got["anon"], ["Twitch · Bir izleyici", "Bir izleyicinin sorusu Ayşe'ye ulaştı"])
+        self.assertEqual(got["box1"], ["Kasaba oylaması · 42 sn", "!1 Yağmur yağsın — 0", "!2 <b>x</b> — 0",
+                                       "!3 Ayşe selam alsın — 0"])
+        self.assertEqual((got["boxHidden1"], got["bandHidden"]), (False, True))  # the poll is not a band
+        self.assertEqual(got["boxStyle"], ["fixed", "14px", "calc(var(--ui-gap, 16px) + var(--cmd-h, 96px) + 8px)",
+                                           "var(--ui-gap, 16px)"])  # above the command bar (style.css .side-card)
+        self.assertEqual(got["box2"][1:], ["!1 Yağmur yağsın — 2", "!2 <b>x</b> — 1", "!3 Ayşe selam alsın — 0"])
+        self.assertTrue(got["boxHidden3"])
+        self.assertEqual(got["nodes"], 2)  # the band and the box, nothing more
+        self.assertEqual(got["res"], ["Kasaba oylaması · 3 oy", "Hava değişiyor!"])
+        self.assertEqual(got["yok"], ["Kasaba oylaması · 2 oy", "Yeterli oy çıkmadı"])
+
+
+AYARLAR_LIVE_DRIVER = AYARLAR_DRIVER.split("(async () => {")[0].replace(
+    'let state = { acik: false,',
+    'let state = { soylenti: false, sor: true, komutlar: [{ ad: "selam", oy: 3, etki: "!selam <sakin>: selam" }], '
+    'serbest_komutlar: [{ ad: "sor", etki: "!sor <sakin> <soru>" }, { ad: "oylama", etki: "!1 / !2 / !3" }], acik: false,').replace(
+    'if (url === "/u/api_bagis" && method === "POST") {',
+    'if (url === "/u/api_bagis" && method === "POST" && "sor" in body) return reply(400, { message: "Kaydedilemedi." });\n'
+    '    if (url === "/u/api_bagis" && method === "POST") {') + r"""
+(async () => {
+  const out = {};
+  await settle();
+  const e = id => doc.getElementById(id);
+  out.c0 = [e("ay-soylenti").checked, e("ay-sor").checked];
+  out.cmds = e("ay-yt-komutlar").children.map(c => c.textContent);
+  e("ay-soylenti").checked = true; e("ay-soylenti").fire("change"); await settle();
+  e("ay-sor").checked = false; e("ay-sor").fire("change"); await settle();
+  out.post = calls.filter(c => c.method === "POST").map(c => c.body);
+  out.sorAfter = e("ay-sor").checked;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+class AyarlarLiveTest(unittest.TestCase):
+    def test_two_toggles_with_a_warning_and_the_free_commands(self):
+        html = render_to_string("home/ayarlar.html", {})
+        for ident in ("ay-soylenti", "ay-sor"):
+            self.assertIn(f'id="{ident}" type="checkbox"', html)
+        self.assertEqual(html.count("İzleyici metni köye girer; filtre her şeyi yakalamaz."), 1)  # one line for both
+        html = html.replace("/api/bagis/deneme/", "/u/api_bagis_deneme").replace("/api/bagis/", "/u/api_bagis")
+        got = node_run({"page.html": html}, AYARLAR_LIVE_DRIVER)
+        self.assertEqual(got["c0"], [False, True])
+        self.assertEqual(got["cmds"], ["!selam <sakin>: selam (3 kişi)", "!sor <sakin> <soru>", "!1 / !2 / !3"])
+        self.assertEqual(got["post"], [{"soylenti": True}, {"sor": False}])
+        self.assertTrue(got["sorAfter"])  # the save failed: the box shows what the server still has
+
+    def test_proxy_passes_booleans_only(self):
+        c = Client()
+        start_session(c)
+        with mock.patch("translator.views.requests.post", return_value=backend_reply(STATE)) as post:
+            r = c.post("/api/bagis/", data=json.dumps({"soylenti": True, "sor": False}), content_type="application/json")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(post.call_args[1]["json"], {"soylenti": True, "sor": False})
+            n = post.call_count
+            for bad in ({"soylenti": "evet"}, {"sor": 1}):
+                r = c.post("/api/bagis/", data=json.dumps(bad), content_type="application/json")
+                self.assertEqual(r.status_code, 400, bad)
+            self.assertEqual(post.call_count, n)
+
+
 if __name__ == "__main__":
     unittest.main()

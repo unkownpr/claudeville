@@ -195,7 +195,7 @@ def api_outside(request):
     return _started_post(request, "/outside", body)
 
 
-BAGIS_FIELDS = {"platform", "video", "kanal", "acik"}
+BAGIS_FIELDS = {"platform", "video", "kanal", "acik", "soylenti", "sor"}
 BAGIS_DENEME_FIELDS = {"ad", "tutar", "para", "mesaj", "platform", "tur"}
 BAGIS_CURRENCIES = ("TRY", "USD", "EUR", "GBP")
 # Same lists as bagis.PLATFORMS and bagis.TURLER (the Django process does not import the backend)
@@ -208,8 +208,9 @@ def _bad_field():
 
 
 def api_bagis(request):
-    """Live stream readers: GET reads the state, POST {platform, video | kanal, acik} sets one (started
-    visitors only). Unknown fields are refused here; the backend checks the values."""
+    """Live stream readers: GET reads the state, POST {platform, video | kanal, acik} sets one and
+    {soylenti, sor} the viewer-text switches (started visitors only). Unknown fields are refused here; the
+    backend checks the values."""
     if request.method == "GET":
         return _started_post(request, "/bagis", method="GET")
     if request.method != "POST":
@@ -222,7 +223,7 @@ def api_bagis(request):
     for k in ("video", "kanal"):
         if k in data and (not isinstance(data[k], str) or len(data[k]) > 200):
             return _bad_field()
-    if "acik" in data and not isinstance(data["acik"], bool):
+    if any(k in data and not isinstance(data[k], bool) for k in ("acik", "soylenti", "sor")):
         return _bad_field()
     return _started_post(request, "/bagis", data)
 
