@@ -1465,8 +1465,10 @@ def _phone_apply(desk, reverie, cmd):
         return
     s = persona.scratch
     now = getattr(s, "curr_time", None) or reverie.curr_time
+    # a viewer's line (bagis.py, "izleyici") is not the owner speaking: it never teaches who the owner is
     s.phone_inbox = list(getattr(s, "phone_inbox", None) or []) + [
-        {"text": cmd["text"].strip(), "at": now.isoformat() if now else None}]
+        {"text": cmd["text"].strip(), "at": now.isoformat() if now else None,
+         **({"izleyici": cmd["izleyici"]} if cmd.get("izleyici") in (True, "sor") else {})}]
     desk.feed_add({"type": "phone", "name": cmd["name"], "text": cmd["text"].strip()})
 
 
@@ -1496,8 +1498,9 @@ def _deliver_phone(desk, reverie):
         s.phone_inbox, s.player_channel = [], visitor.PHONE
         s.player_inbox = [[desk.visitor["name"], m.get("text", "")] for m in unread][-INBOX_MAX:]
         for m in unread:
-            visitor.learn(s, m.get("text", ""))
-            _take_word(persona, reverie, m.get("text", ""))
+            if not m.get("izleyici"):
+                visitor.learn(s, m.get("text", ""))
+                _take_word(persona, reverie, m.get("text", ""))
         desk.feed_add({"type": "phone_seen", "name": name, "count": len(unread)})
 
 

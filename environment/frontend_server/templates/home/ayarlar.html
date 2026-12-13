@@ -93,6 +93,10 @@
     <ul id="ay-yt-tiers" class="ay-list"></ul>
     <h3>Sohbet komutları</h3>
     <ul id="ay-yt-komutlar" class="ay-list"></ul>
+    <h3>İzleyici metni</h3>
+    <label class="ay-row" for="ay-soylenti"><span>Söylenti</span><input id="ay-soylenti" type="checkbox"></label>
+    <label class="ay-row" for="ay-sor"><span>!sor</span><input id="ay-sor" type="checkbox"></label>
+    <p class="ay-hint">İzleyici metni köye girer; filtre her şeyi yakalamaz.</p>
     <h3>Deneme olayı</h3>
     <form id="ay-yt-form" class="ay-form" autocomplete="off">
       <label class="ay-field" for="ay-yt-platform"><span>Platform</span>
@@ -343,6 +347,9 @@
 		const cmds = ayEl("ay-yt-komutlar");
 		cmds.replaceChildren();
 		for (const k of d.komutlar || []) ayRow(cmds, k.etki + " (" + k.oy + " kişi)");
+		for (const k of d.serbest_komutlar || []) ayRow(cmds, k.etki);
+		ayEl("ay-soylenti").checked = !!d.soylenti;
+		ayEl("ay-sor").checked = !!d.sor;
 	}
 	async function ytLoad() {
 		try {
@@ -358,7 +365,8 @@
 			const d = await r.json();
 			if (r.ok) ytRender(d);
 			else ayNote(errId, d.message || "Kaydedilemedi.", false);
-		} catch (err) { ayNote(errId, "Sunucuya ulaşılamadı.", false); }
+			return r.ok;
+		} catch (err) { ayNote(errId, "Sunucuya ulaşılamadı.", false); return false; }
 	}
 	const ytToggle = () => bagisPost({ video: ayEl("ay-yt-video").value.trim(), acik: !ytOpen }, "ay-yt-err");
 	const liveToggle = (platform, code) => bagisPost({ platform: platform, kanal: ayEl("ay-" + code + "-kanal").value.trim(),
@@ -379,6 +387,10 @@
 	ayEl("ay-yt-toggle").addEventListener("click", ytToggle);
 	for (const [platform, code] of Object.entries(LIVE)) ayEl("ay-" + code + "-toggle").addEventListener("click", () => liveToggle(platform, code));
 	ayEl("ay-yt-form").addEventListener("submit", function (e) { e.preventDefault(); ytTest(); });
+	for (const key of ["soylenti", "sor"]) {  // a failed save puts the box back
+		const box = ayEl("ay-" + key);
+		box.addEventListener("change", async () => { if (!await bagisPost({ [key]: box.checked }, "ay-yt-err")) box.checked = !box.checked; });
+	}
 	ytLoad();
 	// ---- end YouTube
 </script>

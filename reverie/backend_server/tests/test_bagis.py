@@ -658,6 +658,344 @@ class RouteTest(Base):
         self.assertIn("sıra", second["message"])
 
 
+class RecRng:
+    """Records every choice it is offered and takes the first."""
+    def __init__(self):
+        self.offered = []
+
+    def choice(self, seq):
+        self.offered.append(list(seq))
+        return list(seq)[0]
+
+
+class ViewerNameTest(Base):
+    def test_names_are_normalized_cut_and_impersonation_is_anonymous(self):
+        roster = self.desk.roster()
+        name = bagis.viewer_name
+        self.assertEqual(name("Ａｌｉ", roster), "Ali")  # NFKC
+        self.assertEqual(name("Al\u200bi\u202e\u2066", roster), "Ali")  # zero-width and bidi (Cf) are gone
+        self.assertEqual(name("x" * 40, roster), "x" * bagis.VIEWER_NAME_MAX)
+        for bad in ("Ali: merhaba", 'Ali"', "O'Brien", "«Ali»", "ayşe yılmaz", "AYSE YILMAZ", "Ayşe", "Sistem",
+                    "System Bot", "admin1", "Moderatör", "siktir", "  ", "SistemYoneticisi", "AdminBey", "ModeratorAli",
+                    "ADMIN", "Ali_Admin"):
+            with self.subTest(bad=bad):
+                self.assertEqual(name(bad, roster), bagis.ANON)
+        for good in ("Badminton", "Sistematik", "Sistematik Can", "Kadminya"):  # a role word only as a whole word
+            self.assertEqual(name(good, roster), good)
+
+    def test_a_donor_name_reaches_the_resident(self):
+        self.give(ad="Sistem", tl=20, mesaj="@Mehmet selam")
+        self.assertEqual(self.feed("phone")[0]["text"], "Bir izleyici: @Mehmet selam")
+        self.clock.t += 100
+        self.give(ad="Deniz", tl=300, mesaj="Ayşe için")
+        shown = self.feed("show")[-1]
+        self.assertEqual((shown["seen"], shown["text"]), (["Ayşe Yılmaz"], "Deniz adlı bir izleyici sana 300 TL hediye gönderdi."))
+        self.clock.t += 100
+        self.give(ad="Can", tl=50, mesaj="Zeynep kapıya bak")
+        self.assertEqual(self.feed("show")[-1]["text"], "Kapının önünde bir not: «Zeynep kapıya bak» (imza: Can)")
+
+
+class RumorTest(Base):
+    def say(self, who, text, platform="twitch"):
+        return self.bridge.chat(platform, who, text, who)
+
+    def test_off_by_default(self):
+        self.assertEqual(self.say("Ali", "Fırında yangın var")[0], "")
+        self.clock.t += bagis.RUMOR_GAP_S
+        self.bridge.drain()
+        self.assertEqual(self.feed("show"), [])
+        self.assertFalse(self.bridge.state()["soylenti"])
+
+    def test_filter_rejects_quotes_too(self):
+        self.bridge.ayarla(soylenti=True)
+        for text in ("a" * 81, "siktir git", "ara beni 05321234567", "@ali bak", "x {y}", "a[b]", "<b>", "`x`",
+                     "!selam kimse", "", 'güzel" dedi Ayşe: "yalan', "Ayşe «gizli» bir şey saklıyor"):
+            with self.subTest(text=text):
+                self.assertEqual(self.say("Ali", text)[0], "")
+        self.assertEqual(self.say("Ali", "Ayşe bir şey saklıyor")[0], "soylenti")
+        self.assertEqual([c["text"] for c in self.bridge._rumors.values()], ["Ayşe bir şey saklıyor"])
+
+    def test_one_candidate_per_viewer_no_duplicates_and_a_cap(self):
+        self.bridge.ayarla(soylenti=True)
+        self.bridge._gaps["rumor"] = self.clock.t  # the global gap is closed: nothing goes out here
+        self.say("Ali", "köyde bir hazine var")
+        self.assertEqual(self.say("Veli", "KÖYDE BİR HAZİNE VAR")[0], "")
+        self.say("Ali", "yeni haber")
+        self.assertEqual([c["text"] for c in self.bridge._rumors.values()], ["yeni haber"])
+        with mock.patch.object(bagis, "RUMOR_BUF", 3):
+            for i in range(5):
+                self.say(f"v{i}", f"haber {i}")
+        self.assertEqual(len(self.bridge._rumors), 3)
+
+    def test_random_viewer_one_resident_and_the_band(self):
+        rng = RecRng()
+        self.bridge._rng = rng
+        self.bridge.ayarla(soylenti=True)
+        self.bridge._gaps["rumor"] = self.clock.t
+        for who, text in (("Ali", "Fırının ekmeği bayatmış"), ("Veli", "Değirmen bozuk"), ("Can", "Yarın pazar kurulacak")):
+            self.say(who, text)
+        self.clock.t += bagis.RUMOR_GAP_S
+        self.bridge.drain()
+        self.assertIn([("twitch", "Ali"), ("twitch", "Veli"), ("twitch", "Can")], rng.offered)  # all viewers, not the latest
+        shown = self.feed("show")
+        self.assertEqual([(s["seen"], s["text"]) for s in shown], [(["Ayşe Yılmaz"], 'Ali diyor ki: "Fırının ekmeği bayatmış"')])
+        band = self.feed()[-1]
+        self.assertEqual((band["kademe"], band["ad"], band["hedef"], band["mesaj"], band["platform"], band["tutar_tl"]),
+                         ("soylenti", "Ali", "Ayşe Yılmaz", "Fırının ekmeği bayatmış", "twitch", None))
+
+    def test_gaps_per_viewer_and_resident_and_the_kill_switch(self):
+        self.bridge.ayarla(soylenti=True)
+        self.say("Ali", "birinci haber")
+        self.bridge.drain()
+        self.assertEqual(len(self.feed("show")), 1)
+        self.assertEqual(self.say("Ali", "ikinci haber")[0], "")  # one rumor per viewer per RUMOR_VIEWER_S
+        self.say("Veli", "üçüncü haber")
+        self.clock.t += bagis.RUMOR_GAP_S - 1
+        self.bridge.drain()
+        self.assertEqual(len(self.feed("show")), 1)
+        self.clock.t += 1
+        self.bridge.drain()
+        self.assertEqual(self.feed("show")[1]["seen"], ["Mehmet Kaya"])  # Ayşe heard one within RUMOR_RESIDENT_S
+        self.say("Can", "dördüncü haber")
+        self.bridge.ayarla(soylenti=False)
+        self.clock.t += bagis.RUMOR_GAP_S
+        self.bridge.drain()
+        self.assertEqual(len(self.feed("show")), 2)
+        self.assertEqual(len(self.bridge._rumors), 0)
+
+
+class RumorFailTest(Base):
+    def say(self, who, text):
+        return self.bridge.chat("twitch", who, text, who)
+
+    def test_a_refused_show_spends_no_gap(self):
+        self.bridge.ayarla(soylenti=True)
+        self.say("Ali", "birinci haber")
+        with mock.patch.object(self.desk, "submit", return_value=(False, "Hayır.")):
+            self.bridge.drain()
+        self.assertEqual(self.feed("show"), [])
+        self.say("Ali", "ikinci haber")  # the viewer's gap was not spent either
+        self.bridge.drain()  # nor the global slot
+        self.assertEqual([s["text"] for s in self.feed("show")], ['Ali diyor ki: "ikinci haber"'])
+
+    def test_no_resident_drops_the_waiting_rumors(self):
+        self.bridge.ayarla(soylenti=True)
+        self.say("Ali", "birinci haber")
+        with mock.patch.object(self.desk, "roster", return_value={}):
+            self.bridge.drain()
+        self.assertEqual(len(self.bridge._rumors), 0)
+        self.assertIsNone(self.bridge._drainer)
+
+
+class AskTest(Base):
+    def ask(self, who, text, platform="kick"):
+        return self.bridge.chat(platform, who, text, who)
+
+    def test_off_by_default(self):
+        komut, message = self.ask("Ali", "!sor Ayşe nasılsın?")
+        self.assertEqual(komut, "sor")
+        self.assertIn("kapalı", message)
+        self.assertEqual(self.feed("phone"), [])
+
+    def test_the_question_rides_the_phone_with_the_viewer_name(self):
+        self.bridge.ayarla(sor=True)
+        self.assertEqual(self.ask("Ali", "!sor Ayşe bugün ne pişirdin?"), ("sor", "Soru gönderildi."))
+        phone = self.feed("phone")[0]
+        self.assertEqual((phone["name"], phone["text"]), ("Ayşe Yılmaz", 'İzleyici Ali soruyor: "bugün ne pişirdin?"'))
+        band = self.feed()[-1]
+        self.assertEqual((band["kademe"], band["ad"], band["hedef"], band["mesaj"], band["platform"]),
+                         ("sor", "Ali", "Ayşe Yılmaz", "bugün ne pişirdin?", "kick"))
+        self.clock.t += bagis.ASK_GAP_S
+        self.ask("Veli", "!sor @Mehmet Kaya hava nasıl")
+        self.assertEqual(self.feed("phone")[-1]["text"], 'İzleyici Veli soruyor: "hava nasıl"')
+
+    def test_bad_questions_are_refused(self):
+        self.bridge.ayarla(sor=True)
+        for i, text in enumerate(("!sor kimse nasılsın", "!sor Ayşe", "!sor Ayşe " + "a" * 101, "!sor Ayşe siktir",
+                                  "!sor Ayşe ara 1234567", "!sor Ayşe @ali kim", "!sor Ayşe {x}", "!sor Ayşe <b>")):
+            with self.subTest(text=text):
+                self.assertEqual(self.ask(f"v{i}", text)[0], "sor")
+        self.assertEqual(self.feed("phone"), [])
+
+    def test_rates_per_viewer_resident_and_global(self):
+        self.bridge.ayarla(sor=True)
+        self.ask("Ali", "!sor Ayşe bir")
+        self.clock.t += bagis.ASK_GAP_S
+        self.ask("Ali", "!sor Mehmet iki")  # viewer: one per ASK_VIEWER_S
+        self.ask("Veli", "!sor Ayşe üç")  # resident: one per ASK_RESIDENT_S
+        self.assertEqual(len(self.feed("phone")), 1)
+        self.ask("Veli", "!sor Mehmet dört")
+        self.ask("Can", "!sor Zeynep beş")  # global: one per ASK_GAP_S
+        self.assertEqual([p["text"] for p in self.feed("phone")][1:], ['İzleyici Veli soruyor: "dört"'])
+        self.clock.t += bagis.ASK_GAP_S
+        self.ask("Can", "!sor Zeynep beş")
+        self.assertEqual(len(self.feed("phone")), 3)
+
+    def test_viewer_phone_text_is_never_the_owner_speaking(self):
+        self.bridge.ayarla(sor=True)
+        with mock.patch.object(outside.visitor, "learn") as learn, mock.patch.object(outside, "_take_word") as take:
+            self.ask("Hakan", "!sor Ayşe selam, adım Hakan")
+            self.give(ad="Can", tl=20, mesaj="@Mehmet benim adım Can")
+            self.assertEqual(self.server.personas["Ayşe Yılmaz"].scratch.player_inbox[-1][1],
+                             'İzleyici Hakan soruyor: "selam, adım Hakan"')  # delivered
+            self.assertEqual((learn.call_count, take.call_count), (0, 0))
+            self.desk.submit({"type": "phone", "name": "Zeynep Demir", "text": "Benim adım Sahip"})
+            self.desk.apply_pending(self.server)
+            self.assertEqual((learn.call_count, take.call_count), (1, 1))  # the owner's own phone still teaches
+        self.server.personas["Zeynep Demir"].scratch.phone_inbox = []
+        outside._phone_apply(self.desk, self.server, {"name": "Zeynep Demir", "text": "x", "izleyici": "sor"})
+        self.assertEqual(self.server.personas["Zeynep Demir"].scratch.phone_inbox[-1]["izleyici"], "sor")
+
+    def test_the_name_is_whole_words_at_the_start(self):
+        self.bridge.ayarla(sor=True)
+        ali = make_persona("Ali Can")
+        ali.scratch.player_inbox, ali.scratch.act_description = [], "okuyor"
+        ali.scratch.curr_time, ali.scratch.money = self.server.curr_time, 0
+        self.server.personas["Ali Can"] = ali
+        self.ask("Veli", "!sor Ali Canan nerede")
+        self.assertEqual(self.feed("phone")[-1]["text"], 'İzleyici Veli soruyor: "Canan nerede"')
+
+    def test_one_unread_free_question_per_resident(self):
+        self.bridge.ayarla(sor=True)
+        self.server.personas["Ayşe Yılmaz"].scratch.phone_inbox = [{"text": "a", "at": None, "izleyici": "sor"}]
+        self.ask("Ali", "!sor Ayşe nasılsın")
+        self.assertEqual(self.feed("phone"), [])
+        self.server.personas["Ayşe Yılmaz"].scratch.phone_inbox = [{"text": "Can: selam", "at": None, "izleyici": True}]
+        self.ask("Ali", "!sor Ayşe nasılsın")
+        self.assertEqual(len(self.feed("phone")), 1)
+
+
+class PollTest(Base):
+    def chat(self, who, text, platform="twitch"):
+        return self.bridge.chat(platform, who, text, who)
+
+    def polls(self):
+        return [i["oylama"] for i in self.feed() if i["kademe"] == "oylama"]
+
+    def open_poll(self):
+        self.chat("z", "merhaba")
+        self.clock.t += bagis.POLL_EVERY_S
+        self.bridge.drain()
+
+    def vote(self, *who, n="!1"):
+        for w in who:
+            self.chat(w, n)
+
+    def test_no_poll_without_chat(self):
+        self.clock.t += 10 * bagis.POLL_EVERY_S
+        self.bridge.drain()
+        self.assertEqual(self.polls(), [])
+        self.assertEqual(self.chat("a", "!1"), ("", "Şu an açık oylama yok."))
+
+    def test_opens_every_five_minutes_with_three_fixed_options(self):
+        self.chat("z", "merhaba")
+        self.clock.t += bagis.POLL_EVERY_S - 1
+        self.bridge.drain()
+        self.assertEqual(self.polls(), [])
+        self.clock.t += 1
+        self.bridge.drain()
+        poll = self.polls()[-1]
+        self.assertEqual((poll["acik"], poll["kalan"]), (True, bagis.POLL_WINDOW_S))
+        self.assertEqual([(s["no"], s["ad"], s["oy"]) for s in poll["secenekler"]],
+                         [(1, "Yağmur yağsın", 0), (2, "Ayşe Yılmaz hakkında dedikodu", 0), (3, "Ayşe Yılmaz selam alsın", 0)])
+
+    def test_votes_by_account_replace_push_on_the_tick_and_cap(self):
+        self.open_poll()
+        self.assertEqual(self.chat("a", "!1"), ("oy", "Oy alındı: 1."))
+        self.vote("b", n="!2")
+        self.vote("a", n="!2")  # the later vote replaces the earlier one
+        self.chat("a", "!2", platform="kick")  # another platform's account is another voter
+        self.bridge.drain()
+        self.assertEqual([s["oy"] for s in self.polls()[-1]["secenekler"]], [0, 3, 0])
+        n = len(self.polls())
+        self.bridge.drain()
+        self.assertEqual(len(self.polls()), n)  # nothing changed: nothing sent
+        self.clock.t += bagis.POLL_RESEND_S
+        self.bridge.drain()
+        self.assertEqual(len(self.polls()), n + 1)  # re-sent while open: a reloaded page sees the box again
+        with mock.patch.object(bagis, "POLL_VOTERS_MAX", 3):
+            self.assertIn("dolu", self.chat("c", "!1")[1])
+            self.assertEqual(self.chat("b", "!3"), ("oy", "Oy alındı: 3."))  # a voter already in may still change
+
+    def test_under_three_votes_no_winner_and_the_box_closes(self):
+        self.open_poll()
+        self.vote("a", "b")
+        self.clock.t += bagis.POLL_WINDOW_S
+        self.bridge.drain()
+        self.assertFalse(self.polls()[-1]["acik"])
+        band = self.feed()[-1]
+        self.assertEqual((band["kademe"], band["ad"], band["platform"]), ("oylama_yok", "Kasaba oylaması · 2 oy", None))
+        self.assertIsNone(self.desk.world["weather"])
+        self.assertEqual(self.chat("c", "!1"), ("", "Şu an açık oylama yok."))
+
+    def test_no_votes_no_band(self):
+        self.open_poll()
+        self.clock.t += bagis.POLL_WINDOW_S
+        self.bridge.drain()
+        self.assertFalse(self.polls()[-1]["acik"])
+        self.assertEqual(self.feed()[-1]["kademe"], "oylama")
+
+    def test_winner_is_applied_and_never_offered_twice_in_a_row(self):
+        self.open_poll()
+        self.vote("a", "b", "c")
+        self.clock.t += bagis.POLL_WINDOW_S
+        self.bridge.drain()
+        self.assertEqual(self.desk.world["weather"], "yağmurlu")
+        band = self.feed()[-1]
+        self.assertEqual((band["kademe"], band["ad"], band["tur"], band["platform"]),
+                         ("hava", "Kasaba oylaması · 3 oy", "oylama", None))
+        self.open_poll()
+        self.assertNotIn("Yağmur yağsın", [s["ad"] for s in self.polls()[-1]["secenekler"]])
+
+    def test_a_tie_is_random(self):
+        rng = RecRng()
+        self.bridge._rng = rng
+        self.open_poll()
+        self.vote("a", n="!1")
+        self.vote("b", n="!2")
+        self.vote("c", n="!3")
+        self.clock.t += bagis.POLL_WINDOW_S
+        self.bridge.drain()
+        self.assertEqual([o[2] for o in rng.offered[-1]], ["Yağmur yağsın", "Ayşe Yılmaz hakkında dedikodu",
+                                                          "Ayşe Yılmaz selam alsın"])
+
+    def test_the_paid_gap_holds_the_result_and_a_donor_never_waits(self):
+        self.open_poll()
+        self.vote("a", "b", "c")
+        self.clock.t += bagis.POLL_WINDOW_S - 10
+        self.give(tl=20, mesaj="@Mehmet selam")  # the paid gap starts
+        self.clock.t += 10
+        self.bridge.drain()
+        self.assertFalse(self.polls()[-1]["acik"])
+        self.assertIsNone(self.desk.world["weather"])  # waits for the paid gap
+        self.clock.t += bagis.EFFECT_GAP_S - 10
+        self.bridge.drain()
+        self.assertEqual(self.desk.world["weather"], "yağmurlu")
+        self.assertEqual(self.give(tl=20, mesaj="@Zeynep selam"), ("telefon", False))
+
+
+class LiveSettingsRouteTest(RouteTest):
+    def test_toggles_are_booleans_and_leave_the_readers_alone(self):
+        body = self.client.get("/bagis").get_json()
+        self.assertEqual((body["soylenti"], body["sor"]), (False, False))
+        self.assertEqual([k["ad"] for k in body["serbest_komutlar"]], ["sor", "oylama"])
+        body = self.client.post("/bagis", json={"soylenti": True}).get_json()
+        self.assertEqual((body["soylenti"], body["sor"], body["acik"]), (True, False, False))
+        body = self.client.post("/bagis", json={"sor": True, "soylenti": False}).get_json()
+        self.assertEqual((body["soylenti"], body["sor"]), (False, True))
+        self.assertEqual(self.client.post("/bagis", json={"sor": "evet"}).status_code, 400)
+        for bad in ({"soylenti": True, "platform": "mixer"}, {"soylenti": True, "video": "nope", "acik": True}):
+            self.assertEqual(self.client.post("/bagis", json=bad).status_code, 400, bad)
+        self.assertFalse(self.client.get("/bagis").get_json()["soylenti"])  # a refused request changes nothing
+
+    def test_trial_chat_carries_the_name(self):
+        self.client.post("/bagis", json={"sor": True})
+        r = self.client.post("/bagis/deneme", json={"ad": "Deniz", "mesaj": "!sor Ayşe naber", "tur": "sohbet"})
+        self.assertEqual((r.get_json()["ok"], r.get_json()["kademe"]), (True, "sor"))
+        item = [i for i in self.client.get("/feed?after=0").get_json()["items"] if i["type"] == "bagis"][-1]
+        self.assertEqual((item["ad"], item["kademe"]), ("Deniz", "sor"))
+
+
 class SecretsTest(unittest.TestCase):
     def test_youtube_key_is_known_and_never_a_model_key_env(self):
         self.assertIn("YOUTUBE_API_KEY", secrets_store.KNOWN_NAMES)
